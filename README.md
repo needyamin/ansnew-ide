@@ -33,6 +33,15 @@ npm run dev        # Vite on :5179, bridge on :5178, proxied
 - The Spid3r toolchain. Resolution order: `SPID3R_BIN` env var → `PATH` →
   known install locations (`%LOCALAPPDATA%\Programs\Spid3r`, `%ProgramFiles%\Spid3r`,
   `~/.spid3r/bin`). The status bar shows the resolved version, or `spid3r missing`.
+- **For the AI features:** `vendor/llama/` (the bundled `llama-server` binaries)
+  is **not** in this repository — it is a 65 MB build artefact. Extract
+  `llama-b12977-bin-win-cpu-x64.zip` from
+  <https://github.com/ggml-org/llama.cpp/releases> into `vendor/llama/` so that
+  `vendor/llama/llama-server.exe` exists. Model weights are separate again: the
+  IDE's model manager downloads them on first run into
+  `%LOCALAPPDATA%\Spid3rIDE\models` and verifies each file against
+  `models/manifests/models.json`. Without either, the editor works and the AI
+  surfaces report what is missing.
 
 ### Configuration
 
