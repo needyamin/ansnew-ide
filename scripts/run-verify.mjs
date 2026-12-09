@@ -29,7 +29,10 @@ const logStream = fs.createWriteStream(LOG, { flags: 'w' });
 const bridge = spawn(process.execPath, ['server/bridge.js'], {
   cwd: ROOT,
   stdio: ['ignore', 'pipe', 'pipe'],
-  env: { ...process.env, PORT: String(PORT) },
+  // SPID3R_NO_WARM: the product warms the chat engine on the first /ai socket;
+  // suites assert exact process counts and chip state transitions, so they
+  // must see engines only where they spawn them themselves.
+  env: { ...process.env, PORT: String(PORT), SPID3R_NO_WARM: '1' },
 });
 bridge.stdout.pipe(logStream);
 bridge.stderr.pipe(logStream);

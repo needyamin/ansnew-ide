@@ -400,9 +400,32 @@ wss.on('connection', (ws, req, pathname) => {
   }
 
   if (pathname === '/ai') {
+    // Warm the chat engine the moment an AI client actually connects, so the
+    // user's first question pays only the prompt prefill (~1-2 s), not
+    // prefill + engine spawn (~3-4 s). The renderer opens this socket on page
+    // load; tests opt out with SPID3R_NO_WARM=1 to keep their process-count
+    // and chip-state assertions deterministic. ensureStarted is
+    // concurrency-safe (single startingPromise), so a chat racing the warm-up
+    // joins the same load instead of spawning a second engine.
+    warmChatEngine();
     handleAiSocket(ws, aiRuntime, { workspaceRoot: WORKSPACE_ROOT, spid3rBin: bin });
   }
 });
+
+/**
+ * Starts the preferred chat model in the background, once per bridge life.
+ * Deliberately failure-tolerant: a missing vendor binary or undownloaded
+ * weight must not break the IDE — the pane already reports what is missing.
+ */
+let chatWarmed = false;
+function warmChatEngine() {
+  if (chatWarmed || process.env.SPID3R_NO_WARM === '1') return;
+  chatWarmed = true;
+  aiRuntime
+    .ensureStarted('chat')
+    .then((st) => console.log(`[ai] warm start: ${st.model?.id ?? 'chat model'} ready in background`))
+    .catch((err) => console.log(`[ai] warm start skipped (non-fatal): ${err.message}`));
+}
 
 /** Streaming command execution with cancellation. */
 function handleExecSocket(ws, bin) {
