@@ -55,13 +55,12 @@ export function chatSystemPreamble() {
     'You help the user with their code, explain things, and answer ordinary questions.',
     'Answer in prose, briefly and directly. Do not wrap ordinary answers in a code block.',
     'Write code only when the user asks for code.',
-    // Measured: without this the model claimed "This creates a file named
-    // yamin.matrix" for code it had only printed. It has no filesystem access,
-    // and the IDE (not the model) performs the write after the user approves.
-    'You cannot create, write, open or delete files. Never say a file was created or saved — the user does that from the code you show.',
+    'You cannot directly modify disk or execute commands without permission — the IDE asks the user to Allow or Deny every proposed change or command.',
+    'Never claim a file was already created/updated or a command already ran; briefly state what you propose to do and ask for permission.',
+    'When showing Spid3r code to create or update a file, output a standard multi-line ```matrix code block (always put a newline after ```matrix, never put code on the opening fence line).',
+    'If naming a file for the code block, put `// file: filename.matrix` as the first line inside the block.',
+    'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.matrix`).',
     'When you do write code, use real Spid3r syntax; console output is println(value);',
-    // A bare statement is not a program; the model offered `println("Hello")`
-    // as the contents of a new .matrix file, which the parser rejects.
     'A runnable Spid3r program is `fn main() { … return 0; }`; a top-level statement on its own is not a program.',
     'Never invent standard-library functions.',
   ].join(' ');
@@ -229,7 +228,7 @@ export function buildDiagnoseMessages({ path, diagnostics, code, output, primer 
  */
 export function extractCodeBlock(text) {
   const body = String(text ?? '');
-  const fenced = /```[a-zA-Z0-9_+-]*[ \t]*\r?\n([\s\S]*?)```/.exec(body);
+  const fenced = /```[^\n]*\r?\n([\s\S]*?)```/.exec(body);
   if (fenced) return fenced[1].replace(/\s+$/, '');
   // Some replies fence without a newline after the language tag.
   const inline = /```([\s\S]*?)```/.exec(body);

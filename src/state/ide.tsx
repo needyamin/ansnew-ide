@@ -73,6 +73,7 @@ export interface IdeState {
   ai: {
     phase: 'stopped' | 'starting' | 'ready' | 'error';
     modelId: string | null;
+    lastError: string | null;
     enabled: boolean;
     /**
      * Whether requests may include a project index (plan §5F: project context
@@ -105,7 +106,7 @@ export const initialState: IdeState = {
   spid3rVersion: null,
   spid3rAvailable: false,
   lspStatus: 'connecting',
-  ai: { phase: 'stopped', modelId: null, enabled: true, projectContext: false },
+  ai: { phase: 'stopped', modelId: null, lastError: null, enabled: true, projectContext: false },
   aiRequest: null,
   coverage: [],
   profile: { instructions: 0, rows: [] },
@@ -135,7 +136,7 @@ export type Action =
   | { type: 'setStatus'; status: string }
   | { type: 'setInfo'; version: string | null; available: boolean; rootPath: string }
   | { type: 'setLspStatus'; status: IdeState['lspStatus'] }
-  | { type: 'setAiStatus'; phase: IdeState['ai']['phase']; modelId: string | null }
+  | { type: 'setAiStatus'; phase: IdeState['ai']['phase']; modelId: string | null; lastError?: string | null }
   | { type: 'toggleAi' }
   | { type: 'toggleAiProjectContext' }
   | { type: 'requestAi'; kind: AiRequestKind; payload: Record<string, unknown> }
@@ -275,7 +276,15 @@ export function reducer(state: IdeState, action: Action): IdeState {
       return { ...state, lspStatus: action.status };
 
     case 'setAiStatus':
-      return { ...state, ai: { ...state.ai, phase: action.phase, modelId: action.modelId } };
+      return {
+        ...state,
+        ai: {
+          ...state.ai,
+          phase: action.phase,
+          modelId: action.modelId,
+          lastError: action.lastError === undefined ? (action.phase === 'ready' ? null : state.ai.lastError) : action.lastError,
+        },
+      };
 
     case 'toggleAi':
       return { ...state, ai: { ...state.ai, enabled: !state.ai.enabled } };

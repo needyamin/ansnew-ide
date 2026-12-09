@@ -82,6 +82,7 @@ export class AiRuntime {
     this.ctxTokens = null;
     this.residentBytes = 0;
     this.lastPerf = null;
+    this.lastError = null;
     this.idleTimer = setInterval(() => this.stopIfIdle(), 60000);
     this.idleTimer.unref();
   }
@@ -104,6 +105,7 @@ export class AiRuntime {
       residentBytes: this.residentBytes,
       startedAt: this.startedAt,
       perf: this.lastPerf,
+      lastError: this.lastError,
     };
   }
 
@@ -126,13 +128,25 @@ export class AiRuntime {
   async ensureStarted(task) {
     const entry = await modelForTask(task);
     if (!entry) {
-      throw new Error(
-        `no ${task} model found on disk. Expected under ${path.dirname(LLAMA_SERVER).replace('vendor\\llama', '')}… — see models/manifests/models.json`
-      );
+      const msg = `no ${task} model found on disk. Expected under ${path.dirname(LLAMA_SERVER).replace('vendor\\llama', '')}… — see models/manifests/models.json`;
+      this.phase = 'error';
+      this.lastError = msg;
+      throw new Error(msg);
     }
     if (this.phase === 'ready' && this.modelEntry?.id === entry.id) {
       this.lastUsed = Date.now();
       return this.status();
+    }
+
+    // Never let background ghost-text completion evict an active chat/code model
+    // while a user-initiated request is still running.
+    if (
+      task === 'completion' &&
+      this.requests.size > 0 &&
+      this.modelEntry &&
+      !(this.modelEntry.tasks ?? [this.modelEntry.task]).includes('completion')
+    ) {
+      throw Object.assign(new Error('skipped inline completion while AI is busy'), { name: 'AbortError' });
     }
 
     if (this.startingPromise) {
@@ -161,18 +175,24 @@ export class AiRuntime {
    * check memory against what is actually free, then start.
    */
   async #prepareAndStart(entry) {
-    if (this.child) {
-      await this.#killChild(`switching to ${entry.id}`);
-    }
+    try {
+      if (this.child) {
+        await this.#killChild(`switching to ${entry.id}`);
+      }
 
-    const memory = canLoadModel(entry.bytes);
-    if (!memory.ok) {
-      throw new Error(
-        `not enough free memory to load ${entry.id} (need ~${Math.round(memory.requiredBytes / 1e6)} MB ` +
-          `including a ${Math.round(KV_MARGIN * 100)}% KV margin, free ${Math.round(memory.freeBytes / 1e6)} MB)`
-      );
+      const memory = canLoadModel(entry.bytes);
+      if (!memory.ok) {
+        throw new Error(
+          `not enough free memory to load ${entry.id} (need ~${Math.round(memory.requiredBytes / 1e6)} MB ` +
+            `including a ${Math.round(KV_MARGIN * 100)}% KV margin, free ${Math.round(memory.freeBytes / 1e6)} MB)`
+        );
+      }
+      return await this.#start(entry);
+    } catch (err) {
+      this.phase = 'error';
+      this.lastError = err.message;
+      throw err;
     }
-    return this.#start(entry);
   }
 
   /** Kills the resident server and waits for the OS to release it. */
@@ -209,6 +229,7 @@ export class AiRuntime {
   async #start(entry) {
     this.intentionalStop = false;
     this.phase = 'starting';
+    this.lastError = null;
     const port = await findFreePort(PORT_SCAN_START);
     const apiKey = randomBytes(24).toString('base64url');
 
@@ -249,6 +270,7 @@ export class AiRuntime {
         // Phase 9 finding: a server that never reached healthy would re-enter
         // the crash-restart loop and retry the identical failure three times
         // (corrupt weights, bad port, missing DLL). Report, don't loop.
+        this.lastError = `inference server exited during startup (code=${code})`;
         this.onLog(`[ai] server exited during startup (code=${code}) — not restarting`);
         return;
       }
@@ -257,13 +279,18 @@ export class AiRuntime {
       this.restartAttempts++;
       if (this.restartAttempts <= restartLimit) {
         const delay = 1000 * 2 ** (this.restartAttempts - 1);
+        this.lastError = `inference server exited (code=${code}); restarting…`;
         this.onLog(`[ai] server exited (code=${code}); restart ${this.restartAttempts}/${restartLimit} in ${delay} ms`);
         setTimeout(() => {
           if (!this.intentionalStop && this.modelEntry) {
-            this.#start(this.modelEntry).catch((err) => this.onLog(`[ai] restart failed: ${err.message}`));
+            this.#start(this.modelEntry).catch((err) => {
+              this.lastError = err.message;
+              this.onLog(`[ai] restart failed: ${err.message}`);
+            });
           }
         }, delay);
       } else {
+        this.lastError = `inference server exited ${restartLimit} times (code=${code})`;
         this.onLog(`[ai] server exited ${restartLimit} times; giving up. Tail: ${logs.slice(-6).join('').slice(-500)}`);
       }
     });
@@ -273,12 +300,14 @@ export class AiRuntime {
       if (Date.now() > deadline) {
         this.child?.kill();
         this.phase = 'error';
+        this.lastError = `inference server did not become healthy within ${HEALTH_TIMEOUT_MS} ms`;
         throw new Error(`inference server did not become healthy within ${HEALTH_TIMEOUT_MS} ms. Tail: ${logs.slice(-6).join('').slice(-500)}`);
       }
       try {
         const res = await fetch(`http://${HOST}:${port}/health`, { headers: { Authorization: `Bearer ${apiKey}` } });
         if (res.ok) {
           this.phase = 'ready';
+          this.lastError = null;
           this.port = port;
           this.apiKey = apiKey;
           this.modelEntry = entry;
@@ -311,6 +340,7 @@ export class AiRuntime {
    */
   async stop() {
     this.intentionalStop = true;
+    this.lastError = null;
     for (const ac of this.requests.values()) ac.abort();
     this.requests.clear();
     await this.#killChild('stopped');
@@ -325,6 +355,7 @@ export class AiRuntime {
   shutdown() {
     clearInterval(this.idleTimer);
     this.intentionalStop = true;
+    this.lastError = null;
     for (const ac of this.requests.values()) ac.abort();
     this.requests.clear();
     if (this.child) {

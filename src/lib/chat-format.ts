@@ -4,9 +4,11 @@
  * rendering (never raw HTML).
  */
 
+export type ChatCodeAction = 'write' | 'edit' | 'run';
+
 export type ChatSegment =
   | { kind: 'text'; text: string }
-  | { kind: 'code'; lang: string; code: string; complete: boolean };
+  | { kind: 'code'; lang: string; code: string; complete: boolean; action?: ChatCodeAction; path?: string };
 
 export interface InlineRun {
   kind: 'text' | 'code' | 'bold';
@@ -28,10 +30,24 @@ export interface CodeToken {
   text: string;
 }
 
+function parseFenceInfo(rawInfo: string): { lang: string; action?: ChatCodeAction; path?: string } {
+  const info = rawInfo.trim();
+  const actionMatch = /^spid3r:(write|edit|update|run)(?:\s+(?:path=)?["']?([^"'\s]+)["']?)?$/i.exec(info);
+  if (actionMatch) {
+    const rawKind = actionMatch[1].toLowerCase();
+    const action: ChatCodeAction = rawKind === 'update' ? 'edit' : (rawKind as ChatCodeAction);
+    return {
+      lang: action === 'run' ? 'terminal' : 'spid3r',
+      action,
+      path: actionMatch[2] || undefined,
+    };
+  }
+  return { lang: info };
+}
 /**
  * Splits an assistant message into prose segments and fenced code blocks.
- * Supports CRLF, language tags, inline ```code``` spans, and unclosed fences
- * while tokens are still streaming.
+ * Supports CRLF, language tags, action fences (`spid3r:write`, `spid3r:edit`,
+ * `spid3r:run`), inline ```code``` spans, and unclosed fences while streaming.
  */
 export function parseChatSegments(content: string): ChatSegment[] {
   const normalized = String(content ?? '').replace(/\r\n/g, '\n');
@@ -57,21 +73,21 @@ export function parseChatSegments(content: string): ChatSegment[] {
     }
 
     const afterOpen = normalized.slice(openIdx + 3);
-    const headerMatch = /^([a-zA-Z0-9_.+-]*)[ \t]*\n/.exec(afterOpen);
+    const headerMatch = /^([^\n]*)\n/.exec(afterOpen);
 
     if (headerMatch) {
-      const lang = headerMatch[1] || '';
+      const { lang, action, path } = parseFenceInfo(headerMatch[1]);
       const codeStart = openIdx + 3 + headerMatch[0].length;
       const closeIdx = normalized.indexOf('```', codeStart);
 
       if (closeIdx !== -1) {
         const rawCode = normalized.slice(codeStart, closeIdx).replace(/\n[ \t]*$/, '');
-        segments.push({ kind: 'code', lang, code: rawCode, complete: true });
+        segments.push({ kind: 'code', lang, code: rawCode, complete: true, action, path });
         cursor = closeIdx + 3;
         if (normalized[cursor] === '\n') cursor += 1;
       } else {
         const rawCode = normalized.slice(codeStart).replace(/\n[ \t]*$/, '');
-        segments.push({ kind: 'code', lang, code: rawCode, complete: false });
+        segments.push({ kind: 'code', lang, code: rawCode, complete: false, action, path });
         cursor = normalized.length;
       }
       continue;
@@ -79,14 +95,30 @@ export function parseChatSegments(content: string): ChatSegment[] {
 
     const sameLineClose = afterOpen.indexOf('```');
     if (sameLineClose !== -1 && !afterOpen.slice(0, sameLineClose).includes('\n')) {
-      const inlineCode = afterOpen.slice(0, sameLineClose).trim();
-      segments.push({ kind: 'code', lang: '', code: inlineCode, complete: true });
+      const inlineRaw = afterOpen.slice(0, sameLineClose).trim();
+      const attrMatch =
+        /^spid3r:(write|edit|update)\s+(?:path=)?["']?([^"'\s]+)["']?\s+containing=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)')$/i.exec(
+          inlineRaw
+        );
+      if (attrMatch) {
+        const rawKind = attrMatch[1].toLowerCase();
+        const action: ChatCodeAction = rawKind === 'write' ? 'write' : 'edit';
+        const unescaped = (attrMatch[3] ?? attrMatch[4] ?? '')
+          .replace(/\\n/g, '\n')
+          .replace(/\\"/g, '"')
+          .replace(/\\'/g, "'")
+          .replace(/\\\\/g, '\\');
+        segments.push({ kind: 'code', lang: 'spid3r', code: unescaped, complete: true, action, path: attrMatch[2] });
+      } else {
+        segments.push({ kind: 'code', lang: '', code: inlineRaw, complete: true });
+      }
       cursor = openIdx + 3 + sameLineClose + 3;
       continue;
     }
 
     // Streaming unclosed fence before the first newline has arrived.
-    segments.push({ kind: 'code', lang: afterOpen.trim(), code: '', complete: false });
+    const { lang, action, path } = parseFenceInfo(afterOpen);
+    segments.push({ kind: 'code', lang, code: '', complete: false, action, path });
     cursor = normalized.length;
   }
 

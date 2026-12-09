@@ -193,25 +193,48 @@ export function App() {
       lsp.connect(wsUrl('/lsp'));
       lspRef.current = lsp;
       const ai = new AiClient();
+      ai.onStatus((status) => {
+        if (!cancelled) {
+          dispatch({
+            type: 'setAiStatus',
+            phase: status.phase,
+            modelId: status.model?.id ?? null,
+            lastError: status.lastError ?? null,
+          });
+        }
+      });
       ai.connect();
       aiRef.current = ai;
       setAiClient(ai);
       // Reflect the AI runtime's phase in the status bar (plan §11).
       AiClient.fetchStatus()
         .then(({ status, models }) => {
-          dispatch({ type: 'setAiStatus', phase: status.phase, modelId: status.model?.id ?? null });
+          dispatch({
+            type: 'setAiStatus',
+            phase: status.phase,
+            modelId: status.model?.id ?? null,
+            lastError: status.lastError ?? null,
+          });
           // First run (plan §14 Phase 8): no weights on disk means the
           // assistant cannot work at all — offer the download instead of
           // letting every action fail with "model not found".
           if (!cancelled && !models.some((m) => m.present)) setSetupOpen(true);
         })
-        .catch(() => dispatch({ type: 'setAiStatus', phase: 'error', modelId: null }));
+        .catch((err) =>
+          dispatch({
+            type: 'setAiStatus',
+            phase: 'error',
+            modelId: null,
+            lastError: (err as Error)?.message || 'AI bridge unreachable',
+          })
+        );
       if (!cancelled) setBooted(true);
     })();
 
     return () => {
       cancelled = true;
       lspRef.current?.dispose();
+      aiRef.current?.close();
     };
   }, [pushOutput, toast]);
 
@@ -332,6 +355,99 @@ export function App() {
         dispatch({ type: 'setDiagnostics', path, diagnostics, source: 'check' });
       } catch (err) {
         pushOutput([{ kind: 'error', text: `check failed: ${(err as Error).message}` }]);
+      }
+    },
+    [pushOutput]
+  );
+
+  /** Updates an existing workspace file from an approved AI permission card. */
+  const updateFileFromAi = useCallback(
+    async (path: string, content: string, proposal?: Proposal): Promise<boolean> => {
+      try {
+        const existingTab = stateRef.current.tabs.find((t) => t.path === path);
+        let nextContent = content;
+        if (existingTab) {
+          const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(path));
+          if (model) {
+            const editor = monaco.editor.getEditors().find((e) => e.getModel() === model);
+            const useProposal =
+              proposal &&
+              proposal.path === path &&
+              model.getValue().slice(proposal.regionStart, proposal.regionEnd) === proposal.original;
+            const range = useProposal
+              ? (() => {
+                  const s = model.getPositionAt(proposal.regionStart);
+                  const e = model.getPositionAt(proposal.regionEnd);
+                  return new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column);
+                })()
+              : model.getFullModelRange();
+            const text = useProposal ? proposal.proposed : content;
+            if (editor) {
+              editor.executeEdits('spid3r-ai', [{ range, text, forceMoveMarkers: true }]);
+            } else {
+              model.pushEditOperations([], [{ range, text }], () => null);
+            }
+            nextContent = model.getValue();
+          }
+          await api.writeFile(path, nextContent);
+          dispatch({ type: 'markSaved', path, content: nextContent });
+          dispatch({ type: 'activateTab', path });
+        } else {
+          await api.writeFile(path, content);
+          await openFile(path, path.split('/').pop() ?? path);
+          window.dispatchEvent(new Event('spid3r:fs-changed'));
+        }
+        void checkFile(path);
+        toast(`Updated ${path}`, 'success');
+        return true;
+      } catch (err) {
+        toast(`Could not update ${path}: ${(err as Error).message}`, 'error');
+        return false;
+      }
+    },
+    [checkFile, openFile, toast]
+  );
+
+  /** Runs a permission-approved Spid3r CLI command via the bridge. */
+  const runSpid3rCommand = useCallback(
+    async (req: {
+      action: string;
+      file?: string;
+      engine?: string;
+      jit?: string;
+      displayCommand: string;
+    }): Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }> => {
+      try {
+        if (req.file) {
+          const tab = stateRef.current.tabs.find((t) => t.path === req.file);
+          if (tab && tab.content !== tab.savedContent) {
+            await api.writeFile(tab.path, tab.content);
+            dispatch({ type: 'markSaved', path: tab.path, content: tab.content });
+          }
+        }
+        pushOutput([{ kind: 'command', text: req.displayCommand }]);
+        const effectiveEngine = req.engine ?? (req.action.startsWith('run') ? stateRef.current.engine : undefined);
+        const effectiveJit =
+          req.jit ?? (req.action === 'run' && effectiveEngine === 'vm' ? stateRef.current.jit : undefined);
+        const res = await api.exec({
+          action: req.action,
+          file: req.file,
+          engine: effectiveEngine,
+          jit: effectiveJit,
+        });
+        const lines: Array<{ kind: 'stdout' | 'stderr' | 'success' | 'error'; text: string }> = [];
+        if (res.stdout.trim()) lines.push({ kind: 'stdout', text: res.stdout.trimEnd() });
+        if (res.stderr.trim()) lines.push({ kind: 'stderr', text: res.stderr.trimEnd() });
+        lines.push({
+          kind: res.code === 0 ? 'success' : 'error',
+          text: `Process exited with code ${res.code}${res.durationMs ? ` in ${res.durationMs}ms` : ''}`,
+        });
+        pushOutput(lines);
+        return { ok: res.code === 0, code: res.code, stdout: res.stdout, stderr: res.stderr, durationMs: res.durationMs };
+      } catch (err) {
+        const message = (err as Error).message;
+        pushOutput([{ kind: 'error', text: `Command failed: ${message}` }]);
+        return { ok: false, code: -1, stdout: '', stderr: message, error: message };
       }
     },
     [pushOutput]
@@ -1287,6 +1403,8 @@ export function App() {
               onGetTarget={getAiTarget}
               onApplyProposal={applyProposal}
               onCreateFile={createFileFromAi}
+              onUpdateFile={updateFileFromAi}
+              onRunCommand={runSpid3rCommand}
               onDiagnose={diagnoseProblem}
               onOpenSetup={() => setSetupOpen(true)}
               onToast={toast}

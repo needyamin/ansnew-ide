@@ -59,7 +59,7 @@ export const api = {
 
   remove: (path: string) => post<{ ok: boolean }>('/api/fs/delete', { path }),
 
-  exec: (body: { action: string; file: string; engine?: string; jit?: string; extra?: string[] }) =>
+  exec: (body: { action: string; file?: string; engine?: string; jit?: string; extra?: string[] }) =>
     post<ExecResult>('/api/exec', body),
 };
 

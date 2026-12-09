@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiClient, type Proposal } from '../lib/ai';
+import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
-import { useIde } from '../state/ide';
+import { extractProposedActions, isSafeWorkspacePath, parseSpid3rCommand, type ProposedAction } from '../lib/chat-actions';
+import { parseDiff } from '../lib/diff';
+import { useIde, type FileNode } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
 import { IconSend, IconStop } from './icons';
 
@@ -42,9 +45,29 @@ interface Props {
   onApplyProposal: (proposal: Proposal) => boolean;
   /** Writes an approved new file (chat "Create <name>") and opens it. */
   onCreateFile: (path: string, content: string) => Promise<boolean>;
+  /** Updates an existing file after user permission. */
+  onUpdateFile: (path: string, content: string, proposal?: Proposal) => Promise<boolean>;
+  /** Runs a validated Spid3r CLI command after user permission. */
+  onRunCommand: (req: {
+    action: string;
+    file?: string;
+    engine?: string;
+    jit?: string;
+    displayCommand: string;
+  }) => Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }>;
   /** Opens the first-run model manager (Phase 8). */
   onOpenSetup: () => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
+}
+
+interface PermissionItem {
+  id: string;
+  action: ProposedAction;
+  editablePath?: string;
+  proposal?: Proposal | null;
+  proposeError?: string;
+  status: 'pending' | 'running' | 'allowed' | 'denied' | 'failed';
+  result?: { ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string };
 }
 
 interface ChatMessage {
@@ -57,6 +80,8 @@ interface ChatMessage {
   proposalStatus?: ProposalStatus;
   /** True when approving this proposal creates a file instead of editing one. */
   newFile?: boolean;
+  /** Permission-gated actions (create/update file, run Spid3r command). */
+  permissions?: PermissionItem[];
   /** Small caption: which action produced this, and how long it took. */
   meta?: string;
   /** Structured retry payload for failed requests. */
@@ -72,11 +97,23 @@ interface ChatMessage {
 /** Pulls the first fenced code block out of an assistant reply, if any. */
 function extractCode(text: string): string | null {
   const body = String(text ?? '');
-  const fenced = /```[a-zA-Z0-9_.+-]*[ \t]*\r?\n([\s\S]*?)```/.exec(body);
+  const fenced = /```[^\n]*\r?\n([\s\S]*?)```/.exec(body);
   if (fenced) return fenced[1].replace(/\s+$/, '');
   const inline = /```([\s\S]*?)```/.exec(body);
   if (inline) return inline[1].replace(/\s+$/, '');
   return null;
+}
+
+function collectKnownPaths(nodes: FileNode[], tabPaths: string[]): Set<string> {
+  const out = new Set<string>(tabPaths);
+  const walk = (list: FileNode[]) => {
+    for (const n of list) {
+      if (!n.isDir) out.add(n.path);
+      if (n.children) walk(n.children);
+    }
+  };
+  walk(nodes);
+  return out;
 }
 
 /**
@@ -135,7 +172,18 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyProposal, onCreateFile, onOpenSetup, onToast }: Props) {
+export function AIPane({
+  ai,
+  onGetSelection,
+  onInsertCode,
+  onGetTarget,
+  onApplyProposal,
+  onCreateFile,
+  onUpdateFile,
+  onRunCommand,
+  onOpenSetup,
+  onToast,
+}: Props) {
   const { state, dispatch } = useIde();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -157,10 +205,20 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     AiClient.fetchStatus()
       .then(({ status, models: list }) => {
         setModels(list);
-        dispatch({ type: 'setAiStatus', phase: status.phase, modelId: status.model?.id ?? null });
+        dispatch({
+          type: 'setAiStatus',
+          phase: status.phase,
+          modelId: status.model?.id ?? null,
+          lastError: status.lastError ?? null,
+        });
       })
-      .catch(() => {
-        dispatch({ type: 'setAiStatus', phase: 'error', modelId: null });
+      .catch((err) => {
+        dispatch({
+          type: 'setAiStatus',
+          phase: 'error',
+          modelId: null,
+          lastError: (err as Error)?.message || 'AI bridge unreachable',
+        });
       });
   }, [dispatch]);
 
@@ -208,7 +266,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
   const grownRef = useRef(false);
   useEffect(() => {
     if (grownRef.current) return;
-    if (!messages.some((m) => m.proposal)) return;
+    if (!messages.some((m) => m.proposal || (m.permissions && m.permissions.length > 0))) return;
     grownRef.current = true;
     window.dispatchEvent(new CustomEvent('spid3r:panelheight', { detail: { height: 430 } }));
   }, [messages]);
@@ -249,8 +307,118 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     setBusy(false);
     cancelRef.current = null;
     AiClient.fetchStatus()
-      .then(({ status }) => dispatch({ type: 'setAiStatus', phase: status.phase, modelId: status.model?.id ?? null }))
-      .catch(() => {});
+      .then(({ status }) =>
+        dispatch({
+          type: 'setAiStatus',
+          phase: status.phase,
+          modelId: status.model?.id ?? null,
+          lastError: status.lastError ?? null,
+        })
+      )
+      .catch((err) =>
+        dispatch({
+          type: 'setAiStatus',
+          phase: 'error',
+          modelId: null,
+          lastError: (err as Error)?.message || 'AI bridge unreachable',
+        })
+      );
+  };
+
+  /** Updates a single PermissionItem by message index and item id. */
+  const updatePermission = (msgIdx: number, permId: string, updater: (item: PermissionItem) => PermissionItem) => {
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === msgIdx && m.permissions
+          ? { ...m, permissions: m.permissions.map((p) => (p.id === permId ? updater(p) : p)) }
+          : m
+      )
+    );
+  };
+
+  /** Computes a read-only preview diff + compiler verdict for a file permission card. */
+  const previewPermissionDiff = async (msgIdx: number, item: PermissionItem) => {
+    if (!ai || item.action.kind === 'run_command') return;
+    const targetPath = (item.editablePath ?? item.action.path).trim();
+    if (!targetPath || !isSafeWorkspacePath(targetPath)) return;
+
+    let baseline = '';
+    if (item.action.kind === 'edit_file') {
+      const openTab = state.tabs.find((t) => t.path === targetPath);
+      if (openTab) {
+        baseline = openTab.content;
+      } else {
+        try {
+          baseline = (await api.readFile(targetPath)).content;
+        } catch {
+          baseline = '';
+        }
+      }
+    }
+
+    ai.propose(
+      { text: baseline, path: targetPath, regionStart: 0, regionEnd: baseline.length, proposed: item.action.content },
+      {
+        onDone: (res) => {
+          updatePermission(msgIdx, item.id, (cur) => ({ ...cur, proposal: res.proposal ?? null, proposeError: undefined }));
+        },
+        onError: (message) => {
+          updatePermission(msgIdx, item.id, (cur) => ({ ...cur, proposeError: message }));
+        },
+      }
+    );
+  };
+
+  /** Executes a permission card only after the user clicks Allow. */
+  const approvePermission = async (msgIdx: number, item: PermissionItem) => {
+    updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'running' }));
+    if (item.action.kind === 'write_file') {
+      const targetPath = (item.editablePath ?? item.action.path).trim();
+      if (!isSafeWorkspacePath(targetPath)) {
+        onToast(`Unsafe file path: ${targetPath}`, 'error');
+        updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'failed' }));
+        return;
+      }
+      const ok = await onCreateFile(targetPath, item.action.content);
+      updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: ok ? 'allowed' : 'failed' }));
+      return;
+    }
+
+    if (item.action.kind === 'edit_file') {
+      const targetPath = (item.editablePath ?? item.action.path).trim();
+      if (!isSafeWorkspacePath(targetPath)) {
+        onToast(`Unsafe file path: ${targetPath}`, 'error');
+        updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'failed' }));
+        return;
+      }
+      const ok = await onUpdateFile(targetPath, item.action.content, item.proposal ?? undefined);
+      updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: ok ? 'allowed' : 'failed' }));
+      return;
+    }
+
+    const parsed = item.action.parsed;
+    if (!parsed.valid) {
+      onToast(parsed.reason, 'error');
+      updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'failed' }));
+      return;
+    }
+
+    const res = await onRunCommand({
+      action: parsed.action,
+      file: parsed.file,
+      engine: parsed.engine,
+      jit: parsed.jit,
+      displayCommand: parsed.displayCommand,
+    });
+    updatePermission(msgIdx, item.id, (cur) => ({
+      ...cur,
+      status: res.ok ? 'allowed' : 'failed',
+      result: res,
+    }));
+  };
+
+  const denyPermission = (msgIdx: number, permId: string) => {
+    updatePermission(msgIdx, permId, (cur) => ({ ...cur, status: 'denied' }));
   };
 
   // ---------------------------------------------------------------- chat
@@ -282,6 +450,11 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
       }
     }
     const boundedHistory = history.slice(-6);
+    const knownPaths = collectKnownPaths(
+      state.tree,
+      state.tabs.map((t) => t.path)
+    );
+    const targetMsgIdx = messages.length + 1;
     begin(text, 'chat');
     // Ground the question in what the user is looking at: the selection when
     // there is one, otherwise the open buffer, plus the project index when the
@@ -302,7 +475,23 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
       {
         onToken: appendToken,
         onDone: (result) => {
-          finishMessage({ content: result.text.trim() || '(empty response)' });
+          const replyText = result.text.trim() || '(empty response)';
+          const proposed = extractProposedActions(text, replyText, target?.path ?? state.activePath, knownPaths);
+          const permissions: PermissionItem[] = proposed.map((act) => ({
+            id: act.id,
+            action: act,
+            editablePath: act.kind === 'write_file' ? act.path : undefined,
+            status: 'pending',
+          }));
+          finishMessage({
+            content: replyText,
+            permissions: permissions.length > 0 ? permissions : undefined,
+          });
+          for (const item of permissions) {
+            if (item.action.kind === 'write_file' || item.action.kind === 'edit_file') {
+              void previewPermissionDiff(targetMsgIdx, item);
+            }
+          }
           settle();
         },
         onError: (message) => {
@@ -663,11 +852,31 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
           ? 'off (starts on first use)'
           : 'starting…';
 
+  const startEngine = () => {
+    dispatch({ type: 'setAiStatus', phase: 'starting', modelId: state.ai.modelId, lastError: null });
+    ai?.start('chat');
+  };
+
   return (
     <div className="aipane">
       <div className="aipane__header">
         <span className={`status-dot status-dot--${state.ai.phase === 'ready' ? 'ready' : state.ai.phase === 'error' ? 'error' : 'connecting'}`} />
         <span className="aipane__phase">{phaseLabel}</span>
+        {state.ai.phase === 'error' && state.ai.lastError && (
+          <span className="aipane__error-detail" title={state.ai.lastError}>
+            {state.ai.lastError}
+          </span>
+        )}
+        {state.ai.phase === 'error' && state.ai.enabled && (
+          <button className="mini" onClick={startEngine} title="Restart the local AI inference engine">
+            Retry
+          </button>
+        )}
+        {state.ai.phase === 'stopped' && state.ai.enabled && (
+          <button className="mini" onClick={startEngine} title="Start the local AI inference engine now">
+            Start AI
+          </button>
+        )}
         {(chatModel && !chatModel.present) || (codeModel && !codeModel.present) ? (
           <button className="mini" style={{ color: 'var(--warning)' }} onClick={onOpenSetup} title="Open the model manager">
             model weights missing — set up
@@ -753,13 +962,40 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                         onToast={onToast}
                       />
                     ) : m.streaming ? (
-                      '…'
+                      state.ai.phase === 'starting' ? 'Loading AI model…' : 'Thinking…'
                     ) : (
                       ''
                     )}
                   </div>
                 ) : (
                   <div className="aipane__msg-text">{m.content}</div>
+                )}
+                {m.permissions && m.permissions.length > 0 && (
+                  <div className="aipane__perms">
+                    {m.permissions.map((perm) => (
+                      <PermissionCard
+                        key={perm.id}
+                        item={perm}
+                        onPathChange={(nextPath) =>
+                          updatePermission(i, perm.id, (cur) => ({ ...cur, editablePath: nextPath }))
+                        }
+                        onAllow={() => void approvePermission(i, perm)}
+                        onDeny={() => denyPermission(i, perm.id)}
+                        onRunAfterFile={(filePath) => {
+                          const parsed = parseSpid3rCommand(`spid3r run ${filePath}`);
+                          if (!parsed.valid) return;
+                          void onRunCommand({
+                            action: parsed.action,
+                            file: parsed.file,
+                            displayCommand: parsed.displayCommand,
+                          }).then((res) => {
+                            updatePermission(i, perm.id, (cur) => ({ ...cur, result: res }));
+                          });
+                        }}
+                        onFixError={(errText) => sendChat(`Fix this error:\n\`\`\`\n${errText.slice(0, 1500)}\n\`\`\``)}
+                      />
+                    ))}
+                  </div>
                 )}
                 {m.role === 'assistant' && !m.streaming && m.content && !m.proposal && (
                   <div className="aipane__msg-actions">
@@ -885,6 +1121,156 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+function PermissionCard({
+  item,
+  onPathChange,
+  onAllow,
+  onDeny,
+  onRunAfterFile,
+  onFixError,
+}: {
+  item: PermissionItem;
+  onPathChange: (nextPath: string) => void;
+  onAllow: () => void;
+  onDeny: () => void;
+  onRunAfterFile: (filePath: string) => void;
+  onFixError: (errText: string) => void;
+}) {
+  const { action } = item;
+  const isFile = action.kind === 'write_file' || action.kind === 'edit_file';
+  const effectivePath = isFile ? (item.editablePath ?? action.path) : '';
+  const isMatrix = isFile && /\.(matrix|mt)$/i.test(effectivePath.trim());
+  const parseBlocked = Boolean(isMatrix && item.proposal && !item.proposal.valid);
+  const cmdInvalid = action.kind === 'run_command' && !action.parsed.valid;
+  const allowDisabled = item.status !== 'pending' || parseBlocked || cmdInvalid;
+
+  const badgeLabel =
+    action.kind === 'write_file'
+      ? 'CREATE FILE'
+      : action.kind === 'edit_file'
+        ? 'UPDATE FILE'
+        : 'RUN SPID3R';
+  const badgeMod =
+    action.kind === 'write_file' ? 'write' : action.kind === 'edit_file' ? 'edit' : 'run';
+
+  const diffLines = item.proposal?.diff ? parseDiff(item.proposal.diff) : [];
+
+  return (
+    <div className="perm-card" data-testid="ai-permission">
+      <div className="perm-card__head">
+        <span className={`perm-card__badge perm-card__badge--${badgeMod}`}>{badgeLabel}</span>
+        <span className="perm-card__summary">{action.summary}</span>
+        {isMatrix && item.proposal && (
+          <span className={`diff__badge diff__badge--${item.proposal.valid ? 'ok' : 'bad'}`}>
+            {item.proposal.valid
+              ? 'parses'
+              : `check failed${item.proposal.invalidReason ? `: ${item.proposal.invalidReason}` : ''}`}
+          </span>
+        )}
+      </div>
+
+      {action.kind === 'write_file' && item.status === 'pending' && (
+        <div className="perm-card__path-row">
+          <label className="perm-card__path-label">
+            Path:
+            <input
+              type="text"
+              className="perm-card__path-input"
+              value={effectivePath}
+              onChange={(e) => onPathChange(e.target.value)}
+              spellCheck={false}
+            />
+          </label>
+        </div>
+      )}
+
+      {action.kind === 'run_command' && (
+        <div className="perm-card__cmd">
+          <code>$ {action.parsed.displayCommand}</code>
+          {!action.parsed.valid && <div className="perm-card__warn">{action.parsed.reason}</div>}
+        </div>
+      )}
+
+      {isFile && diffLines.length > 0 && (
+        <div className="diff__body perm-card__diff">
+          {diffLines.slice(0, 60).map((line, idx) => (
+            <div key={idx} className={`diff__line diff__line--${line.kind}`}>
+              <span className="diff__sign">
+                {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'hunk' ? '@' : ' '}
+              </span>
+              <span className="diff__text">{line.text}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {item.result && (
+        <div className={`perm-card__output${item.result.ok ? '' : ' perm-card__output--err'}`}>
+          {(item.result.stdout || item.result.stderr || item.result.error || '(no output)').trimEnd()}
+          <div className="perm-card__exit">
+            exit {item.result.code}
+            {item.result.durationMs ? ` · ${item.result.durationMs} ms` : ''}
+          </div>
+        </div>
+      )}
+
+      <div className="perm-card__foot">
+        {item.status === 'pending' && (
+          <>
+            <button
+              className="mini mini--primary"
+              disabled={allowDisabled}
+              onClick={onAllow}
+              title={
+                parseBlocked
+                  ? 'Fix syntax check errors before allowing'
+                  : cmdInvalid
+                    ? 'Only valid workspace spid3r commands can be run'
+                    : 'Allow this action'
+              }
+            >
+              Allow
+            </button>
+            <button className="mini" onClick={onDeny}>
+              Deny
+            </button>
+            <span className="diff__note">Permission required — nothing runs or changes until you click Allow.</span>
+          </>
+        )}
+        {item.status === 'running' && <span className="diff__note">Running…</span>}
+        {item.status === 'allowed' && (
+          <>
+            <span className="diff__note diff__note--ok">
+              {isFile ? `Allowed — saved ${effectivePath}.` : 'Allowed — command completed.'}
+            </span>
+            {isMatrix && (
+              <button className="mini" onClick={() => onRunAfterFile(effectivePath)}>
+                Run {effectivePath}
+              </button>
+            )}
+          </>
+        )}
+        {item.status === 'denied' && <span className="diff__note">Denied — no changes were made.</span>}
+        {item.status === 'failed' && (
+          <>
+            <span className="diff__note" style={{ color: 'var(--error)' }}>
+              {item.result ? `Command failed (exit ${item.result.code}).` : 'Action failed.'}
+            </span>
+            {item.result && (
+              <button
+                className="mini"
+                onClick={() => onFixError(item.result?.stderr || item.result?.error || item.result?.stdout || '')}
+              >
+                Fix with AI
+              </button>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }

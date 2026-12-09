@@ -124,6 +124,24 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     owned.clear();
   };
 
+  /** Starts the engine for `task` while pushing live starting/ready/error status frames. */
+  async function ensureTaskStarted(task) {
+    const before = runtime.status();
+    if (before.phase !== 'ready') {
+      send({ type: 'status', status: { ...before, phase: 'starting', lastError: null } });
+    }
+    try {
+      const status = await runtime.ensureStarted(task);
+      send({ type: 'status', status });
+      return status;
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        send({ type: 'status', status: runtime.status() });
+      }
+      throw err;
+    }
+  }
+
   ws.on('close', () => {
     open = false;
     cancelOwned();
@@ -275,7 +293,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
       case 'start': {
         try {
-          const status = await runtime.ensureStarted(msg.task || 'chat');
+          const status = await ensureTaskStarted(msg.task || 'chat');
           send({ type: 'ready', status });
         } catch (err) {
           send({ type: 'error', message: err.message });
@@ -296,7 +314,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         try {
           const cfg = getConfig();
           const task = msg.task || 'completion';
-          await runtime.ensureStarted(task);
+          await ensureTaskStarted(task);
 
           // Three request shapes:
           //  a) explicit prefix/suffix/context (the renderer already sliced)
@@ -375,7 +393,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         const id = String(msg.id ?? '');
         try {
           const cfg = getConfig();
-          await runtime.ensureStarted('chat');
+          await ensureTaskStarted('chat');
           // A client may send conversation history (follow-up questions). The
           // preamble must still lead it: previously any supplied `messages`
           // replaced the whole array, so a multi-turn chat lost its grounding
@@ -558,7 +576,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             );
           }
 
-          await runtime.ensureStarted('code');
+          await ensureTaskStarted('code');
           const primer = await languagePrimer();
           const project = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
           const messages =
@@ -685,7 +703,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             maxTokens = Number(msg.maxTokens ?? cfg.maxTokensExplain);
           }
 
-          await runtime.ensureStarted('chat');
+          await ensureTaskStarted('chat');
           const result = await generateOwned({
             requestId: id,
             messages,

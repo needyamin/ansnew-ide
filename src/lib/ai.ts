@@ -23,6 +23,7 @@ export interface AiStatus {
   ctxTokens?: number | null;
   residentBytes?: number;
   startedAt?: number | null;
+  lastError?: string | null;
   perf?: {
     at: number;
     task: string;
@@ -134,6 +135,10 @@ export class AiClient {
   private retried = new Set<string>();
   private connected = false;
   private queue: Array<() => void> = [];
+  private statusListeners = new Set<(status: AiStatus) => void>();
+  private intentionalClose = false;
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private reconnectAttempt = 0;
 
   /**
    * How long to wait for the bridge to acknowledge a request. It answers before
@@ -149,12 +154,41 @@ export class AiClient {
    */
   private static readonly SILENCE_MS = 90000;
 
+  onStatus(cb: (status: AiStatus) => void): () => void {
+    this.statusListeners.add(cb);
+    return () => {
+      this.statusListeners.delete(cb);
+    };
+  }
+
+  private emitStatus(status: AiStatus | undefined): void {
+    if (!status) return;
+    for (const cb of this.statusListeners) {
+      try {
+        cb(status);
+      } catch {
+        /* listener errors must not break the socket */
+      }
+    }
+  }
+
   connect(): void {
     if (this.ws) return;
+    this.intentionalClose = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     const ws = new WebSocket(wsUrl('/ai'));
     this.ws = ws;
     ws.onopen = () => {
       this.connected = true;
+      this.reconnectAttempt = 0;
+      try {
+        ws.send(JSON.stringify({ type: 'status' }));
+      } catch {
+        /* ignore */
+      }
       // Flush anything requested while the socket was opening.
       for (const fn of this.queue) fn();
       this.queue = [];
@@ -164,6 +198,10 @@ export class AiClient {
       try {
         msg = JSON.parse(ev.data);
       } catch {
+        return;
+      }
+      if (msg.type === 'status' || msg.type === 'ready') {
+        this.emitStatus(msg.status);
         return;
       }
       if (msg.type === 'progress') {
@@ -275,6 +313,22 @@ export class AiClient {
       this.sent.clear();
       this.retried.clear();
       this.ws = null;
+      this.emitStatus({
+        phase: 'error',
+        model: null,
+        port: null,
+        activeRequests: 0,
+        lastError: 'Bridge connection closed — reconnecting…',
+      });
+      if (!this.intentionalClose && !this.reconnectTimer) {
+        const delays = [1500, 3000, 5000];
+        const delay = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
+        this.reconnectAttempt += 1;
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          if (!this.intentionalClose && !this.ws) this.connect();
+        }, delay);
+      }
     };
     ws.onerror = () => {
       /* onclose follows */
@@ -388,26 +442,39 @@ export class AiClient {
   /** Fetches status + model inventory. One-shot: opens, asks, closes. */
   static fetchStatus(): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
     return new Promise((resolve, reject) => {
+      let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
       const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
         ws.close();
         reject(new Error('AI status request timed out'));
       }, 10000);
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'status') {
+          settled = true;
           clearTimeout(timeout);
           resolve({ status: msg.status, models: msg.models });
           ws.close();
         } else if (msg.type === 'error') {
+          settled = true;
           clearTimeout(timeout);
           reject(new Error(msg.message));
           ws.close();
         }
       };
       ws.onerror = () => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timeout);
         reject(new Error('cannot reach the AI bridge'));
+      };
+      ws.onclose = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        reject(new Error('AI status connection closed'));
       };
       ws.onopen = () => ws.send(JSON.stringify({ type: 'status' }));
     });
@@ -643,6 +710,11 @@ export class AiClient {
   }
 
   close(): void {
+    this.intentionalClose = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
     this.ws?.close();
     this.ws = null;
     this.connected = false;
@@ -652,5 +724,6 @@ export class AiClient {
     this.sent.clear();
     this.retried.clear();
     this.queue = [];
+    this.statusListeners.clear();
   }
 }

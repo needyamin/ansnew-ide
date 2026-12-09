@@ -23,6 +23,16 @@ interface Props {
   onApplyProposal: (proposal: Proposal) => boolean;
   /** Writes an approved new file (chat "Create <name>") and opens it. */
   onCreateFile: (path: string, content: string) => Promise<boolean>;
+  /** Updates an existing file after user permission. */
+  onUpdateFile: (path: string, content: string, proposal?: Proposal) => Promise<boolean>;
+  /** Executes a validated Spid3r CLI command after user permission. */
+  onRunCommand: (req: {
+    action: string;
+    file?: string;
+    engine?: string;
+    jit?: string;
+    displayCommand: string;
+  }) => Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }>;
   /** Queues a diagnosis request for the AI pane. */
   onDiagnose: (diagnostic: Diagnostic & { path: string }) => void;
   /** Opens the first-run model manager (Phase 8). */
@@ -44,6 +54,8 @@ export function Panel({
   onGetTarget,
   onApplyProposal,
   onCreateFile,
+  onUpdateFile,
+  onRunCommand,
   onDiagnose,
   onOpenSetup,
   onToast,
@@ -195,6 +207,8 @@ export function Panel({
             onGetTarget={onGetTarget}
             onApplyProposal={onApplyProposal}
             onCreateFile={onCreateFile}
+            onUpdateFile={onUpdateFile}
+            onRunCommand={onRunCommand}
             onOpenSetup={onOpenSetup}
             onToast={onToast}
           />

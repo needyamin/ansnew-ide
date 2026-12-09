@@ -274,16 +274,20 @@ function buildArgs({ action, file, engine, jit, extra = [] }) {
       return ['bundle', file, '--target', 'wasm', ...extra];
     case 'test':
       return ['test', '--format', 'json'];
+    case 'version':
+      return ['--version'];
     default:
       throw new Error(`unknown action: ${action}`);
   }
 }
 
+const FILELESS_ACTIONS = new Set(['test', 'version']);
+
 app.post('/api/exec', async (req, res) => {
   try {
-    const { action, file, engine, extra } = req.body || {};
-    if (!file) throw new Error('file is required');
-    const args = buildArgs({ action, file: safeResolve(file), engine, extra });
+    const { action, file, engine, jit, extra } = req.body || {};
+    if (!FILELESS_ACTIONS.has(action) && !file) throw new Error('file is required');
+    const args = buildArgs({ action, file: file ? safeResolve(file) : undefined, engine, jit, extra });
     const started = Date.now();
     const result = await runSpid3rBuffered(args, { cwd: WORKSPACE_ROOT, timeout: 60000 });
     res.json({ ok: true, ...result, durationMs: Date.now() - started, argv: args });
@@ -299,6 +303,7 @@ app.use(express.static(DIST));
 app.get(/^\/(?!api\/).*/, async (_req, res) => {
   try {
     const html = await fs.readFile(path.join(DIST, 'index.html'), 'utf8');
+    res.setHeader('Cache-Control', 'no-store');
     res.type('html').send(html);
   } catch {
     res
