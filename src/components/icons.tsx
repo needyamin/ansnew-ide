@@ -113,6 +113,27 @@ export const IconPanel = ({ size = 14 }: Props) => (
   </svg>
 );
 
+/** Copilot-style sparkle for the AI chat toggle (VS Code's chat glyph). */
+export const IconSparkle = ({ size = 14 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M8 1.6c.5 2.9 1.7 4.1 4.6 4.6-2.9.5-4.1 1.7-4.6 4.6-.5-2.9-1.7-4.1-4.6-4.6 2.9-.5 4.1-1.7 4.6-4.6z" />
+    <path d="M12.6 9.9c.25 1.45.85 2.05 2.3 2.3-1.45.25-2.05.85-2.3 2.3-.25-1.45-.85-2.05-2.3-2.3 1.45-.25 2.05-.85 2.3-2.3z" />
+  </svg>
+);
+
+export const IconPlus = ({ size = 14 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M8 3.2v9.6M3.2 8h9.6" />
+  </svg>
+);
+
+export const IconCircleOff = ({ size = 14 }: Props) => (
+  <svg {...base(size)}>
+    <circle cx="8" cy="8" r="5.6" />
+    <path d="M4.2 11.8L11.8 4.2" />
+  </svg>
+);
+
 export const IconSplit = ({ size = 14 }: Props) => (
   <svg {...base(size)}>
     <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1" />

@@ -36,7 +36,6 @@ try {
   await page.waitForTimeout(2500);
   await page.locator('.tree__row', { hasText: 'hello.matrix' }).first().click();
   await page.waitForTimeout(1200);
-  await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
   await page.waitForTimeout(400);
 
   const before = await readBuffer();

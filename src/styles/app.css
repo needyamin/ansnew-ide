@@ -1277,51 +1277,8 @@ kbd {
   min-height: 0;
 }
 
-.aipane__header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-  row-gap: 4px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--border);
-  font-size: 11px;
-  flex-shrink: 0;
-}
-
-.aipane__phase {
-  color: var(--fg-tertiary);
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.aipane__header .mini {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--fg-secondary);
-  font-size: 10px;
-  padding: 2px 8px;
-  border-radius: 3px;
-  cursor: pointer;
-}
-
-.aipane__header .mini:hover:not(:disabled) {
-  color: var(--fg-primary);
-  border-color: var(--fg-tertiary);
-}
-
-.aipane__header .mini:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-/* Chat-model switcher: a compact select styled like the header buttons. */
-.aipane__model-select {
-  max-width: 210px;
-  font-family: inherit;
-}
+/* The AI pane's header/composer styles live in the AI chat sidebar block at
+   the end of this file (VS Code Copilot Chat layout). */
 
 .aipane__list {
   flex: 1;
@@ -2225,5 +2182,155 @@ kbd {
   }
   .welcome__title {
     font-size: 18px;
+  }
+}
+
+/* ------------------------------------------------------------- AI chat sidebar
+   VS Code Copilot Chat layout: a right-hand sidebar beside the editor, with a
+   slim header (title + model + icon actions), a scrolling message list, and a
+   rounded composer card at the bottom. Uses the same theme tokens as the rest
+   of the workbench, so it tracks light/dark with everything else. */
+
+.aichat {
+  flex-shrink: 0;
+  position: relative;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.aichat__resizer {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+  z-index: 15;
+  touch-action: none;
+}
+
+.aichat__resizer:hover {
+  background: var(--accent);
+}
+
+.aipane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* VS Code chat headers are quiet: small caps title, thin rule, icon actions. */
+.aipane__header {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
+  height: 36px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  flex-shrink: 0;
+  color: var(--fg-secondary);
+}
+
+.aipane__title {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--fg-primary);
+}
+
+.aipane__phase {
+  color: var(--fg-tertiary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aipane__header .mini {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.aipane__header .mini:hover:not(:disabled) {
+  color: var(--fg-primary);
+  border-color: var(--fg-tertiary);
+}
+
+.aipane__header .mini:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aipane__header .iconbtn {
+  width: 26px;
+  height: 26px;
+}
+
+.aipane__header .iconbtn--active {
+  color: var(--accent);
+  background: var(--bg-hover);
+}
+
+/* Chat-model switcher: a compact select styled like the header buttons. */
+.aipane__model-select {
+  max-width: 190px;
+  font-family: inherit;
+}
+
+/* Composer card: the rounded input block VS Code uses at the panel bottom. */
+.aipane__composer {
+  flex-shrink: 0;
+  margin: 8px 10px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-primary);
+  overflow: hidden;
+}
+
+.aipane__composer:focus-within {
+  border-color: var(--accent);
+}
+
+.aipane__input {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+}
+
+.aipane__footnote {
+  padding: 5px 10px 7px;
+  font-size: 10px;
+  color: var(--fg-tertiary);
+  text-align: center;
+}
+
+/* The old bottom-panel sizing rules no longer apply; keep the list and
+   messages comfortably narrow for a sidebar. */
+.aipane__list {
+  padding: 12px 12px 6px;
+}
+
+@media (max-width: 860px) {
+  .aichat {
+    position: fixed;
+    right: 0;
+    top: var(--h-titlebar);
+    bottom: var(--h-statusbar, 24px);
+    width: min(92vw, 360px) !important;
+    z-index: 60;
+    box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25);
   }
 }

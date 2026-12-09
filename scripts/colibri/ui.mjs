@@ -39,7 +39,6 @@ try {
 
   await page.goto(`http://127.0.0.1:${PORT}/`, { waitUntil: 'networkidle' });
   await page.waitForTimeout(2500);
-  await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
   await page.waitForTimeout(600);
 
   const select = page.locator('.aipane__model-select');

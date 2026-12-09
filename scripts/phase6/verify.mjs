@@ -277,7 +277,6 @@ const readBuffer = async () => {
 // open the small demo file and select everything
 await page.locator('.tree__row', { hasText: 'ai_demo.matrix' }).first().click();
 await page.waitForTimeout(1800);
-await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
 await page.waitForTimeout(400);
 
 const editor = page.locator('.monaco-editor').first();
@@ -344,8 +343,8 @@ try {
   await page.locator('.problem__ai').first().click();
   await page.waitForTimeout(600);
 
-  const activeTab = await page.locator('.panel__tab--active').first().innerText();
-  problemRouted = /AI CHAT/i.test(activeTab);
+  // The Problems-row action now routes into the right-hand chat sidebar.
+  problemRouted = (await page.locator('.aichat').count()) > 0;
   await page.waitForFunction(
     () => {
       const msgs = [...document.querySelectorAll('.aipane__msg--assistant .aipane__msg-text')];

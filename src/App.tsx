@@ -5,6 +5,7 @@ import { Explorer } from './components/Explorer';
 import { Panel } from './components/Panel';
 import { StatusBar } from './components/StatusBar';
 import { Tabs } from './components/Tabs';
+import { AIPane } from './components/AIPane';
 import { Palette, type Command } from './components/Palette';
 import {
   IconFiles,
@@ -52,6 +53,7 @@ export function App() {
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
   );
   const sidebarDragRef = useRef(false);
+  const chatDragRef = useRef(false);
 
   const lspRef = useRef<LspClient | null>(null);
   const aiRef = useRef<AiClient | null>(null);
@@ -94,6 +96,13 @@ export function App() {
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
+      if (chatDragRef.current) {
+        // Right sidebar: the resizer is its left edge, so width follows the
+        // cursor mirrored around the window edge.
+        const max = Math.max(280, Math.min(760, window.innerWidth - 320));
+        dispatch({ type: 'setAiChatWidth', width: Math.max(280, Math.min(max, window.innerWidth - e.clientX)) });
+        return;
+      }
       if (!sidebarDragRef.current) return;
       const activityW = window.innerWidth <= 600 ? 40 : 48;
       const max = Math.max(180, Math.min(480, window.innerWidth - 220));
@@ -101,6 +110,7 @@ export function App() {
     };
     const onUp = () => {
       sidebarDragRef.current = false;
+      chatDragRef.current = false;
       document.body.style.cursor = '';
     };
     const onResize = () => {
@@ -1029,6 +1039,9 @@ export function App() {
       } else if (mod && e.key === '`') {
         e.preventDefault();
         dispatch({ type: 'setPanelTab', tab: 'terminal' });
+      } else if (mod && e.altKey && e.key.toLowerCase() === 'i') {
+        e.preventDefault();
+        dispatch({ type: 'setAiChatVisible', visible: !stateRef.current.aiChatVisible });
       } else if (e.key === 'F5' && !e.shiftKey) {
         e.preventDefault();
         void runActive();
@@ -1386,6 +1399,7 @@ export function App() {
               onBuild={() => void buildNative()}
               onBundle={() => void bundleWasm()}
               onTogglePanel={() => dispatch({ type: 'togglePanel' })}
+              onToggleChat={() => dispatch({ type: 'setAiChatVisible', visible: !state.aiChatVisible })}
             />
             <Breadcrumbs path={state.activePath} />
             <Editor
@@ -1399,19 +1413,35 @@ export function App() {
             <Panel
               onOpenFile={openFile}
               onClose={() => dispatch({ type: 'setPanelVisible', visible: false })}
-              ai={aiClient}
-              onGetSelection={getSelection}
-              onInsertCode={insertAtCursor}
-              onGetTarget={getAiTarget}
-              onApplyProposal={applyProposal}
-              onCreateFile={createFileFromAi}
-              onUpdateFile={updateFileFromAi}
-              onRunCommand={runSpid3rCommand}
               onDiagnose={diagnoseProblem}
-              onOpenSetup={() => setSetupOpen(true)}
-              onToast={toast}
             />
           </div>
+
+          {state.aiChatVisible && (
+            <aside className="aichat" style={{ width: state.aiChatWidth }}>
+              <div
+                className="aichat__resizer"
+                title="Drag to resize"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  chatDragRef.current = true;
+                  document.body.style.cursor = 'ew-resize';
+                }}
+              />
+              <AIPane
+                ai={aiClient}
+                onGetSelection={getSelection}
+                onInsertCode={insertAtCursor}
+                onGetTarget={getAiTarget}
+                onApplyProposal={applyProposal}
+                onCreateFile={createFileFromAi}
+                onUpdateFile={updateFileFromAi}
+                onRunCommand={runSpid3rCommand}
+                onOpenSetup={() => setSetupOpen(true)}
+                onToast={toast}
+              />
+            </aside>
+          )}
         </div>
 
         <StatusBar

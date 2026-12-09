@@ -114,8 +114,8 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
 
       <button
         className="status-item status-item--clickable status-item--truncate"
-        onClick={() => dispatch({ type: 'setPanelTab', tab: 'ai' })}
-        title="Local AI assistant — click to open chat"
+        onClick={() => dispatch({ type: 'setAiChatVisible', visible: !state.aiChatVisible })}
+        title="Local AI assistant — click to toggle the chat sidebar (Ctrl+Alt+I)"
       >
         <span
           className="status-dot"

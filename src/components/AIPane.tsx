@@ -6,7 +6,7 @@ import { extractProposedActions, isSafeWorkspacePath, parseSpid3rCommand, type P
 import { parseDiff } from '../lib/diff';
 import { useIde, type FileNode } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
-import { IconSend, IconStop } from './icons';
+import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff } from './icons';
 
 /**
  * AI assistant pane — plan.md §11 (Features B–F) / Phase 6.
@@ -893,6 +893,8 @@ export function AIPane({
   return (
     <div className="aipane">
       <div className="aipane__header">
+        <IconSparkle size={14} />
+        <span className="aipane__title">CHAT</span>
         <span className={`status-dot status-dot--${state.ai.phase === 'ready' ? 'ready' : state.ai.phase === 'error' ? 'error' : 'connecting'}`} />
         <span className="aipane__phase">{phaseLabel}</span>
         {state.ai.phase === 'error' && state.ai.lastError && (
@@ -915,6 +917,7 @@ export function AIPane({
             model weights missing — set up
           </button>
         ) : null}
+        <div style={{ flex: 1 }} />
         {chatCandidates.length > 1 && (
           <select
             className="mini aipane__model-select"
@@ -936,25 +939,28 @@ export function AIPane({
             })}
           </select>
         )}
-        <div style={{ flex: 1 }} />
         <button
-          className={`mini${state.ai.projectContext ? ' mini--active' : ''}`}
+          className={`iconbtn${state.ai.projectContext ? ' iconbtn--active' : ''}`}
           onClick={() => dispatch({ type: 'toggleAiProjectContext' })}
-          title="Include a real index of this project's .matrix files in every request, chat included (plan §5F: only when permitted). The open file and any selection are always sent."
+          title="Project context: include a real index of this project's .matrix files in every request, chat included (plan §5F: only when permitted). The open file and any selection are always sent."
           aria-pressed={state.ai.projectContext}
         >
-          Project context
+          <IconFiles size={14} />
         </button>
         <button
-          className="mini"
+          className="iconbtn"
           disabled={busy || messages.length === 0}
           onClick={() => setMessages([])}
-          title="Clear chat history"
+          title="New chat — clear history"
         >
-          Clear
+          <IconPlus size={14} />
         </button>
-        <button className="mini" onClick={() => dispatch({ type: 'toggleAi' })}>
-          {state.ai.enabled ? 'Disable AI' : 'Enable AI'}
+        <button
+          className="iconbtn"
+          onClick={() => dispatch({ type: 'toggleAi' })}
+          title={state.ai.enabled ? 'Disable AI' : 'Enable AI'}
+        >
+          <IconCircleOff size={14} />
         </button>
       </div>
 
@@ -1111,73 +1117,75 @@ export function AIPane({
             })}
           </div>
 
-          <div className="aipane__actions">
-            <button
-              className="mini"
-              disabled={busy}
-              onClick={() => runCodeTask('generate', input)}
-              title="Replace the selection (or the whole file) with code generated from the instruction"
-            >
-              Generate
-            </button>
-            <button
-              className="mini"
-              disabled={busy}
-              onClick={() => runCodeTask('refactor', input)}
-              title="Refactor the selection (or the whole file) — shown as a diff first"
-            >
-              Refactor
-            </button>
-            <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
-              Explain
-            </button>
-            <button
-              className="mini"
-              disabled={busy}
-              onClick={fixProblems}
-              title="Send this file's compiler diagnostics to the assistant"
-            >
-              Fix problems{problemCount ? ` (${problemCount})` : ''}
-            </button>
-            {busy && (
-              <button className="mini" onClick={stopGeneration}>
-                Stop
-              </button>
-            )}
-          </div>
-
-          <div className="aipane__input">
-            <textarea
-              value={input}
-              placeholder={
-                busy
-                  ? 'Generating…'
-                  : 'Ask about Spid3r, or describe the change you want… (Enter to send, Shift+Enter for a newline)'
-              }
-              disabled={busy}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  sendChat(input);
+          <div className="aipane__composer">
+            <div className="aipane__input">
+              <textarea
+                value={input}
+                placeholder={
+                  busy
+                    ? 'Generating…'
+                    : 'Ask about Spid3r, or describe the change you want… (Enter to send, Shift+Enter for a newline)'
                 }
-              }}
-              rows={2}
-            />
-            {busy ? (
-              <button className="aipane__send aipane__send--stop" onClick={stopGeneration} title="Stop generation">
-                <IconStop size={12} />
-              </button>
-            ) : (
+                disabled={busy}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    sendChat(input);
+                  }
+                }}
+                rows={2}
+              />
+              {busy ? (
+                <button className="aipane__send aipane__send--stop" onClick={stopGeneration} title="Stop generation">
+                  <IconStop size={12} />
+                </button>
+              ) : (
+                <button
+                  className="aipane__send"
+                  disabled={!input.trim()}
+                  onClick={() => sendChat(input)}
+                  title="Send message (Enter)"
+                >
+                  <IconSend size={13} />
+                </button>
+              )}
+            </div>
+            <div className="aipane__actions">
               <button
-                className="aipane__send"
-                disabled={!input.trim()}
-                onClick={() => sendChat(input)}
-                title="Send message (Enter)"
+                className="mini"
+                disabled={busy}
+                onClick={() => runCodeTask('generate', input)}
+                title="Replace the selection (or the whole file) with code generated from the instruction"
               >
-                <IconSend size={13} />
+                Generate
               </button>
-            )}
+              <button
+                className="mini"
+                disabled={busy}
+                onClick={() => runCodeTask('refactor', input)}
+                title="Refactor the selection (or the whole file) — shown as a diff first"
+              >
+                Refactor
+              </button>
+              <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
+                Explain
+              </button>
+              <button
+                className="mini"
+                disabled={busy}
+                onClick={fixProblems}
+                title="Send this file's compiler diagnostics to the assistant"
+              >
+                Fix problems{problemCount ? ` (${problemCount})` : ''}
+              </button>
+              {busy && (
+                <button className="mini" onClick={stopGeneration}>
+                  Stop
+                </button>
+              )}
+            </div>
+            <div className="aipane__footnote">Runs locally — nothing leaves this machine. Verify generated code.</div>
           </div>
         </>
       )}

@@ -36,8 +36,6 @@ try {
   await page.waitForTimeout(2500);
   // Start clean: an existing file would (correctly) be refused, not overwritten.
   await removeFile();
-
-  await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
   await page.waitForTimeout(400);
   await page.locator('.aipane__input textarea').fill('write yamin.matrix with hello output');
   await page.keyboard.press('Enter');

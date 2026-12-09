@@ -185,7 +185,6 @@ record(
 
 // leave the IDE usable: re-enable
 try {
-  await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
   await page.waitForTimeout(400);
   await page.locator('.aipane__header button', { hasText: 'Enable AI' }).click();
   await page.waitForTimeout(500);

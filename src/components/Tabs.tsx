@@ -1,5 +1,5 @@
 import { useIde, type Engine, isDirty } from '../state/ide';
-import { IconClose, IconFileCode, IconPanel, IconRun, IconStop, IconBug, IconHammer, IconPackage } from './icons';
+import { IconClose, IconFileCode, IconPanel, IconRun, IconStop, IconBug, IconHammer, IconPackage, IconSparkle } from './icons';
 
 interface Props {
   onActivate: (path: string) => void;
@@ -10,6 +10,7 @@ interface Props {
   onBuild: () => void;
   onBundle: () => void;
   onTogglePanel: () => void;
+  onToggleChat: () => void;
 }
 
 const ENGINES: Array<{ id: Engine; label: string; title: string }> = [
@@ -71,8 +72,9 @@ export function EngineSwitcher() {
   );
 }
 
-export function Tabs({ onActivate, onClose, onRun, onStop, onDebug, onBuild, onBundle, onTogglePanel }: Props) {
+export function Tabs({ onActivate, onClose, onRun, onStop, onDebug, onBuild, onBundle, onTogglePanel, onToggleChat }: Props) {
   const { state } = useIde();
+  const chatVisible = state.aiChatVisible;
 
   return (
     <div className="tabbar">
@@ -145,6 +147,14 @@ export function Tabs({ onActivate, onClose, onRun, onStop, onDebug, onBuild, onB
           </button>
           <button className="iconbtn" onClick={onTogglePanel} title="Toggle panel (Ctrl+J)">
             <IconPanel size={14} />
+          </button>
+          <button
+            className={`iconbtn iconbtn--ai${chatVisible ? ' iconbtn--active' : ''}`}
+            onClick={onToggleChat}
+            title="Toggle AI chat (Ctrl+Alt+I)"
+            aria-pressed={chatVisible}
+          >
+            <IconSparkle size={14} />
           </button>
         </div>
       </div>

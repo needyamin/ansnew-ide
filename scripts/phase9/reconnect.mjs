@@ -29,7 +29,6 @@ page.on('pageerror', (e) => errs.push(e.message));
 await page.goto(`http://${HOST}:${PORT}/`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(2200);
 // The AI pane only renders when its panel tab is active.
-await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
 await page.waitForTimeout(400);
 
 async function sendChatAndGetReply(text) {

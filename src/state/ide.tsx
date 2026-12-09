@@ -14,7 +14,7 @@ export type Engine = 'tree' | 'vm' | 'native';
 /** Tier-1 LLVM JIT mode. Only meaningful on the vm engine. */
 export type JitMode = 'off' | 'auto' | 'eager';
 export type SidebarView = 'explorer' | 'outline' | 'search';
-export type PanelTab = 'problems' | 'output' | 'terminal' | 'bytecode' | 'profile' | 'ai';
+export type PanelTab = 'problems' | 'output' | 'terminal' | 'bytecode' | 'profile';
 
 /**
  * A request queued for the AI pane by some other surface (the Problems panel,
@@ -62,6 +62,13 @@ export interface IdeState {
   sidebarVisible: boolean;
   panelTab: PanelTab;
   panelVisible: boolean;
+  /**
+   * The AI chat lives in its own right sidebar (VS Code Copilot Chat layout),
+   * not the bottom panel. Visible by default; toggled from the editor toolbar,
+   * the status-bar chip, or Ctrl+Alt+I.
+   */
+  aiChatVisible: boolean;
+  aiChatWidth: number;
   diagnostics: Record<string, Diagnostic[]>;
   output: OutputLine[];
   running: boolean;
@@ -101,6 +108,8 @@ export const initialState: IdeState = {
   sidebarVisible: true,
   panelTab: 'problems',
   panelVisible: true,
+  aiChatVisible: true,
+  aiChatWidth: 440,
   diagnostics: {},
   output: [],
   running: false,
@@ -128,6 +137,8 @@ export type Action =
   | { type: 'setSidebarView'; view: SidebarView }
   | { type: 'toggleSidebar' }
   | { type: 'setSidebarVisible'; visible: boolean }
+  | { type: 'setAiChatVisible'; visible: boolean }
+  | { type: 'setAiChatWidth'; width: number }
   | { type: 'setPanelTab'; tab: PanelTab }
   | { type: 'togglePanel' }
   | { type: 'setPanelVisible'; visible: boolean }
@@ -245,6 +256,12 @@ export function reducer(state: IdeState, action: Action): IdeState {
     case 'setPanelVisible':
       return { ...state, panelVisible: action.visible };
 
+    case 'setAiChatVisible':
+      return { ...state, aiChatVisible: action.visible };
+
+    case 'setAiChatWidth':
+      return { ...state, aiChatWidth: Math.min(760, Math.max(280, action.width)) };
+
     case 'setDiagnostics': {
       // Replace only the entries belonging to the reporting source. The LSP and
       // the compiler's `check` pass are independent views of the same file, so
@@ -296,13 +313,12 @@ export function reducer(state: IdeState, action: Action): IdeState {
       return { ...state, ai: { ...state.ai, projectContext: !state.ai.projectContext } };
 
     case 'requestAi':
-      // Opening the panel is part of the request: a Problems-row action that
-      // queued work into a hidden pane would look like nothing happened.
+      // Opening the chat sidebar is part of the request: a Problems-row action
+      // that queued work into a hidden pane would look like nothing happened.
       return {
         ...state,
         aiRequest: { nonce: Date.now() + Math.random(), kind: action.kind, payload: action.payload },
-        panelTab: 'ai',
-        panelVisible: true,
+        aiChatVisible: true,
       };
 
     case 'consumeAiRequest':

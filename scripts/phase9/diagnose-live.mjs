@@ -32,7 +32,6 @@ page.on('websocket', (ws) => {
 
 await page.goto(`http://${HOST}:${PORT}/`, { waitUntil: 'networkidle' });
 await page.waitForTimeout(2500);
-await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
 await page.waitForTimeout(400);
 
 const textarea = page.locator('.aipane__input textarea');

@@ -30,11 +30,20 @@ await page.waitForTimeout(3000);
 const chip = await page.locator('.statusbar .status-item', { hasText: 'AI:' }).first().innerText().catch(() => '');
 record('AI chip in status bar', chip.includes('AI:'), JSON.stringify(chip));
 
-// ---- 2. AI chat panel
+// ---- 2. AI chat sidebar — the chip toggles the right-hand panel (VS Code
+// Copilot layout: visible by default, hidden on chip click, restored on second).
+const initial = await page.locator('.aichat').count();
 await page.locator('.statusbar .status-item', { hasText: 'AI:' }).first().click();
-await page.waitForTimeout(800);
-const panelVisible = await page.locator('.aipane').count();
-record('AI chat panel opens from chip', panelVisible > 0);
+await page.waitForTimeout(400);
+const afterHide = await page.locator('.aichat').count();
+await page.locator('.statusbar .status-item', { hasText: 'AI:' }).first().click();
+await page.waitForTimeout(400);
+const afterShow = await page.locator('.aichat').count();
+record(
+  'AI chat sidebar toggles from the chip',
+  initial > 0 && afterHide === 0 && afterShow > 0,
+  `initial=${initial} afterHide=${afterHide} afterShow=${afterShow}`
+);
 
 // ---- 3. streaming chat (real local model — can take a while)
 const textarea = page.locator('.aipane__input textarea');
@@ -82,8 +91,6 @@ record('UI non-blocking during inference', responsive);
 // ---- 4. insert at cursor
 await page.locator('.tree__row', { hasText: 'main.matrix' }).first().click();
 await page.waitForTimeout(2000);
-await page.locator('.panel__tab', { hasText: 'AI CHAT' }).first().click();
-await page.waitForTimeout(500);
 const lastMsg = page.locator('.aipane__msg--assistant').last();
 const insertBtn = lastMsg.locator('button', { hasText: 'Insert at cursor' });
 const btnCount = await insertBtn.count();
@@ -110,8 +117,8 @@ if (btnCount > 0) {
 }
 record('insert at cursor modifies the buffer', insertOk, detail);
 
-// ---- 5. disable AI
-await page.locator('.aipane__header button', { hasText: 'Disable AI' }).click();
+// ---- 5. disable AI — the header action is now an icon button (circle-off)
+await page.locator('.aipane__header .iconbtn[title="Disable AI"]').click();
 await page.waitForTimeout(800);
 const chipOff = await page.locator('.statusbar .status-item', { hasText: 'AI:' }).first().innerText().catch(() => '');
 record('disable AI reflects immediately', chipOff.includes('AI: off'), JSON.stringify(chipOff));

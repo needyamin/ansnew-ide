@@ -4,40 +4,13 @@ import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { useIde, type PanelTab } from '../state/ide';
 import { wsUrl, type Diagnostic } from '../lib/api';
-import { AiClient, type Proposal } from '../lib/ai';
-import { AIPane } from './AIPane';
 import { IconError, IconInfo, IconWarning, IconClose, IconMaximize, IconRestore } from './icons';
 
 interface Props {
   onOpenFile: (path: string, name: string) => void;
   onClose: () => void;
-  /** Shared AI client owned by App (may be null before connect). */
-  ai: AiClient | null;
-  /** Reads the editor selection for the AI chat's explain action. */
-  onGetSelection: () => string | null;
-  /** Inserts AI-suggested code at the active cursor. */
-  onInsertCode: (text: string) => void;
-  /** Active buffer + selection range for generate/refactor. */
-  onGetTarget: () => { path: string; text: string; start: number; end: number; cursor: number; selectionText: string } | null;
-  /** Applies an approved AI proposal to the editor buffer. */
-  onApplyProposal: (proposal: Proposal) => boolean;
-  /** Writes an approved new file (chat "Create <name>") and opens it. */
-  onCreateFile: (path: string, content: string) => Promise<boolean>;
-  /** Updates an existing file after user permission. */
-  onUpdateFile: (path: string, content: string, proposal?: Proposal) => Promise<boolean>;
-  /** Executes a validated Spid3r CLI command after user permission. */
-  onRunCommand: (req: {
-    action: string;
-    file?: string;
-    engine?: string;
-    jit?: string;
-    displayCommand: string;
-  }) => Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }>;
-  /** Queues a diagnosis request for the AI pane. */
+  /** Queues a diagnosis request for the AI chat sidebar (Problems-row action). */
   onDiagnose: (diagnostic: Diagnostic & { path: string }) => void;
-  /** Opens the first-run model manager (Phase 8). */
-  onOpenSetup: () => void;
-  onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
 function clampPanelHeight(wanted: number): number {
@@ -45,26 +18,11 @@ function clampPanelHeight(wanted: number): number {
   return Math.max(100, Math.min(max, wanted));
 }
 
-export function Panel({
-  onOpenFile,
-  onClose,
-  ai,
-  onGetSelection,
-  onInsertCode,
-  onGetTarget,
-  onApplyProposal,
-  onCreateFile,
-  onUpdateFile,
-  onRunCommand,
-  onDiagnose,
-  onOpenSetup,
-  onToast,
-}: Props) {
+export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
   const { state, dispatch } = useIde();
   const [height, setHeight] = useState(() => clampPanelHeight(232));
   const [maximized, setMaximized] = useState(false);
   const preMaxHeightRef = useRef(232);
-  const aiSizedRef = useRef(false);
   const draggingRef = useRef(false);
 
   const allDiagnostics = Object.entries(state.diagnostics).flatMap(([path, list]) =>
@@ -108,16 +66,6 @@ export function Panel({
     };
   }, [maximized]);
 
-  // Give AI Chat enough vertical room on first open so messages aren't cramped.
-  useEffect(() => {
-    if (state.panelTab === 'ai' && state.panelVisible && !aiSizedRef.current) {
-      aiSizedRef.current = true;
-      if (window.innerHeight >= 680) {
-        setHeight((h) => (h < 300 ? clampPanelHeight(320) : h));
-      }
-    }
-  }, [state.panelTab, state.panelVisible]);
-
   const toggleMaximize = () => {
     if (maximized) {
       setMaximized(false);
@@ -140,7 +88,6 @@ export function Panel({
     { id: 'terminal', label: 'Terminal' },
     { id: 'bytecode', label: 'Bytecode' },
     { id: 'profile', label: 'Profile' },
-    { id: 'ai', label: 'AI Chat' },
   ];
 
   return (
@@ -198,21 +145,6 @@ export function Panel({
           />
         )}
         {state.panelTab === 'output' && <Output />}
-        {/* Kept mounted for its whole lifetime so switching tabs or running code preserves chat history & streams. */}
-        <div style={{ display: state.panelTab === 'ai' ? 'block' : 'none', height: '100%' }}>
-          <AIPane
-            ai={ai}
-            onGetSelection={onGetSelection}
-            onInsertCode={onInsertCode}
-            onGetTarget={onGetTarget}
-            onApplyProposal={onApplyProposal}
-            onCreateFile={onCreateFile}
-            onUpdateFile={onUpdateFile}
-            onRunCommand={onRunCommand}
-            onOpenSetup={onOpenSetup}
-            onToast={onToast}
-          />
-        </div>
         {/* Kept mounted for its whole lifetime; only its visibility changes. */}
         <div style={{ display: state.panelTab === 'terminal' ? 'block' : 'none', height: '100%' }}>
           <TerminalPane />
