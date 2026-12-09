@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT || 5178);
@@ -77,6 +78,30 @@ try {
   console.error('DRIVER ERROR:', err.message);
   exitCode = 1;
 } finally {
+  // Windows: bridge.kill() is TerminateProcess and runs NO exit handlers, so
+  // the bridge cannot stop a resident inference server itself. Without this
+  // graceful stop a colibri tree leaks (~2.8 GB per run) and the next run's
+  // memory guard refuses to start anything.
+  await new Promise((resolve) => {
+    const ws = new WebSocket(`ws://${HOST}:${PORT}/ai`);
+    const done = () => {
+      try {
+        ws.close();
+      } catch {
+        /* already closed */
+      }
+      resolve();
+    };
+    const timer = setTimeout(done, 5000);
+    ws.on('open', () => {
+      ws.send(JSON.stringify({ type: 'stop' }));
+      setTimeout(done, 2500);
+    });
+    ws.on('error', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
   bridge.kill();
   logStream.end();
   await sleep(400);

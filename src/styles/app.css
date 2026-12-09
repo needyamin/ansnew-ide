@@ -1317,6 +1317,12 @@ kbd {
   cursor: default;
 }
 
+/* Chat-model switcher: a compact select styled like the header buttons. */
+.aipane__model-select {
+  max-width: 210px;
+  font-family: inherit;
+}
+
 .aipane__list {
   flex: 1;
   overflow-y: auto;

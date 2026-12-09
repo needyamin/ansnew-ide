@@ -107,6 +107,28 @@ A real ConPTY terminal via `node-pty`, so ANSI, colours and interactive programs
 (`spid3r repl`) behave normally. Falls back to a line-based shell if `node-pty`
 is unavailable.
 
+### AI assistant — local, two engines, one resident
+The AI chat runs entirely on this machine. The header dropdown switches between
+two chat models; switching evicts the resident engine first, so RAM never holds
+two at once:
+
+| Model | Engine | Measured on this machine (CPU-only) | Licence |
+|---|---|---|---|
+| `gemma-3n-e2b-it-q4km` (default) | `vendor/llama/llama-server.exe` | ~33 tok/s decode, TTFB 1.3–2.2 s, 3.0 GB | Gemma Terms |
+| `ternary-bonsai-2-9b-q2_0` | `vendor/colibri/coli serve` (Colibrì core) | ~16.4 tok/s decode, TTFB 1.7–5.0 s, 2.8 GB | Apache-2.0 |
+
+Both models answer under the same rules: they cannot touch the filesystem, every
+proposed change arrives as a diff card with a real `spid3r check` verdict before
+Apply is enabled, and file creation is approval-gated. Inline ghost-text
+completion is a separate FIM model (`qwen2.5-coder-1.5b`) and is unchanged by the
+switcher. Numbers come from `scripts/colibri/bench.mjs`; rerun it rather than
+trusting any table, including this one.
+
+`vendor/colibri/` is a build/distribution artefact and is not in this repository —
+place the Colibrì distribution (containing `coli.cmd`, `qwen36.exe` and the
+gateway scripts) there to enable the second engine; the switcher reports what is
+missing otherwise.
+
 ### Chrome
 Explorer with create/rename/delete, tabs with dirty state and middle-click close,
 breadcrumbs, minimap, sticky scroll, bracket colourisation, command palette

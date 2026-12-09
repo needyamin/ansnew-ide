@@ -1,0 +1,963 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Spid3r Studio — Colibrì Core + Ternary-Bonsai-2-9B Integration Plan</title>
+    <style>
+      :root,
+      [data-theme='dark'] {
+        --bg-app: #14181c;
+        --bg-panel: #191e23;
+        --bg-elevated: #1f252b;
+        --bg-hover: #222930;
+        --bg-active: #2c343c;
+        --fg-primary: #d6dde4;
+        --fg-secondary: #9ba7b3;
+        --fg-tertiary: #7e8a97;
+        --border: #232a31;
+        --border-strong: #3c4650;
+        --accent: #38bdd0;
+        --accent-hover: #4fd0e2;
+        --accent-muted: #1b3d45;
+        --accent-fg: #0b1417;
+        --success: #63be7b;
+        --success-bg: #14301c;
+        --warning: #dfae55;
+        --warning-bg: #35290f;
+        --error: #e5646a;
+        --error-bg: #3a1d20;
+        --info: #5fa8e0;
+        --info-bg: #16293a;
+        --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+        --font-mono: 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace;
+        --shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      }
+
+      [data-theme='light'] {
+        --bg-app: #f7f9fb;
+        --bg-panel: #ffffff;
+        --bg-elevated: #f1f4f8;
+        --bg-hover: #eaeef3;
+        --bg-active: #e2e8f0;
+        --fg-primary: #1c2129;
+        --fg-secondary: #4e5965;
+        --fg-tertiary: #6e7781;
+        --border: #dfe4ea;
+        --border-strong: #c8d1db;
+        --accent: #0969da;
+        --accent-hover: #0a5fc2;
+        --accent-muted: #dbeafe;
+        --accent-fg: #ffffff;
+        --success: #1a7f37;
+        --success-bg: #dafbe1;
+        --warning: #9a6700;
+        --warning-bg: #fff8c5;
+        --error: #cf222e;
+        --error-bg: #ffebe9;
+        --info: #0969da;
+        --info-bg: #ddf4ff;
+        --shadow: 0 10px 26px rgba(31, 35, 40, 0.12);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        background: var(--bg-app);
+        color: var(--fg-primary);
+        font-family: var(--font-ui);
+        font-size: 14px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+        overflow-x: hidden;
+      }
+
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+
+      code,
+      pre {
+        font-family: var(--font-mono);
+      }
+
+      code {
+        font-size: 0.88em;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        padding: 1px 5px;
+      }
+
+      /* Topbar */
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 40;
+        background: var(--bg-panel);
+        border-bottom: 1px solid var(--border);
+        padding: 10px 20px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .topbar__brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-width: 0;
+      }
+
+      .topbar__title {
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.4px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .topbar__actions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 11px;
+        font-weight: 600;
+        padding: 3px 9px;
+        border-radius: 999px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-elevated);
+        color: var(--fg-secondary);
+        white-space: nowrap;
+      }
+
+      .pill--accent {
+        border-color: var(--accent);
+        background: var(--accent-muted);
+        color: var(--accent);
+      }
+
+      .pill--ok {
+        border-color: var(--success);
+        background: var(--success-bg);
+        color: var(--success);
+      }
+
+      .pill--warn {
+        border-color: var(--warning);
+        background: var(--warning-bg);
+        color: var(--warning);
+      }
+
+      .btn {
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 5px 11px;
+        border-radius: 5px;
+        border: 1px solid var(--border-strong);
+        background: var(--bg-elevated);
+        color: var(--fg-primary);
+      }
+      .btn:hover {
+        background: var(--bg-hover);
+        border-color: var(--accent);
+      }
+
+      /* Layout */
+      .layout {
+        max-width: 1320px;
+        margin: 0 auto;
+        padding: 24px 20px 64px;
+        display: grid;
+        grid-template-columns: 250px minmax(0, 1fr);
+        gap: 28px;
+        align-items: start;
+      }
+
+      .toc {
+        position: sticky;
+        top: 66px;
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 14px;
+      }
+
+      .toc__heading {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--fg-tertiary);
+        margin: 0 0 10px;
+      }
+
+      .toc ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .toc a {
+        display: block;
+        padding: 5px 8px;
+        border-radius: 4px;
+        color: var(--fg-secondary);
+        font-size: 12.5px;
+      }
+      .toc a:hover,
+      .toc a.active {
+        background: var(--bg-hover);
+        color: var(--accent);
+        text-decoration: none;
+      }
+
+      .content {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+
+      /* Hero & cards */
+      .hero,
+      .section {
+        background: var(--bg-panel);
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 22px 24px;
+        min-width: 0;
+      }
+
+      .hero h1 {
+        margin: 0 0 8px;
+        font-size: 24px;
+        line-height: 1.25;
+        font-weight: 700;
+      }
+
+      .hero p {
+        margin: 0 0 14px;
+        color: var(--fg-secondary);
+      }
+
+      .section h2 {
+        margin: 0 0 12px;
+        font-size: 18px;
+        font-weight: 700;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid var(--border);
+        padding-bottom: 8px;
+      }
+
+      .section h3 {
+        margin: 18px 0 8px;
+        font-size: 14.5px;
+        color: var(--fg-primary);
+      }
+
+      .section p {
+        margin: 0 0 10px;
+        color: var(--fg-secondary);
+      }
+
+      .grid-2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+      }
+
+      .grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 12px;
+      }
+
+      .card {
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 14px;
+        min-width: 0;
+      }
+
+      .card__label {
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--fg-tertiary);
+        margin-bottom: 4px;
+      }
+
+      .card__value {
+        font-size: 20px;
+        font-weight: 700;
+        font-family: var(--font-mono);
+        color: var(--fg-primary);
+      }
+
+      .card__sub {
+        font-size: 12px;
+        color: var(--fg-secondary);
+        margin-top: 4px;
+      }
+
+      .callout {
+        border-left: 3px solid var(--accent);
+        background: var(--info-bg);
+        padding: 11px 14px;
+        border-radius: 0 6px 6px 0;
+        font-size: 13px;
+        color: var(--fg-primary);
+        margin: 12px 0;
+      }
+
+      .callout--warn {
+        border-left-color: var(--warning);
+        background: var(--warning-bg);
+      }
+
+      .callout--ok {
+        border-left-color: var(--success);
+        background: var(--success-bg);
+      }
+
+      /* Tables */
+      .table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin: 10px 0;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+      }
+
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 9px 12px;
+        border-bottom: 1px solid var(--border);
+        vertical-align: top;
+      }
+
+      th {
+        background: var(--bg-elevated);
+        color: var(--fg-primary);
+        font-weight: 700;
+        white-space: nowrap;
+      }
+
+      tr:last-child td {
+        border-bottom: none;
+      }
+
+      /* Code blocks */
+      .codebox {
+        border: 1px solid var(--border-strong);
+        border-radius: 6px;
+        overflow: hidden;
+        background: var(--bg-app);
+        margin: 10px 0;
+      }
+
+      .codebox__head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px 10px;
+        background: var(--bg-elevated);
+        border-bottom: 1px solid var(--border);
+        font-size: 11.5px;
+        font-family: var(--font-mono);
+        color: var(--fg-secondary);
+      }
+
+      .codebox pre {
+        margin: 0;
+        padding: 12px 14px;
+        overflow-x: auto;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--fg-primary);
+        white-space: pre;
+      }
+
+      .copy-btn {
+        cursor: pointer;
+        background: none;
+        border: 1px solid var(--border-strong);
+        color: var(--fg-secondary);
+        font-family: var(--font-ui);
+        font-size: 11px;
+        padding: 2px 8px;
+        border-radius: 4px;
+      }
+      .copy-btn:hover {
+        color: var(--fg-primary);
+        border-color: var(--accent);
+      }
+
+      /* SVG container */
+      .diagram-wrap {
+        width: 100%;
+        overflow-x: auto;
+        background: var(--bg-app);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 14px;
+        margin: 12px 0;
+      }
+
+      .diagram-wrap svg {
+        display: block;
+        width: 100%;
+        min-width: 680px;
+        height: auto;
+      }
+
+      ul.clean {
+        margin: 6px 0 10px;
+        padding-left: 20px;
+        color: var(--fg-secondary);
+      }
+      ul.clean li {
+        margin-bottom: 5px;
+      }
+
+      @media (max-width: 960px) {
+        .layout {
+          grid-template-columns: 1fr;
+          padding: 14px 12px 48px;
+        }
+        .toc {
+          position: static;
+        }
+        .toc ul {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        }
+        .grid-2,
+        .grid-3 {
+          grid-template-columns: 1fr;
+        }
+        .hero,
+        .section {
+          padding: 16px 14px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar__brand">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.4 20.4 7v10L12 21.6 3.6 17V7z" stroke="var(--accent)" stroke-width="1.6" stroke-linejoin="round" />
+          <path d="M12 7.2 16.4 9.6v4.8L12 16.8 7.6 14.4V9.6z" fill="var(--accent)" opacity="0.25" />
+        </svg>
+        <span class="topbar__title">Spid3r Studio — Colibrì Core + Ternary-Bonsai-2-9B Plan</span>
+      </div>
+      <div class="topbar__actions">
+        <span class="pill pill--accent">Core-Only Extraction</span>
+        <span class="pill pill--ok">Apache-2.0</span>
+        <button class="btn" id="themeBtn" type="button">Light / Dark</button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <nav class="toc" aria-label="Sections">
+        <div class="toc__heading">Integration Blueprint</div>
+        <ul>
+          <li><a href="#summary">1. Executive Summary</a></li>
+          <li><a href="#scope">2. Minimal-Core Scope</a></li>
+          <li><a href="#architecture">3. Switching Architecture</a></li>
+          <li><a href="#files">4. File-by-File Changes</a></li>
+          <li><a href="#wrapper">5. C Wrapper &amp; Cancellation</a></li>
+          <li><a href="#security">6. Security &amp; Licensing</a></li>
+          <li><a href="#rollout">7. Phased Rollout &amp; Tests</a></li>
+        </ul>
+      </nav>
+
+      <main class="content">
+        <section class="hero" id="summary">
+          <h1>Colibrì Core + <code>Ternary-Bonsai-2-9B</code> Integration Plan</h1>
+          <p>
+            Architecture and implementation plan for adding <strong>Colibrì</strong> (<code>JustVugg/colibri</code>)
+            pure-C inference core support to <strong>Spid3r Studio</strong> so the AI Chat &amp; Agent pane can switch
+            seamlessly between the existing <code>gemma-3n-e2b-it-q4km</code> (<code>llama-server</code>) model and
+            Prism ML’s <code>Ternary-Bonsai-2-9B</code> (<em>“the same at 9B”</em>) — extracting <strong>only the core
+            C runtime</strong>, with zero Python servers, zero bundled weights, and full preservation of Spid3r
+            Studio’s permission-gated file/command workflow.
+          </p>
+
+          <div class="grid-3">
+            <div class="card">
+              <div class="card__label">Current Chat Baseline (Measured)</div>
+              <div class="card__value">5.9 – 11.9 tok/s</div>
+              <div class="card__sub">
+                <code>gemma-3n-e2b-it-q4km</code> (3.03 GB file, ~3.78 GB RSS, 1.99–7.02 s TTFB, Gemma Terms gate)
+              </div>
+            </div>
+            <div class="card">
+              <div class="card__label">Target Swap (Published)</div>
+              <div class="card__value">~21 – 105 tok/s</div>
+              <div class="card__sub">
+                <code>Ternary-Bonsai-2-9B-Q2_0.gguf</code> (~2.56 GB, 2.28 bpw; ~21–23 CPU / ~56–60 Vulkan / ~100+ CUDA)
+              </div>
+            </div>
+            <div class="card">
+              <div class="card__label">Inline FIM (Unchanged)</div>
+              <div class="card__value">28.0 – 36.8 tok/s</div>
+              <div class="card__sub">
+                <code>qwen2.5-coder-1.5b-q4km</code> stays on <code>llama-server</code> for ghost-text completion
+              </div>
+            </div>
+          </div>
+
+          <div class="callout callout--warn">
+            <strong>Benchmark Honesty Rule:</strong> Gemma and Qwen2.5-Coder figures above come from
+            <code>models/manifests/models.json</code> measured on this machine (Intel Core Ultra 7 265K, 20 logical
+            cores, 32 GB RAM, CPU-only). Colibrì / <code>Ternary-Bonsai-2-9B</code> throughput figures are Colibrì’s
+            published numbers and <strong>must be re-measured on this hardware in Phase 1</strong> using the same
+            512 / 1K / 2K prompt harness before switching the default chat model.
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Attribute</th>
+                  <th>Gemma 3n E2B (Current Chat)</th>
+                  <th>Ternary-Bonsai-2-9B (Colibrì Core Target)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Engine Binary</td>
+                  <td><code>vendor/llama/llama-server.exe</code></td>
+                  <td><code>vendor/colibri/colibri-bonsai.exe</code> (minimal C core)</td>
+                </tr>
+                <tr>
+                  <td>Architecture</td>
+                  <td>Gemma 3n E2B (effective ~2B active)</td>
+                  <td>Qwen3.5/3.6 hybrid-attention 9B compressed to 1.58-bit ternary (<code>{-1, 0, +1}</code>)</td>
+                </tr>
+                <tr>
+                  <td>Weight File &amp; Size</td>
+                  <td><code>gemma-3n-E2B-it-Q4_K_M.gguf</code> (~3.03 GB)</td>
+                  <td>
+                    <code>Ternary-Bonsai-2-9B-Q2_0.gguf</code> (~2.56 GB, 2.28 bpw) &mdash; also
+                    <code>PQ2_0</code> (~2.42 GB) / <code>PTQ1_0</code> (~2.00 GB)
+                  </td>
+                </tr>
+                <tr>
+                  <td>Memory Headroom</td>
+                  <td>~3.78 GB (weights + 25% KV margin)</td>
+                  <td>4 – 6 GB total RAM headroom; fits easily inside 12+ GB free RAM</td>
+                </tr>
+                <tr>
+                  <td>Special Kernel Requirement</td>
+                  <td>Standard Q4_K_M matmul</td>
+                  <td>Walsh-Hadamard activation rotation (<code>prism.hadamard</code>) + group FP16 scales in <code>c/qwen36.c</code></td>
+                </tr>
+                <tr>
+                  <td>Vision Tower (<code>mmproj</code>)</td>
+                  <td>Not used</td>
+                  <td>Omitted in IDE v1 (saves 0.62 GB download &amp; RAM; text-only coding agent)</td>
+                </tr>
+                <tr>
+                  <td>Licence</td>
+                  <td>Gemma Terms (redistribution gated)</td>
+                  <td><strong>Apache-2.0</strong> (both <code>JustVugg/colibri</code> and <code>prism-ml/Ternary-Bonsai-2-9B-gguf</code>)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="section" id="scope">
+          <h2>2. Minimal-Core Extraction Scope (What We Take vs. What We Exclude)</h2>
+          <p>
+            Spid3r Studio already has its own bridge, WebSocket protocol (<code>/ai</code>), model downloader
+            (<code>server/ai/models.js</code>), hardware memory guard (<code>server/ai/hardware.js</code>), prompt
+            grounding (<code>server/ai/grounding.js</code>), and permission UI (<code>AIPane.tsx</code>). Pulling in
+            the full <code>JustVugg/colibri</code> repository would duplicate all of that and add Python/MoE bloat.
+            Instead, we extract <strong>only the minimal C engine files needed to run <code>Ternary-Bonsai-2-9B</code></strong>.
+          </p>
+
+          <div class="grid-2">
+            <div class="card">
+              <div class="card__label" style="color: var(--success)">Include (Colibrì Core Only)</div>
+              <ul class="clean">
+                <li><code>c/qwen36.c</code> &amp; <code>c/qwen36_core.h</code> &mdash; Qwen3.6 host engine with <code>prism.hadamard</code> ternary Q2_0 rotation &amp; GEMV kernels</li>
+                <li>Shared C single-headers: <code>gguf.h</code>, <code>quant.h</code>, and required tensor/math/threading helpers</li>
+                <li>Optional GPU tiers behind compile flags: <code>VK=1</code> (<code>c/backend_vulkan.c</code> + <code>chain_hadamard.comp</code>) or <code>CUDA=1</code> (<code>c/backend_cuda.cu</code>)</li>
+                <li>A thin ~150-line Spid3r C entry point (<code>colibri_bridge_main.c</code>) exposing a loopback HTTP/SSE endpoint matching <code>AiRuntime</code></li>
+                <li>Compiled output stored as <code>vendor/colibri/colibri-bonsai.exe</code> (gitignored build artefact, matching <code>vendor/llama/</code>)</li>
+              </ul>
+            </div>
+
+            <div class="card">
+              <div class="card__label" style="color: var(--error)">Exclude (Never Vendor or Fetch)</div>
+              <ul class="clean">
+                <li>Full Git clone of <code>JustVugg/colibri</code> inside the workspace</li>
+                <li><code>openai_server.py</code>, <code>mcp_server.py</code>, Python dependencies, or <code>setup_*.py</code></li>
+                <li><code>tui.c</code>, <code>coli web</code>, <code>START-HERE.bat</code>, <code>coli.cmd</code></li>
+                <li>MoE NVMe cold-expert streaming (<code>expert_store.h</code>, <code>expert_ffn.h</code>, <code>.coli_usage</code>) and unrelated model files (GLM, DeepSeek, Kimi)</li>
+                <li>Vision encoder weights (<code>Ternary-Bonsai-2-9B-mmproj-*.gguf</code>)</li>
+                <li>Any <code>.gguf</code> weights committed to Git (weights live in <code>%LOCALAPPDATA%\Spid3rIDE\models\</code>)</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="architecture">
+          <h2>3. Switching Architecture</h2>
+          <p>
+            The renderer (<code>AIPane.tsx</code>) and Spid3r permission cards remain completely backend-agnostic.
+            <code>AiRuntime</code> in <code>server/ai/runtime.js</code> dispatches based on the selected manifest
+            entry’s <code>backend</code> field (<code>"llama-server"</code> vs. <code>"colibri"</code>) while
+            enforcing the single-resident-server memory rule: switching from Gemma to Ternary-Bonsai-2-9B (or back)
+            cleanly evicts the previous child process before checking free RAM and starting the new engine.
+          </p>
+
+          <div class="diagram-wrap">
+            <svg viewBox="0 0 880 340" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Colibri integration architecture">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdd0" />
+                </marker>
+              </defs>
+
+              <!-- Renderer -->
+              <rect x="20" y="30" width="210" height="270" rx="8" fill="#191e23" stroke="#3c4650" stroke-width="1.5" />
+              <text x="125" y="54" text-anchor="middle" fill="#d6dde4" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Renderer (React)</text>
+              <rect x="36" y="72" width="178" height="54" rx="5" fill="#1f252b" stroke="#38bdd0" stroke-width="1.2" />
+              <text x="125" y="95" text-anchor="middle" fill="#d6dde4" font-size="11.5" font-weight="600" font-family="Consolas, monospace">AIPane.tsx</text>
+              <text x="125" y="113" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">Model Switcher + Perm Cards</text>
+
+              <rect x="36" y="140" width="178" height="54" rx="5" fill="#1f252b" stroke="#3c4650" />
+              <text x="125" y="163" text-anchor="middle" fill="#d6dde4" font-size="11.5" font-weight="600" font-family="Consolas, monospace">ModelSetup.tsx</text>
+              <text x="125" y="181" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">SHA-256 Download + Verify</text>
+
+              <rect x="36" y="208" width="178" height="54" rx="5" fill="#1f252b" stroke="#3c4650" />
+              <text x="125" y="231" text-anchor="middle" fill="#d6dde4" font-size="11.5" font-weight="600" font-family="Consolas, monospace">src/lib/ai.ts</text>
+              <text x="125" y="249" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">selectModel / chat / propose</text>
+
+              <!-- Arrow Renderer -> Bridge -->
+              <line x1="230" y1="165" x2="292" y2="165" stroke="#38bdd0" stroke-width="2" marker-end="url(#arrow)" />
+              <text x="261" y="154" text-anchor="middle" fill="#38bdd0" font-size="10.5" font-family="Consolas, monospace">/ai WS</text>
+
+              <!-- Bridge -->
+              <rect x="296" y="30" width="248" height="270" rx="8" fill="#191e23" stroke="#3c4650" stroke-width="1.5" />
+              <text x="420" y="54" text-anchor="middle" fill="#d6dde4" font-size="13" font-weight="700" font-family="Segoe UI, sans-serif">Node Bridge (server/ai/)</text>
+
+              <rect x="314" y="72" width="212" height="56" rx="5" fill="#1f252b" stroke="#3c4650" />
+              <text x="420" y="95" text-anchor="middle" fill="#d6dde4" font-size="11.5" font-weight="600" font-family="Consolas, monospace">socket.js + prompts.js</text>
+              <text x="420" y="113" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">ChatML / Gemma format + spid3r check</text>
+
+              <rect x="314" y="144" width="212" height="62" rx="5" fill="#1b3d45" stroke="#38bdd0" stroke-width="1.4" />
+              <text x="420" y="168" text-anchor="middle" fill="#d6dde4" font-size="11.5" font-weight="700" font-family="Consolas, monospace">runtime.js (Dispatcher)</text>
+              <text x="420" y="186" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">1 resident server · mutual eviction</text>
+
+              <rect x="314" y="222" width="212" height="58" rx="5" fill="#1f252b" stroke="#3c4650" />
+              <text x="420" y="245" text-anchor="middle" fill="#d6dde4" font-size="11.5" font-weight="600" font-family="Consolas, monospace">models.js + config.js</text>
+              <text x="420" y="263" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">chatModelId · %LOCALAPPDATA% GGUFs</text>
+
+              <!-- Arrows Dispatcher -> Engines -->
+              <line x1="544" y1="120" x2="606" y2="90" stroke="#38bdd0" stroke-width="2" marker-end="url(#arrow)" />
+              <line x1="544" y1="210" x2="606" y2="235" stroke="#63be7b" stroke-width="2" marker-end="url(#arrow)" />
+
+              <!-- Engine A: llama-server -->
+              <rect x="610" y="30" width="250" height="122" rx="8" fill="#191e23" stroke="#3c4650" stroke-width="1.5" />
+              <text x="735" y="54" text-anchor="middle" fill="#d6dde4" font-size="12.5" font-weight="700" font-family="Segoe UI, sans-serif">Backend A: llama-server</text>
+              <text x="735" y="75" text-anchor="middle" fill="#38bdd0" font-size="11" font-family="Consolas, monospace">vendor/llama/llama-server.exe</text>
+              <text x="735" y="99" text-anchor="middle" fill="#9ba7b3" font-size="11" font-family="Segoe UI, sans-serif">• qwen2.5-coder-1.5b (FIM + Code)</text>
+              <text x="735" y="119" text-anchor="middle" fill="#9ba7b3" font-size="11" font-family="Segoe UI, sans-serif">• gemma-3n-e2b-it (Fallback Chat)</text>
+
+              <!-- Engine B: Colibri Core -->
+              <rect x="610" y="176" width="250" height="124" rx="8" fill="#14301c" stroke="#63be7b" stroke-width="1.6" />
+              <text x="735" y="200" text-anchor="middle" fill="#d6dde4" font-size="12.5" font-weight="700" font-family="Segoe UI, sans-serif">Backend B: Colibrì Core</text>
+              <text x="735" y="221" text-anchor="middle" fill="#63be7b" font-size="11" font-family="Consolas, monospace">vendor/colibri/colibri-bonsai.exe</text>
+              <text x="735" y="245" text-anchor="middle" fill="#d6dde4" font-size="11" font-family="Segoe UI, sans-serif">• Ternary-Bonsai-2-9B (Q2_0)</text>
+              <text x="735" y="265" text-anchor="middle" fill="#9ba7b3" font-size="10.5" font-family="Segoe UI, sans-serif">127.0.0.1 loopback · Bearer key · qwen36.c</text>
+            </svg>
+          </div>
+        </section>
+
+        <section class="section" id="files">
+          <h2>4. Exact File-by-File Integration Plan</h2>
+          <p>
+            Each edit slots cleanly into Spid3r Studio’s existing architecture without breaking FIM ghost text or
+            permission-gated chat tools.
+          </p>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>File</th>
+                  <th>Purpose of Change</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>models/manifests/models.json</code></td>
+                  <td>Add <code>backend: "llama-server"</code> to existing models and add <code>ternary-bonsai-2-9b-q2_0</code> with <code>backend: "colibri"</code>, <code>tasks: ["chat", "code"]</code>, <code>chatTemplate: "chatml"</code>, <code>license: "apache-2.0"</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>server/ai/config.js</code></td>
+                  <td>Add <code>chatModelId: null</code> default (plus helper <code>setConfigOverride()</code> writing <code>config.local.json</code>) so the chosen chat model persists across restarts.</td>
+                </tr>
+                <tr>
+                  <td><code>server/ai/models.js</code></td>
+                  <td>Update <code>modelForTask(task, preferredId)</code> to check <code>preferredId</code> first (for <code>chat</code>) and fall back to whichever chat model is present on disk. Also expose <code>backend</code> and <code>chatTemplate</code> in <code>listModels()</code>.</td>
+                </tr>
+                <tr>
+                  <td><code>server/ai/colibri-adapter.js</code> <em>(new)</em></td>
+                  <td>Backend adapter managing <code>vendor/colibri/colibri-bonsai.exe</code>: port probe, per-session Bearer key, <code>/health</code> polling, SSE <code>/v1/chat/completions</code> streaming, <code>AbortController</code> cancellation, and clean eviction.</td>
+                </tr>
+                <tr>
+                  <td><code>server/ai/runtime.js</code></td>
+                  <td>Select adapter by <code>entry.backend</code> (<code>llama-server</code> vs <code>colibri</code>). Evict the current server before starting the alternate engine so RAM never holds two models at once.</td>
+                </tr>
+                <tr>
+                  <td><code>server/ai/prompts.js</code></td>
+                  <td>Keep identical Spid3r grounding &amp; permission rules; add optional ChatML / no-thinking parameter flag for <code>ternary-bonsai-2-9b-q2_0</code> so answers stay crisp and fast.</td>
+                </tr>
+                <tr>
+                  <td><code>server/ai/socket.js</code> &amp; <code>src/lib/ai.ts</code></td>
+                  <td>Add <code>{ type: 'selectModel', modelId }</code> WebSocket handler so the UI can switch between <code>gemma-3n-e2b-it-q4km</code> and <code>ternary-bonsai-2-9b-q2_0</code> on the fly.</td>
+                </tr>
+                <tr>
+                  <td><code>src/components/AIPane.tsx</code> &amp; <code>ModelSetup.tsx</code></td>
+                  <td>Add a compact chat-model switcher dropdown in <code>.aipane__header</code> (showing installed chat models + backend tag) and display Colibrì binary availability + weight download/SHA-256 verify in <code>ModelSetup</code>.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Manifest Addition (<code>models/manifests/models.json</code>)</h3>
+          <div class="codebox">
+            <div class="codebox__head">
+              <span>models/manifests/models.json (proposed entry)</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre>{
+  "id": "ternary-bonsai-2-9b-q2_0",
+  "backend": "colibri",
+  "task": "chat",
+  "tasks": ["chat", "code"],
+  "chatTemplate": "chatml",
+  "file": "Ternary-Bonsai-2-9B-Q2_0.gguf",
+  "sha256": "&lt;pin-exact-sha256-from-prism-ml-Ternary-Bonsai-2-9B-gguf&gt;",
+  "bytes": 2560000000,
+  "source": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-Q2_0.gguf",
+  "license": "apache-2.0",
+  "fimTokens": [],
+  "contextTokens": 8192,
+  "quant": "Q2_0 (1.58-bit ternary + prism.hadamard)"
+}</pre>
+          </div>
+
+          <h3>Model Selection Logic (<code>server/ai/models.js</code>)</h3>
+          <div class="codebox">
+            <div class="codebox__head">
+              <span>server/ai/models.js (preferred chat model with fallback)</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre>export async function modelForTask(task, preferredId = null) {
+  const manifest = await loadManifest();
+  const candidates = manifest.models.filter((m) => (m.tasks ?? [m.task]).includes(task));
+  if (preferredId) {
+    candidates.sort((a, b) => (a.id === preferredId ? -1 : b.id === preferredId ? 1 : 0));
+  }
+  for (const entry of candidates) {
+    try {
+      const st = await fs.stat(pathForModel(entry));
+      if (st.size &gt; 0) return entry;
+    } catch { /* try next installed candidate */ }
+  }
+  return null;
+}</pre>
+          </div>
+        </section>
+
+        <section class="section" id="wrapper">
+          <h2>5. Minimal Colibrì Core Wrapper &amp; Windows Cancellation Design</h2>
+          <p>
+            Colibrì’s standard CLI uses <code>stdin</code>/<code>stdout</code> pipes for interactive sessions, which have
+            known edge cases on Windows for mid-generation <code>STOP</code>/<code>CANCEL</code> polling (`select()`
+            limitations on non-socket Windows handles) and pull in Python scripts for <code>serve</code>.
+          </p>
+          <div class="callout callout--ok">
+            <strong>Solution:</strong> Compile a tiny ~150-line C loopback HTTP/SSE entry point
+            (<code>colibri_bridge_main.c</code> using Winsock2 / POSIX sockets) directly against Colibrì’s
+            <code>c/qwen36.c</code> core into a single executable: <code>vendor/colibri/colibri-bonsai.exe</code>.
+          </div>
+
+          <ul class="clean">
+            <li><strong>Zero Python at runtime:</strong> Only <code>colibri-bonsai.exe</code> (and optional CUDA/Vulkan runtime DLLs if built with GPU support) lives under <code>vendor/colibri/</code>.</li>
+            <li><strong>Exact same security &amp; lifecycle contract as <code>llama-server.exe</code>:</strong> Binds strictly to <code>127.0.0.1:&lt;port&gt;</code>, enforces per-session <code>--api-key &lt;secret&gt;</code>, serves <code>GET /health</code> and streaming <code>POST /v1/chat/completions</code>, and resets the generation loop cleanly as soon as the Node bridge’s <code>AbortController</code> closes the HTTP socket (&lt;50 ms stop latency on Windows).</li>
+            <li><strong>Pinned-commit core fetch script (<code>scripts/build-colibri-core.ps1</code>):</strong> Downloads only the listed C/header files from a pinned commit SHA of <code>JustVugg/colibri</code> (no full repo clone), verifies file hashes, compiles with Clang/MinGW-w64 (<code>-O3 -march=native</code>, optional <code>VK=1</code> / <code>CUDA=1</code>), and leaves zero Colibrì source clutter in the IDE repo.</li>
+          </ul>
+
+          <div class="codebox">
+            <div class="codebox__head">
+              <span>colibri-bonsai.exe CLI contract (fixed argv spawned by colibri-adapter.js)</span>
+              <button class="copy-btn" type="button">Copy</button>
+            </div>
+            <pre>vendor/colibri/colibri-bonsai.exe \
+  -m "%LOCALAPPDATA%\Spid3rIDE\models\Ternary-Bonsai-2-9B-Q2_0.gguf" \
+  --host 127.0.0.1 \
+  --port 8192 \
+  -t 16 \
+  -c 8192 \
+  --api-key &lt;24-byte-random-base64url&gt;</pre>
+          </div>
+        </section>
+
+        <section class="section" id="security">
+          <h2>6. Security, Trust Boundary &amp; Licensing Guarantees</h2>
+          <div class="grid-2">
+            <div class="card">
+              <div class="card__label">Security Invariants Preserved</div>
+              <ul class="clean">
+                <li><strong>Fixed spawn target:</strong> Bridge spawns only <code>vendor/colibri/colibri-bonsai.exe</code> with fixed numeric/path arguments — never a shell, never model-supplied strings.</li>
+                <li><strong>Loopback + session token:</strong> Bound to <code>127.0.0.1</code>; every <code>/health</code> and <code>/v1/chat/completions</code> request requires <code>Authorization: Bearer &lt;session-key&gt;</code>.</li>
+                <li><strong>SHA-256 weight verification:</strong> <code>downloadModel()</code> and <code>verifyModel()</code> refuse corrupt or unverified GGUF bytes before loading.</li>
+                <li><strong>Permission-first IDE actions:</strong> Neither Gemma nor Ternary-Bonsai-2-9B can write files or run <code>spid3r</code> commands directly; all proposals continue to flow through <code>AIPane</code>’s Allow / Deny cards and <code>spid3r check</code> gate.</li>
+              </ul>
+            </div>
+            <div class="card">
+              <div class="card__label">Licensing Benefit</div>
+              <ul class="clean">
+                <li><strong>Engine:</strong> <code>JustVugg/colibri</code> is <strong>Apache-2.0</strong>.</li>
+                <li><strong>Weights:</strong> <code>prism-ml/Ternary-Bonsai-2-9B-gguf</code> is <strong>Apache-2.0</strong>.</li>
+                <li><strong>Impact on Spid3r Studio:</strong> Replacing Gemma 3n (Gemma Terms gated) as the default chat model with Apache-2.0 <code>Ternary-Bonsai-2-9B</code> + Apache-2.0 Colibrì core unblocks clean distribution with standard Apache-2.0 notice files, while still letting users download Gemma optionally.</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <section class="section" id="rollout">
+          <h2>7. Phased Rollout &amp; Verification Plan</h2>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Phase</th>
+                  <th>Deliverable</th>
+                  <th>Verification Gate</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>Phase 0</strong><br />Core Extract &amp; Build</td>
+                  <td>Add <code>scripts/build-colibri-core.ps1</code> + <code>colibri_bridge_main.c</code>; compile <code>vendor/colibri/colibri-bonsai.exe</code> (CPU + optional <code>VK=1</code>).</td>
+                  <td><code>colibri-bonsai.exe --version</code> exits 0; <code>vendor/colibri/</code> is gitignored.</td>
+                </tr>
+                <tr>
+                  <td><strong>Phase 1</strong><br />Measured Benchmark</td>
+                  <td>Download <code>Ternary-Bonsai-2-9B-Q2_0.gguf</code> with SHA-256 check; run 512 / 1K / 2K prompt sweep against <code>gemma-3n-e2b-it-q4km</code>.</td>
+                  <td>Record measured TTFB, decode tok/s, RSS, and Spid3r syntax accuracy in <code>models.json</code>.</td>
+                </tr>
+                <tr>
+                  <td><strong>Phase 2</strong><br />Backend Adapter</td>
+                  <td>Implement <code>server/ai/colibri-adapter.js</code> and generalize <code>server/ai/runtime.js</code> to dispatch on <code>entry.backend</code>.</td>
+                  <td>Unit &amp; integration test: switching chat → completion → chat evicts cleanly with zero orphan processes.</td>
+                </tr>
+                <tr>
+                  <td><strong>Phase 3</strong><br />Live Switcher UI</td>
+                  <td>Add <code>selectModel</code> WS frame + selector in <code>AIPane.tsx</code> and binary/model status in <code>ModelSetup.tsx</code>.</td>
+                  <td>Playwright check: switch Gemma ↔ Ternary-Bonsai-2-9B live in header with zero page errors.</td>
+                </tr>
+                <tr>
+                  <td><strong>Phase 4</strong><br />Agent &amp; Permission Parity</td>
+                  <td>Tune ChatML system prompt for Ternary-Bonsai-2-9B; verify prose greeting, codeblocks, file create/edit, and <code>spid3r run</code> permission cards.</td>
+                  <td>Live E2E suite passes all checks including mid-stream <code>Stop</code> cancellation in &lt;200 ms.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script>
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('themeBtn');
+      themeBtn?.addEventListener('click', () => {
+        const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+        root.setAttribute('data-theme', next);
+      });
+
+      document.querySelectorAll('.copy-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const pre = btn.closest('.codebox')?.querySelector('pre');
+          if (!pre) return;
+          try {
+            await navigator.clipboard.writeText(pre.textContent || '');
+            const prev = btn.textContent;
+            btn.textContent = 'Copied';
+            setTimeout(() => {
+              btn.textContent = prev;
+            }, 1400);
+          } catch {
+            btn.textContent = 'Select manually';
+          }
+        });
+      });
+
+      const tocLinks = [...document.querySelectorAll('.toc a')];
+      const sections = tocLinks
+        .map((a) => document.querySelector(a.getAttribute('href') || ''))
+        .filter(Boolean);
+
+      const syncToc = () => {
+        let activeId = sections[0]?.id || '';
+        for (const sec of sections) {
+          if (sec.getBoundingClientRect().top <= 120) activeId = sec.id;
+        }
+        tocLinks.forEach((a) => {
+          a.classList.toggle('active', a.getAttribute('href') === '#' + activeId);
+        });
+      };
+      window.addEventListener('scroll', syncToc, { passive: true });
+      syncToc();
+    </script>
+  </body>
+</html>

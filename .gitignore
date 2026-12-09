@@ -13,6 +13,7 @@ deliverables/
 # ------------------------------------- bundled inference runtime (bin)
 # llama.cpp b12977 binaries (65 MB). Fetched separately — see README.
 vendor/llama/
+vendor/colibri/
 
 # ------------------------- compiled output (Spid3r toolchain + PoCs)
 *.exe

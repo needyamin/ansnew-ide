@@ -15,23 +15,26 @@
  * - An idle server is stopped after ten minutes; the IDE degrades gracefully
  *   the same way it does when the language server dies (plan §8, §11).
  */
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { modelForTask, pathForModel } from './models.js';
+import { modelForTask, pathForModel, importDirFor, isColibriBackend } from './models.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const LLAMA_SERVER = path.join(PROJECT_ROOT, 'vendor', 'llama', 'llama-server.exe');
+const COLIBRI_DIR = process.env.SPID3R_COLIBRI_DIR || path.join(PROJECT_ROOT, 'vendor', 'colibri');
 
 const HOST = '127.0.0.1';
 const PORT_SCAN_START = 8191;
-const PORT_SCAN_ATTEMPTS = 10;
+/** 40 ports, not 10: every orphaned server from a crashed session holds one,
+ *  and ten attempts made a crowded machine unable to start at all. */
+const PORT_SCAN_ATTEMPTS = 40;
 const HEALTH_TIMEOUT_MS = 60000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -94,12 +97,18 @@ export class AiRuntime {
   status() {
     return {
       phase: this.phase,
-      model: this.modelEntry ? { id: this.modelEntry.id, task: this.modelEntry.task, file: this.modelEntry.file } : null,
+      model: this.modelEntry
+        ? { id: this.modelEntry.id, task: this.modelEntry.task, file: this.modelEntry.file, chatTemplate: this.modelEntry.chatTemplate ?? null }
+        : null,
       port: this.port,
       activeRequests: this.requests.size,
       lastUsedAt: this.lastUsed,
-      // Phase 7 performance reporting (§8: report the numbers, don't imply them)
-      backend: 'cpu',
+      // Which engine family is resident — llama-server or colibri — so the
+      // switcher can show what is actually loaded rather than what is chosen.
+      backend: this.backendTag ?? 'cpu',
+      // The persisted chat preference; the renderer's switcher initialises
+      // from this so the choice survives reloads.
+      preferredChatModelId: getConfig().chatModelId ?? null,
       threads: this.threads,
       ctxTokens: this.ctxTokens,
       residentBytes: this.residentBytes,
@@ -126,7 +135,8 @@ export class AiRuntime {
    * two tasks on the same weights must not reload a 1.1 GB file.
    */
   async ensureStarted(task) {
-    const entry = await modelForTask(task);
+    const preferredId = task === 'chat' ? getConfig().chatModelId : null;
+    const entry = await modelForTask(task, preferredId);
     if (!entry) {
       const msg = `no ${task} model found on disk. Expected under ${path.dirname(LLAMA_SERVER).replace('vendor\\llama', '')}… — see models/manifests/models.json`;
       this.phase = 'error';
@@ -191,6 +201,9 @@ export class AiRuntime {
     } catch (err) {
       this.phase = 'error';
       this.lastError = err.message;
+      // Start failures were invisible in the log — twice a memory refusal and
+      // a port exhaustion surfaced only as a client-side timeout.
+      this.onLog(`[ai] start failed: ${err.message}`);
       throw err;
     }
   }
@@ -202,23 +215,21 @@ export class AiRuntime {
     // Suppress the crash-restart path: this exit is ours.
     this.intentionalStop = true;
     const exited = new Promise((resolve) => {
-      const timer = setTimeout(resolve, 5000);
+      const timer = setTimeout(resolve, 8000);
       child.once('exit', () => {
         clearTimeout(timer);
         resolve();
       });
     });
-    try {
-      child.kill();
-    } catch {
-      /* already gone */
-    }
+    this.#stopChild(child);
     await exited;
     if (this.child === child) this.child = null;
     this.onLog(`[ai] evicted ${this.modelEntry?.id ?? 'server'} (${reason})`);
     this.modelEntry = null;
     this.port = null;
     this.apiKey = null;
+    this.backendTag = null;
+    this.gatewayModelId = null;
     this.threads = null;
     this.ctxTokens = null;
     this.residentBytes = 0;
@@ -226,28 +237,73 @@ export class AiRuntime {
     this.phase = 'stopped';
   }
 
+  /**
+   * Stops one server child. A plain `child.kill()` is enough for llama-server,
+   * but the colibri path is `cmd.exe → python gateway → qwen36.exe`: on
+   * Windows a killed parent leaves its children running (measured: cmd.exe
+   * died, the engine held its port and 2.5 GB). taskkill /T kills the tree.
+   */
+  #stopChild(child) {
+    if (this.backendTag === 'colibri' && process.platform === 'win32' && child.pid) {
+      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+      return;
+    }
+    try {
+      child.kill();
+    } catch {
+      /* already gone */
+    }
+  }
+
   async #start(entry) {
     this.intentionalStop = false;
     this.phase = 'starting';
     this.lastError = null;
+    const colibri = isColibriBackend(entry);
+    this.backendTag = colibri ? 'colibri' : 'llama-server';
+    this.gatewayModelId = entry.gatewayModelId ?? null;
     const port = await findFreePort(PORT_SCAN_START);
     const apiKey = randomBytes(24).toString('base64url');
 
     const cfg = getConfig();
     const threads = cfg.threads ?? defaultThreads();
     const ctxTokens = entry.contextTokens || cfg.contextTokens;
-    const args = [
-      '-m', pathForModel(entry),
-      '--host', HOST,
-      '--port', String(port),
-      '-t', String(threads),
-      '-c', String(ctxTokens),
-      '--cache-reuse', '256',
-      '--api-key', apiKey,
-    ];
 
+    let child;
     const startedAt = Date.now();
-    const child = spawn(LLAMA_SERVER, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    if (colibri) {
+      // The colibri gateway is `coli serve`: one OpenAI-compatible HTTP/SSE
+      // server (Python launcher + the C qwen36 engine as its child). It takes
+      // an imported model directory, not the GGUF. Threads go through
+      // OMP_NUM_THREADS — the engine reads it at startup.
+      const args = [
+        'serve',
+        '--model', importDirFor(entry),
+        '--host', HOST,
+        '--port', String(port),
+        '--api-key', apiKey,
+        '--ctx', String(ctxTokens),
+        '--no-think',
+        '--model-id', entry.gatewayModelId || entry.id,
+      ];
+      child = spawn('cmd.exe', ['/c', 'coli.cmd', ...args], {
+        cwd: COLIBRI_DIR,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, OMP_NUM_THREADS: String(threads) },
+      });
+    } else {
+      const args = [
+        '-m', pathForModel(entry),
+        '--host', HOST,
+        '--port', String(port),
+        '-t', String(threads),
+        '-c', String(ctxTokens),
+        '--cache-reuse', '256',
+        '--api-key', apiKey,
+      ];
+      child = spawn(LLAMA_SERVER, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    }
     this.child = child;
     const logs = [];
     const collect = (d) => {
@@ -295,17 +351,56 @@ export class AiRuntime {
       }
     });
 
-    const deadline = Date.now() + HEALTH_TIMEOUT_MS;
+    // Colibri's engine memory-maps 2.5 GB of ternary weights on first use and
+    // its gateway answers /health only after that — a cold start measured past
+    // 100 s once, so the deadline is backend-aware.
+    const deadline = Date.now() + (colibri ? 180000 : HEALTH_TIMEOUT_MS);
     for (;;) {
       if (Date.now() > deadline) {
-        this.child?.kill();
+        if (this.child) this.#stopChild(this.child);
         this.phase = 'error';
         this.lastError = `inference server did not become healthy within ${HEALTH_TIMEOUT_MS} ms`;
         throw new Error(`inference server did not become healthy within ${HEALTH_TIMEOUT_MS} ms. Tail: ${logs.slice(-6).join('').slice(-500)}`);
       }
       try {
-        const res = await fetch(`http://${HOST}:${port}/health`, { headers: { Authorization: `Bearer ${apiKey}` } });
+        // Each attempt is bounded: a gateway that accepts TCP but stalls (cold
+        // engine load, antivirus, slow first paint) must not hang this loop
+        // forever — the deadline below is what bounds startup, and an
+        // un-timeouted fetch never lets the loop reach it. Measured: a stalled
+        // colibri gateway kept #start alive past 120 s with no log at all.
+        const res = await fetch(`http://${HOST}:${port}/health`, {
+          headers: { Authorization: `Bearer ${apiKey}` },
+          signal: AbortSignal.timeout(2000),
+        });
         if (res.ok) {
+          // Colibri reports healthy as soon as the gateway is up, but loads the
+          // weights lazily on the first completion — measured cold start past
+          // 100 s. Force that load now: "ready" must mean ready to answer, not
+          // "port open". A failed warm-up is logged, not fatal — the first real
+          // request will surface the same error with full context.
+          if (colibri) {
+            const warmStart = Date.now();
+            try {
+              const warm = await fetch(`http://${HOST}:${port}/v1/chat/completions`, {
+                method: 'POST',
+                // Bounded well below the client's 90 s silence watchdog: if the
+                // load stalls, the switch still completes and the first real
+                // chat pays whatever remains of the load.
+                signal: AbortSignal.timeout(45000),
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+                body: JSON.stringify({
+                  model: entry.gatewayModelId || entry.id,
+                  messages: [{ role: 'user', content: 'warm' }],
+                  max_tokens: 1,
+                  temperature: 0,
+                  stream: false,
+                }),
+              });
+              this.onLog(`[ai] colibri warm-up: HTTP ${warm.status} in ${Date.now() - warmStart} ms`);
+            } catch (warmErr) {
+              this.onLog(`[ai] colibri warm-up failed after ${Date.now() - warmStart} ms (non-fatal): ${warmErr.message}`);
+            }
+          }
           this.phase = 'ready';
           this.lastError = null;
           this.port = port;
@@ -359,17 +454,19 @@ export class AiRuntime {
     for (const ac of this.requests.values()) ac.abort();
     this.requests.clear();
     if (this.child) {
-      try {
-        this.child.kill();
-      } catch {
-        /* already gone */
-      }
+      // Must be the tree-kill, not child.kill(): a colibri child is
+      // cmd.exe → python gateway → qwen36.exe, and a plain kill orphans the
+      // engine — measured at ~2.8 GB per leaked process, five of which ate
+      // every spare gigabyte and tripped the memory guard on the next start.
+      this.#stopChild(this.child);
       this.child = null;
     }
     this.phase = 'stopped';
     this.port = null;
     this.apiKey = null;
     this.modelEntry = null;
+    this.backendTag = null;
+    this.gatewayModelId = null;
     this.threads = null;
     this.ctxTokens = null;
     this.residentBytes = 0;
@@ -418,6 +515,22 @@ export class AiRuntime {
     let usage = null;
     let pieces = 0;
     try {
+      // The two gateways speak the same OpenAI shapes but not the same extra
+      // fields: cache_prompt / stream_options are llama-server extensions the
+      // colibri gateway has no use for, and colibri requires the model id it
+      // was started with (`--model-id`) on every request.
+      const colibri = this.backendTag === 'colibri';
+      const body = isChat
+        ? {
+            messages,
+            max_tokens: maxTokens,
+            temperature,
+            stream: true,
+            ...(colibri
+              ? { model: this.gatewayModelId || this.modelEntry?.id }
+              : { cache_prompt: true, stream_options: { include_usage: true } }),
+          }
+        : { prompt, max_tokens: maxTokens, temperature, stream: true, cache_prompt: true };
       const res = await fetch(`${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`, {
         method: 'POST',
         signal: ac.signal,
@@ -425,20 +538,7 @@ export class AiRuntime {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${this.apiKey}`,
         },
-        body: JSON.stringify(
-          isChat
-            ? {
-                messages,
-                max_tokens: maxTokens,
-                temperature,
-                stream: true,
-                cache_prompt: true,
-                // Without this llama-server omits `usage` on streamed chat
-                // replies, and the performance report has no prompt-token count.
-                stream_options: { include_usage: true },
-              }
-            : { prompt, max_tokens: maxTokens, temperature, stream: true, cache_prompt: true }
-        ),
+        body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error(`inference server HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
       const reader = res.body.getReader();
@@ -473,12 +573,6 @@ export class AiRuntime {
       }
 
       const totalMs = Math.round(performance.now() - t0);
-      // Generation rate excludes prompt processing. Phase 1's table divided by
-      // total time, which understated decode speed by 2× on long prompts —
-      // fixed here, and the correction is recorded in plan §14 Phase 7.
-      const genTokens = usage?.completion_tokens ?? pieces;
-      const genMs = totalMs - (ttfb ?? totalMs);
-      const genTokPerSec = genMs > 0 ? Math.round((genTokens / (genMs / 1000)) * 10) / 10 : null;
       this.lastPerf = {
         at: Date.now(),
         task: isChat ? 'chat' : 'completion',
@@ -486,10 +580,26 @@ export class AiRuntime {
         ttfbMs: ttfb != null ? Math.round(ttfb) : null,
         totalMs,
         promptTokens: usage?.prompt_tokens ?? null,
-        genTokens,
-        genTokPerSec,
+        genTokens: usage?.completion_tokens ?? pieces,
+        genTokPerSec: null,
       };
+      this.onLog(`[ai] generate ${requestId} finished in ${totalMs} ms (${pieces} chunks, ${text.length} chars)`);
+      // Generation rate excludes prompt processing. Phase 1's table divided by
+      // total time, which understated decode speed by 2× on long prompts —
+      // fixed here, and the correction is recorded in plan §14 Phase 7.
+      const genTokens = usage?.completion_tokens ?? pieces;
+      const genMs = totalMs - (ttfb ?? totalMs);
+      const genTokPerSec = genMs > 0 ? Math.round((genTokens / (genMs / 1000)) * 10) / 10 : null;
+      this.lastPerf = { ...this.lastPerf, genTokens, genTokPerSec };
       return { text, ttfbMs: this.lastPerf.ttfbMs, totalMs, genTokens, genTokPerSec };
+    } catch (err) {
+      // Surface why a request never answered — a silent hang is the worst
+      // failure mode this pane has had, and it is invisible in the log alone.
+      const elapsedMs = Math.round(performance.now() - t0);
+      this.onLog(
+        `[ai] generate ${requestId} aborted after ${elapsedMs} ms (${pieces} chunks, ${text.length} chars so far): ${err.message}`
+      );
+      throw err;
     } finally {
       this.requests.delete(requestId);
       if (fileKey && this.fileRequests.get(fileKey) === requestId) this.fileRequests.delete(fileKey);

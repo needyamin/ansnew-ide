@@ -57,9 +57,52 @@
         "genTokPerSec": "11.9 / 5.9 / 5.5 (512 / 1K / 2K prompt)",
         "cacheWarmTtfbMs": 44,
         "cancelNextTtfbMs": 322,
-        "fimParseOk": "n/a — emitted empty completion, confirming Gemma is not FIM-trained (plan R2)"
+        "fimParseOk": "n/a — emitted empty completion, confirming Gemma is not FIM-trained (plan R2)",
+        "rebench20261209": {
+          "harness": "same scripts/colibri/bench.mjs run, same day",
+          "ttfb512tokMs": 1323,
+          "ttfb1024tokMs": 1657,
+          "ttfb2048tokMs": 2184,
+          "genTokPerSec": "33.4 / 32.9 / 33.3 (512 / 1K / 2K), 33.1 on a 220-token gen",
+          "rssEngineMB": 3042,
+          "spid3rSyntaxOk": false,
+          "syntaxNote": "one code sample omitted the requested helper fn (E1301 unknown name); 1 sample only, not a capability verdict"
+        }
       },
       "quant": "Q4_K_M"
+    },
+    {
+      "id": "ternary-bonsai-2-9b-q2_0",
+      "backend": "colibri",
+      "task": "chat",
+      "tasks": [
+        "chat",
+        "code"
+      ],
+      "chatTemplate": "chatml",
+      "file": "Ternary-Bonsai-2-9B-Q2_0.gguf",
+      "sha256": "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d",
+      "bytes": 2556640128,
+      "source": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-Q2_0.gguf",
+      "license": "apache-2.0",
+      "fimTokens": [],
+      "contextTokens": 8192,
+      "quant": "Q2_0 (1.58-bit ternary, prism.hadamard)",
+      "importDir": "bonsai-9b-q20",
+      "gatewayModelId": "ternary-bonsai-2-9b",
+      "note": "Weights verified against the upstream SHA256SUMS (prism-ml/Ternary-Bonsai-2-9B-gguf @ 82265ccc). Served by the colibri qwen36 engine via `coli serve` (OpenAI-compatible SSE); the GGUF is imported once after download (`coli import`, link mode). CPU throughput published by colibri: 21.6-23.3 tok/s — re-measure locally before trusting (plan: benchmark honesty rule).",
+      "measured": {
+        "at": "2026-12-09",
+        "harness": "scripts/colibri/bench.mjs (product path: bridge chat over WS, engine usage tokens)",
+        "loadToReadyMs": 1800,
+        "ttfb512tokMs": 1697,
+        "ttfb1024tokMs": 2747,
+        "ttfb2048tokMs": 4959,
+        "genTokPerSec": "16.3 / 16.5 / 16.5 (512 / 1K / 2K prompt), 16.4 on a 220-token gen",
+        "rssEngineMB": 2780,
+        "spid3rSyntaxOk": true,
+        "note": "Colibri published 21-23 tok/s CPU is NOT reproduced here: measured decode is ~16.4 tok/s, and Gemma's llama-server decode is ~33 tok/s on the same machine (below). Ternary stays an option, not the default."
+      }
     }
   ]
 }

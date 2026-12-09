@@ -199,6 +199,7 @@ export function App() {
             type: 'setAiStatus',
             phase: status.phase,
             modelId: status.model?.id ?? null,
+            preferredChatModelId: status.preferredChatModelId ?? null,
             lastError: status.lastError ?? null,
           });
         }
@@ -213,6 +214,7 @@ export function App() {
             type: 'setAiStatus',
             phase: status.phase,
             modelId: status.model?.id ?? null,
+            preferredChatModelId: status.preferredChatModelId ?? null,
             lastError: status.lastError ?? null,
           });
           // First run (plan §14 Phase 8): no weights on disk means the

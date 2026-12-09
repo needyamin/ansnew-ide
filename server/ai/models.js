@@ -16,6 +16,7 @@
 import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { createReadStream, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -50,10 +51,34 @@ export function pathForModel(entry) {
   return path.join(MODELS_DIR, entry.file);
 }
 
+/**
+ * Colibri backends do not serve a GGUF directly: after the verified download,
+ * `coli import` turns it into a model directory (tokenizer + metadata; the
+ * weights are linked, not copied). `backend === 'colibri'` entries are only
+ * usable once that directory exists.
+ */
+export function importDirFor(entry) {
+  return path.join(MODELS_DIR, entry.importDir || entry.id);
+}
+
+export function isColibriBackend(entry) {
+  return (entry.backend ?? 'llama-server') === 'colibri';
+}
+
+async function importedPresent(entry) {
+  try {
+    const st = await fs.stat(path.join(importDirFor(entry), 'gguf.json'));
+    return st.size > 0;
+  } catch {
+    return false;
+  }
+}
+
 /** Manifest entries decorated with on-disk presence and size. */
 export async function listModels() {
   const manifest = await loadManifest();
-  return manifest.models.map((entry) => {
+  const out = [];
+  for (const entry of manifest.models) {
     const file = pathForModel(entry);
     let present = false;
     let sizeBytes = 0;
@@ -63,10 +88,15 @@ export async function listModels() {
     } catch {
       present = false;
     }
-    return {
+    const colibri = isColibriBackend(entry);
+    // A colibri entry is not usable until `coli import` has produced its model
+    // directory — a downloaded GGUF alone would be a dead 2.5 GB file.
+    const imported = colibri ? await importedPresent(entry) : true;
+    out.push({
       id: entry.id,
       task: entry.task,
       tasks: entry.tasks ?? [entry.task],
+      backend: entry.backend ?? 'llama-server',
       license: entry.license,
       /** Quantization, for the compatibility matrix in plan §14 Phase 7. */
       quant: entry.quant ?? null,
@@ -75,9 +105,12 @@ export async function listModels() {
       manifestBytes: entry.bytes,
       sizeBytes,
       present,
+      imported,
+      usable: colibri ? present && imported : present,
       verified: null, // set by verifyModel — expensive, never done implicitly
-    };
-  });
+    });
+  }
+  return out;
 }
 
 /**
@@ -88,17 +121,32 @@ export async function listModels() {
  * its `tasks` array — Phase 6 routes code tasks to the code model, which is
  * both better at code and 3–5× faster on this CPU [Phase 1 measured 28 vs 5.9
  * tok/s at 1 K], instead of paying a Gemma reload for every refactor.
+ *
+ * `preferredId` (the persisted chat-model choice) wins when it is a candidate
+ * for the task AND usable on disk; otherwise manifest order decides, so a
+ * deleted or half-imported preference can never wedge startup.
  */
-export async function modelForTask(task) {
+export async function modelForTask(task, preferredId = null) {
   const manifest = await loadManifest();
   const candidates = manifest.models.filter((m) => (m.tasks ?? [m.task]).includes(task));
-  for (const entry of candidates) {
+  const usable = async (entry) => {
+    if (isColibriBackend(entry)) {
+      const [gguf, imported] = await Promise.all([fs.stat(pathForModel(entry)).catch(() => null), importedPresent(entry)]);
+      return Boolean(imported && gguf && gguf.size > 0);
+    }
     try {
       const st = await fs.stat(pathForModel(entry));
-      if (st.size > 0) return entry;
+      return st.size > 0;
     } catch {
-      /* not present, try the next candidate */
+      return false;
     }
+  };
+  if (preferredId) {
+    const preferred = candidates.find((m) => m.id === preferredId);
+    if (preferred && (await usable(preferred))) return preferred;
+  }
+  for (const entry of candidates) {
+    if (await usable(entry)) return entry;
   }
   return null;
 }
@@ -217,5 +265,56 @@ export async function downloadModel(id, onProgress, { signal } = {}) {
 
   await fs.rename(partial, dest);
   onProgress?.({ phase: 'done', bytes: finalSize });
+
+  // Colibri weights need one import pass before they are servable. It links
+  // the GGUF and writes tokenizer + metadata, so it is quick, but it can fail
+  // (colibri runtime missing, Python missing) and must fail the download
+  // loudly rather than leave a "present" model nothing can serve.
+  if (isColibriBackend(entry)) {
+    onProgress?.({ phase: 'importing' });
+    await importColibriModel(entry);
+    onProgress?.({ phase: 'imported', importDir: importDirFor(entry) });
+  }
+
   return { file: dest, bytes: finalSize, verified: true };
+}
+
+/**
+ * Runs `coli import --out <dir> <gguf>` for a colibri manifest entry.
+ * Resolves when the model directory is usable (gguf.json present), rejects
+ * with the tail of the importer's output otherwise.
+ */
+export async function importColibriModel(entry, { signal } = {}) {
+  const colibriDir = process.env.SPID3R_COLIBRI_DIR || path.join(PROJECT_ROOT, 'vendor', 'colibri');
+  const launcher = path.join(colibriDir, 'coli.cmd');
+  try {
+    await fs.access(launcher);
+  } catch {
+    throw new Error(`colibri runtime not found at ${colibriDir} — extract the colibri release zip there first`);
+  }
+  const outDir = importDirFor(entry);
+  await fs.mkdir(outDir, { recursive: true });
+  const child = spawn('cmd.exe', ['/c', 'coli.cmd', 'import', '--out', outDir, pathForModel(entry)], {
+    cwd: colibriDir,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    signal,
+  });
+  let out = '';
+  child.stdout?.on('data', (d) => {
+    out += d.toString();
+    if (out.length > 8000) out = out.slice(-4000);
+  });
+  child.stderr?.on('data', (d) => {
+    out += d.toString();
+    if (out.length > 8000) out = out.slice(-4000);
+  });
+  const code = await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('exit', (c) => resolve(c));
+  });
+  if (!(await importedPresent(entry))) {
+    throw new Error(`colibri import failed (exit ${code}): ${out.slice(-400)}`);
+  }
+  return { importDir: outDir };
 }

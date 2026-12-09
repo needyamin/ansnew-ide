@@ -17,8 +17,10 @@ export interface AiStatus {
   model: { id: string; task: string; file: string } | null;
   port: number | null;
   activeRequests: number;
-  /** Phase 7 reporting — what the resident server is actually doing. */
+  /** Which engine family is resident: 'llama-server' or 'colibri'. */
   backend?: string;
+  /** The persisted chat-model preference (null = manifest default). */
+  preferredChatModelId?: string | null;
   threads?: number | null;
   ctxTokens?: number | null;
   residentBytes?: number;
@@ -41,9 +43,15 @@ export interface AiModelInfo {
   task: string;
   /** Tasks this entry can serve (Phase 6+: one entry may serve several). */
   tasks?: string[];
+  /** Engine family: 'llama-server' (default) or 'colibri'. */
+  backend?: string;
   license: string;
   quant?: string | null;
   present: boolean;
+  /** colibri only: `coli import` has produced a servable model directory. */
+  imported?: boolean;
+  /** Ready to serve — present, and imported when the backend needs it. */
+  usable?: boolean;
   sizeBytes: number;
   /** Size declared by the manifest — known before anything is downloaded. */
   manifestBytes?: number;
@@ -702,6 +710,15 @@ export class AiClient {
   /** Explicitly starts the inference server for a task (plan §8 warm-up). */
   start(task: 'completion' | 'code' | 'chat'): void {
     this.send({ type: 'start', task });
+  }
+
+  /**
+   * Persists the chat-model choice and warms the new engine. Errors come back
+   * as an `error` frame on the handlers — a refused switch (request in flight,
+   * model not usable) must be visible, not silent.
+   */
+  selectModel(modelId: string, handlers: CompleteHandlers): { cancel: () => void } {
+    return this.request('selectModel', { modelId }, handlers);
   }
 
   /** Stops the inference server (user toggled AI off — plan §8). */

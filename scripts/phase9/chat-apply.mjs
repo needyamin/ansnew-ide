@@ -55,6 +55,7 @@ try {
   ];
   let reply = '';
   let badge = '';
+  let hasBlock = false;
   for (const prompt of prompts) {
     await page.locator('.aipane__input textarea').fill(prompt);
     await page.keyboard.press('Enter');
@@ -67,11 +68,15 @@ try {
       null,
       { timeout: 120000 }
     );
-    reply = await page.evaluate(() => {
-      const nodes = [...document.querySelectorAll('.aipane__msg--assistant')];
-      return (nodes[nodes.length - 1]?.querySelector('.aipane__msg-text')?.textContent ?? '').trim();
-    });
-    if (!/```/.test(reply)) continue;
+    // The pane renders a fence as `.aipane__codeblock`; the fence characters
+    // themselves never survive rendering, so testing the DOM text for ``` was
+    // testing the renderer, not the model. The block's presence is the
+    // user-visible fact that matters.
+    const block = page.locator('.aipane__msg--assistant').last().locator('.aipane__codeblock-body').last();
+    hasBlock = (await block.count()) > 0;
+    if (!hasBlock) continue;
+    reply = (await block.innerText()).trim();
+    if (!reply) continue;
 
     await page.locator('.aipane__msg-actions button', { hasText: 'Apply as diff' }).last().click();
     await page.waitForSelector('[data-testid="ai-diff"]', { timeout: 60000 });
@@ -80,7 +85,7 @@ try {
     console.log(`[retry] snippet did not parse: ${badge.slice(0, 70)}`);
   }
 
-  check('reply contains a code block', /```/.test(reply), JSON.stringify(reply.slice(0, 70)));
+  check('reply renders a code block', hasBlock, JSON.stringify(reply.slice(0, 70)));
   check('"Apply as diff" is offered', true);
   check('buffer untouched until approval', (await readBuffer()) === before, `${before.length} chars`);
   check('diff card shows the compiler verdict', /pars/i.test(badge), `badge="${badge}"`);

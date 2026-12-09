@@ -45,12 +45,17 @@ await textarea.press('Enter');
 // Wait for the assistant message to finish streaming (streaming flag disappears)
 let streamed = false;
 try {
+  // The actions row is rendered only when the reply is complete and not
+  // streaming, so it is the reliable "finished" signal. The previous condition
+  // ("msg-text is not the only child") matched the still-streaming placeholder
+  // on a slower model, and the Insert check then ran before the row existed.
   await page.waitForFunction(
     () => {
       const msgs = document.querySelectorAll('.aipane__msg--assistant');
       const last = msgs[msgs.length - 1];
-      return last && last.textContent && last.textContent.length > 3 && !last.querySelector('.aipane__msg-text:only-child');
+      return Boolean(last && last.textContent && last.textContent.length > 3 && last.querySelector('.aipane__msg-actions'));
     },
+    null,
     { timeout: 180000 }
   );
   streamed = true;

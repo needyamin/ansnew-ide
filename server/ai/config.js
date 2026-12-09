@@ -40,6 +40,12 @@ const DEFAULTS = {
   temperatureChat: 0.2,
   /** Code tasks sit between: some variation, but the compiler gates the result. */
   temperatureCode: 0.1,
+  /**
+   * Preferred chat model id (null = manifest order). The chat-model switcher
+   * persists the user's choice here so it survives restarts; code/FIM tasks are
+   * unaffected — the completion model is picked by its own task list.
+   */
+  chatModelId: null,
 };
 
 let cache = null;
@@ -59,4 +65,22 @@ export function getConfig() {
 /** Test hook. */
 export function resetConfigCache() {
   cache = null;
+}
+
+/**
+ * Persists a partial override (e.g. `{ chatModelId: 'ternary-bonsai-2-9b-q2_0' }`)
+ * into config.local.json — the same file the manual override flow already uses,
+ * so nothing new is trusted at load time.
+ */
+export function setConfigOverride(patch) {
+  let current = {};
+  try {
+    current = JSON.parse(fs.readFileSync(LOCAL_CONFIG, 'utf8'));
+  } catch {
+    /* no file yet */
+  }
+  const next = { ...current, ...patch };
+  fs.writeFileSync(LOCAL_CONFIG, JSON.stringify(next, null, 2));
+  resetConfigCache();
+  return getConfig();
 }

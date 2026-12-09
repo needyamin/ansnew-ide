@@ -1,0 +1,103 @@
+{
+  "at": "2026-12-09T15:34:59.548Z",
+  "host": "win32",
+  "port": 5178,
+  "models": {
+    "bonsai": {
+      "modelId": "ternary-bonsai-2-9b-q2_0",
+      "switchMs": 1747,
+      "sweep": [
+        {
+          "prompt": "512B",
+          "ttfbMs": 1697,
+          "totalMs": 2924,
+          "genTokens": 20,
+          "genTokPerSec": 16.3,
+          "chars": 105
+        },
+        {
+          "prompt": "1K",
+          "ttfbMs": 2747,
+          "totalMs": 4140,
+          "genTokens": 23,
+          "genTokPerSec": 16.5,
+          "chars": 120
+        },
+        {
+          "prompt": "2K",
+          "ttfbMs": 4959,
+          "totalMs": 6170,
+          "genTokens": 20,
+          "genTokPerSec": 16.5,
+          "chars": 99
+        }
+      ],
+      "gen220": {
+        "ttfbMs": 224,
+        "totalMs": 10666,
+        "genTokens": 171,
+        "genTokPerSec": 16.4
+      },
+      "rssBytes": {
+        "llama": 0,
+        "colibri": 2915299328,
+        "gateway": 50749440,
+        "total": 2966048768
+      },
+      "syntax": {
+        "ok": true,
+        "diagnostics": 0,
+        "first": null,
+        "code": "// file: triple.matrix\nfn triple(n: int) -> int {\n    return n * 3;\n}\n\nfn main() {\n    println(triple(7));\n    return 0;\n}"
+      }
+    },
+    "gemma": {
+      "modelId": "gemma-3n-e2b-it-q4km",
+      "switchMs": 1775,
+      "sweep": [
+        {
+          "prompt": "512B",
+          "ttfbMs": 1323,
+          "totalMs": 3121,
+          "genTokens": 60,
+          "genTokPerSec": 33.4,
+          "chars": 235
+        },
+        {
+          "prompt": "1K",
+          "ttfbMs": 1657,
+          "totalMs": 4031,
+          "genTokens": 78,
+          "genTokPerSec": 32.9,
+          "chars": 251
+        },
+        {
+          "prompt": "2K",
+          "ttfbMs": 2184,
+          "totalMs": 3416,
+          "genTokens": 41,
+          "genTokPerSec": 33.3,
+          "chars": 144
+        }
+      ],
+      "gen220": {
+        "ttfbMs": 147,
+        "totalMs": 4078,
+        "genTokens": 130,
+        "genTokPerSec": 33.1
+      },
+      "rssBytes": {
+        "llama": 3190145024,
+        "colibri": 0,
+        "gateway": 0,
+        "total": 3190145024
+      },
+      "syntax": {
+        "ok": false,
+        "diagnostics": 1,
+        "first": "E1301 unknown name 'triple'",
+        "code": "// file: main.matrix\nfn main() {\n    println(triple(7));\n}"
+      }
+    }
+  }
+}

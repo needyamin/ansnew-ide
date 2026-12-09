@@ -12,36 +12,46 @@
 import { execFileSync } from 'node:child_process';
 import { AiRuntime } from '../../server/ai/runtime.js';
 
-function llamaProcessCount() {
+// The persisted chat preference decides WHICH engine starts, so the count has
+// to track that backend — counting llama-server.exe while the preference
+// resolved to the colibri entry measured a process that was never spawned and
+// "during > before" could never become true.
+const ENGINE_IMAGE = { 'llama-server': 'llama-server.exe', colibri: 'qwen36.exe' };
+
+function processCount(image) {
   try {
-    const out = execFileSync('tasklist', ['/FI', 'IMAGENAME eq llama-server.exe', '/FO', 'CSV', '/NH'], {
+    const out = execFileSync('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/FO', 'CSV', '/NH'], {
       encoding: 'utf8',
       windowsHide: true,
     });
-    return out.split('\n').filter((l) => /llama-server\.exe/i.test(l)).length;
+    return out.split('\n').filter((l) => new RegExp(image.replace('.', '\\.'), 'i').test(l)).length;
   } catch {
     return -1;
   }
 }
 
-const before = llamaProcessCount();
+const beforeByImage = { 'llama-server.exe': processCount('llama-server.exe'), 'qwen36.exe': processCount('qwen36.exe') };
 const runtime = new AiRuntime({ onLog: (msg) => process.stderr.write(`[orphan] ${msg}\n`) });
-let during = before;
+let before = 0;
+let during = 0;
 let ok = false;
 let detail = '';
+let image = 'llama-server.exe';
 
 try {
   await runtime.ensureStarted('chat');
+  image = ENGINE_IMAGE[runtime.status().backend] ?? 'llama-server.exe';
+  before = beforeByImage[image];
   // Wait for the OS to actually show the child before judging the count.
   const deadline = Date.now() + 60000;
   let ticks = 0;
   while (Date.now() < deadline) {
-    during = llamaProcessCount();
+    during = processCount(image);
     ticks++;
     if (during > before) break;
     await new Promise((r) => setTimeout(r, 300));
   }
-  process.stderr.write(`[orphan] growth loop: ticks=${ticks} during=${during}\n`);
+  process.stderr.write(`[orphan] growth loop: image=${image} ticks=${ticks} during=${during}\n`);
 
   // The same call every graceful exit path makes.
   runtime.shutdown();
@@ -49,13 +59,13 @@ try {
   const deadline2 = Date.now() + 10000;
   let after = during;
   while (Date.now() < deadline2) {
-    after = llamaProcessCount();
+    after = processCount(image);
     if (after <= before) break;
     await new Promise((r) => setTimeout(r, 300));
   }
 
   ok = during > before && after <= before;
-  detail = `before=${before} during=${during} after=${after}`;
+  detail = `backend=${runtime.status().backend} image=${image} before=${before} during=${during} after=${after}`;
 } catch (err) {
   detail = err.message;
   runtime.shutdown();

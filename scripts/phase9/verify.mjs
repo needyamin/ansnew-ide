@@ -46,7 +46,14 @@ const record = (name, ok, detail) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const mb = (n) => `${Math.round(n / 1e6)} MB`;
 
-fs.rmSync(TMP, { recursive: true, force: true });
+// Sandbox note: this machine's Node shim routes rmSync through the OS trash,
+// which can fail on a busy directory — the previous hard requirement crashed
+// the whole suite at import time. Best effort: reuse whatever is here.
+try {
+  fs.rmSync(TMP, { recursive: true, force: true });
+} catch {
+  /* stale contents are overwritten per-test below */
+}
 fs.mkdirSync(TMP, { recursive: true });
 
 // ------------------------------------------------------------------ helpers

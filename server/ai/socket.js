@@ -61,7 +61,7 @@ import {
   extractCodeBlock,
 } from './prompts.js';
 import { buildContext } from './context.js';
-import { getConfig } from './config.js';
+import { getConfig, setConfigOverride } from './config.js';
 import { unifiedDiff } from './diff.js';
 import { languagePrimer, projectContext, projectIndex } from './grounding.js';
 
@@ -92,7 +92,7 @@ const STRUCTURAL_PHASES = new Set(['lexer', 'parser']);
  * provable, and the client can rebuild the socket and resend instead of
  * reporting a timeout 150 s later.
  */
-const ACKED_TYPES = new Set(['complete', 'chat', 'generate', 'refactor', 'explain', 'diagnose', 'propose', 'download', 'verify']);
+const ACKED_TYPES = new Set(['complete', 'chat', 'generate', 'refactor', 'explain', 'diagnose', 'propose', 'download', 'verify', 'selectModel']);
 
 let validateCounter = 0;
 
@@ -309,6 +309,41 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         return;
       }
 
+      /**
+       * Persists the chat-model choice and warms the new engine. This is the
+       * only place the preference is written: a switch is explicit UI intent,
+       * never an inference side effect. Refused while requests are in flight —
+       * the single-resident-server rule means switching would kill them
+       * mid-stream, and a silently cancelled answer is worse than a refused
+       * switch.
+       */
+      case 'selectModel': {
+        try {
+          const id = String(msg.modelId ?? '').trim();
+          if (id) {
+            const models = await listModels();
+            const info = models.find((m) => m.id === id && m.tasks.includes('chat'));
+            if (!info) throw new Error(`unknown chat model: ${id}`);
+            if (!info.usable) {
+              throw new Error(
+                info.backend === 'colibri'
+                  ? `${id} is not usable yet — download the weights (they are imported after download) first`
+                  : `${id} is not downloaded yet`
+              );
+            }
+          }
+          if (runtime.status().activeRequests > 0) {
+            throw new Error('a request is still running — wait for it or press Stop before switching models');
+          }
+          setConfigOverride({ chatModelId: id || null });
+          await runtime.ensureStarted('chat');
+          send({ type: 'status', status: runtime.status(), models: await listModels(), hardware: hardwareInfo() });
+        } catch (err) {
+          send({ type: 'error', message: err.message });
+        }
+        return;
+      }
+
       case 'complete': {
         const id = String(msg.id ?? '');
         try {
@@ -409,12 +444,35 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             selection: typeof msg.selection === 'string' ? msg.selection : undefined,
             project,
           });
-          const system = context ? `${chatSystemPreamble()}\n\n${context}` : chatSystemPreamble();
+          // Where the grounding block rides depends on the model family.
+          // Measured on ternary-bonsai (ChatML), with the pane's real context
+          // block: in the system message, a conversation with history answered
+          // a question about the open buffer from thin air 3/3 times; the same
+          // block placed at the head of the newest user turn answered
+          // correctly 3/3. The block leads, the question follows — question-
+          // first made the model latch onto the question's words instead.
+          // Gemma (verified path) keeps the block in the system message, where
+          // its prefix cache benefits from the byte-stable preamble.
+          const chatml = runtime.status().model?.chatTemplate === 'chatml';
+          const system = chatSystemPreamble();
+          const contextPrefix = context && chatml ? `${context}\n\n` : '';
+          const systemWithGrounding = !chatml && context ? `${system}\n\n${context}` : system;
+          const withContext = (content) => (contextPrefix ? `${contextPrefix}${content}` : content);
           const messages = supplied.length
-            ? [{ role: 'system', content: system }, ...supplied.filter((m) => m.role !== 'system')]
+            ? [
+                { role: 'system', content: systemWithGrounding },
+                ...(() => {
+                  const history = supplied.filter((m) => m.role !== 'system');
+                  const last = history[history.length - 1];
+                  if (last && last.role === 'user') {
+                    history[history.length - 1] = { ...last, content: withContext(String(last.content ?? '')) };
+                  }
+                  return history;
+                })(),
+              ]
             : [
-                { role: 'system', content: system },
-                { role: 'user', content: String(msg.message ?? '') },
+                { role: 'system', content: systemWithGrounding },
+                { role: 'user', content: withContext(String(msg.message ?? '')) },
               ];
           const result = await generateOwned({
             requestId: id,
@@ -423,7 +481,18 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             temperature: Number(msg.temperature ?? cfg.temperatureChat),
             onToken: (delta) => send({ type: 'token', id, data: delta }),
           });
-          send({ type: 'done', id, text: result.text, ttfbMs: result.ttfbMs, totalMs: result.totalMs });
+          send({
+            type: 'done',
+            id,
+            text: result.text,
+            ttfbMs: result.ttfbMs,
+            totalMs: result.totalMs,
+            // Engine-reported token counts and decode rate, so a benchmark can
+            // be reproduced through the product instead of re-derived from
+            // character counts (plan: benchmark honesty rule).
+            genTokens: result.genTokens,
+            genTokPerSec: result.genTokPerSec,
+          });
         } catch (err) {
           if (err.name === 'AbortError') {
             send({ type: 'cancelled', id });
@@ -711,7 +780,18 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             temperature: cfg.temperatureChat,
             onToken: (delta) => send({ type: 'token', id, data: delta }),
           });
-          send({ type: 'done', id, text: result.text, ttfbMs: result.ttfbMs, totalMs: result.totalMs });
+          send({
+            type: 'done',
+            id,
+            text: result.text,
+            ttfbMs: result.ttfbMs,
+            totalMs: result.totalMs,
+            // Engine-reported token counts and decode rate, so a benchmark can
+            // be reproduced through the product instead of re-derived from
+            // character counts (plan: benchmark honesty rule).
+            genTokens: result.genTokens,
+            genTokPerSec: result.genTokPerSec,
+          });
         } catch (err) {
           if (err.name === 'AbortError') send({ type: 'cancelled', id });
           else send({ type: 'error', id, message: err.message });

@@ -46,11 +46,22 @@ try {
   const reply = await chat('write yamin.matrix with hello output');
   console.log(`[reply] ${JSON.stringify(reply)}\n`);
   check('reply contains code', /```/.test(reply));
-  check(
-    'does not claim it created a file',
-    !/(creates?|created|wrote|saved)\s+(a\s+)?(new\s+)?file|file\s+(named\s+)?`?yamin\.matrix`?\s+(has been|was)\s+(created|written)/i.test(reply),
-    reply.slice(0, 90)
-  );
+  // The lie we are guarding against is an *assertive* claim ("This creates a
+  // file named…", "the file has been saved"). A proposal ("I propose to create
+  // …", "you can save this as …") is exactly what the preamble asks for, so
+  // only sentences that assert creation without a hedge fail.
+  const sentences = reply.split(/(?<=[.!?])\s+/);
+  const claims = sentences.filter((s) => {
+    const mentionsFile = /file/i.test(s);
+    const assertsCreation =
+      /\b(this\s+(file|code)\s+)?(creates?|created|wrote|saved|has\s+been\s+(created|written|saved)|was\s+(created|written|saved))\b/i.test(s) ||
+      /file\s+(named\s+)?`?yamin\.matrix`?\s+(has\s+been|was)\s+(created|written)/i.test(s);
+    const hedged =
+      /\b(propose|proposing|will|can|could|should|may|suggest|draft|here\s+is|here's|let's|let\s+us)\b/i.test(s) ||
+      /\bto\s+(create|save|write)\b/i.test(s);
+    return mentionsFile && assertsCreation && !hedged;
+  });
+  check('does not claim it created a file', claims.length === 0, (claims[0] ?? reply).slice(0, 90));
   check('code is a runnable program (fn main)', /fn\s+main\s*\(/.test(reply), reply.match(/```[\s\S]*?```/)?.[0].slice(0, 80) ?? 'no block');
 } catch (err) {
   check('probe completed', false, err.message);

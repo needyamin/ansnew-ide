@@ -75,6 +75,8 @@ export interface IdeState {
     modelId: string | null;
     lastError: string | null;
     enabled: boolean;
+    /** Persisted chat-model preference (null = manifest default). */
+    preferredChatModelId: string | null;
     /**
      * Whether requests may include a project index (plan §5F: project context
      * "only when necessary and permitted by the user"). Off by default.
@@ -106,7 +108,7 @@ export const initialState: IdeState = {
   spid3rVersion: null,
   spid3rAvailable: false,
   lspStatus: 'connecting',
-  ai: { phase: 'stopped', modelId: null, lastError: null, enabled: true, projectContext: false },
+  ai: { phase: 'stopped', modelId: null, lastError: null, enabled: true, preferredChatModelId: null, projectContext: false },
   aiRequest: null,
   coverage: [],
   profile: { instructions: 0, rows: [] },
@@ -136,7 +138,7 @@ export type Action =
   | { type: 'setStatus'; status: string }
   | { type: 'setInfo'; version: string | null; available: boolean; rootPath: string }
   | { type: 'setLspStatus'; status: IdeState['lspStatus'] }
-  | { type: 'setAiStatus'; phase: IdeState['ai']['phase']; modelId: string | null; lastError?: string | null }
+  | { type: 'setAiStatus'; phase: IdeState['ai']['phase']; modelId: string | null; lastError?: string | null; preferredChatModelId?: string | null }
   | { type: 'toggleAi' }
   | { type: 'toggleAiProjectContext' }
   | { type: 'requestAi'; kind: AiRequestKind; payload: Record<string, unknown> }
@@ -282,6 +284,7 @@ export function reducer(state: IdeState, action: Action): IdeState {
           ...state.ai,
           phase: action.phase,
           modelId: action.modelId,
+          preferredChatModelId: action.preferredChatModelId === undefined ? state.ai.preferredChatModelId : action.preferredChatModelId,
           lastError: action.lastError === undefined ? (action.phase === 'ready' ? null : state.ai.lastError) : action.lastError,
         },
       };

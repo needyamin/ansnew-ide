@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AiClient, type Proposal } from '../lib/ai';
+import { AiClient, type AiModelInfo, type Proposal } from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
 import { extractProposedActions, isSafeWorkspacePath, parseSpid3rCommand, type ProposedAction } from '../lib/chat-actions';
@@ -187,10 +187,12 @@ export function AIPane({
   const { state, dispatch } = useIde();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
-  const [models, setModels] = useState<Array<{ id: string; task: string; present: boolean }>>([]);
+  const [models, setModels] = useState<AiModelInfo[]>([]);
   const [busy, setBusy] = useState(false);
   /** Index of the message being turned into a diff, so its button can wait. */
   const [proposing, setProposing] = useState<number | null>(null);
+  /** Model id currently being switched to, so the dropdown can wait. */
+  const [switchingModel, setSwitchingModel] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
@@ -857,6 +859,37 @@ export function AIPane({
     ai?.start('chat');
   };
 
+  // ------------------------------------------------------- chat model switch
+
+  /**
+   * Chat-capable models for the switcher. A colibri entry is listed even when
+   * only downloaded (not yet imported) so the user can see why it is disabled;
+   * unusable entries cannot be selected.
+   */
+  const chatCandidates = models.filter((m) => (m.tasks ?? [m.task]).includes('chat'));
+  const preferred = state.ai.preferredChatModelId ?? chatCandidates.find((m) => m.usable !== false && m.present)?.id ?? null;
+  const switching = switchingModel !== null;
+  const switchModel = (modelId: string) => {
+    if (!ai || switching || modelId === state.ai.preferredChatModelId) return;
+    setSwitchingModel(modelId);
+    dispatch({ type: 'setAiStatus', phase: 'starting', modelId, lastError: null });
+    ai.selectModel(modelId, {
+      onDone: () => {
+        setSwitchingModel(null);
+        // The status frame already refreshed the reducer; make the chip honest.
+        dispatch({ type: 'setAiStatus', phase: 'ready', modelId, lastError: null });
+        onToast(`Chat model: ${modelId}`, 'success');
+      },
+      onError: (message) => {
+        setSwitchingModel(null);
+        onToast(message, 'error');
+        void AiClient.fetchStatus()
+          .then(({ status }) => dispatch({ type: 'setAiStatus', phase: status.phase, modelId: status.model?.id ?? null, lastError: status.lastError ?? null }))
+          .catch(() => {});
+      },
+    });
+  };
+
   return (
     <div className="aipane">
       <div className="aipane__header">
@@ -882,6 +915,27 @@ export function AIPane({
             model weights missing — set up
           </button>
         ) : null}
+        {chatCandidates.length > 1 && (
+          <select
+            className="mini aipane__model-select"
+            value={preferred ?? ''}
+            disabled={switching || busy}
+            onChange={(e) => switchModel(e.target.value)}
+            title="Chat model and engine (completion/FIM always runs on the dedicated code model)"
+            aria-label="Chat model"
+          >
+            {chatCandidates.map((m) => {
+              const usable = m.usable !== false && m.present;
+              const tag = m.backend === 'colibri' ? 'colibri' : 'llama';
+              return (
+                <option key={m.id} value={m.id} disabled={!usable}>
+                  {m.id} · {tag}
+                  {usable ? '' : m.backend === 'colibri' && m.present ? ' · needs import' : ' · not downloaded'}
+                </option>
+              );
+            })}
+          </select>
+        )}
         <div style={{ flex: 1 }} />
         <button
           className={`mini${state.ai.projectContext ? ' mini--active' : ''}`}
