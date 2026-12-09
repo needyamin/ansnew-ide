@@ -1,0 +1,88 @@
+import { useMemo } from 'react';
+import { parseDiff } from '../lib/diff';
+import type { Proposal } from '../lib/ai';
+
+/**
+ * The approval surface for a generated or refactored region — plan.md §5B/§5E:
+ * "show generated changes before applying them", "user approves before anything
+ * is written".
+ *
+ * Three facts are always visible together, because any one alone misleads:
+ * what changed (the diff), whether it compiles (the `spid3r check` verdict),
+ * and that nothing has happened yet (the Apply button's state).
+ */
+
+export type ProposalStatus = 'pending' | 'applied' | 'rejected';
+
+interface Props {
+  proposal: Proposal;
+  status: ProposalStatus;
+  onApprove: (proposal: Proposal) => void;
+  onReject: () => void;
+}
+
+export function DiffView({ proposal, status, onApprove, onReject }: Props) {
+  const lines = useMemo(() => parseDiff(proposal.diff), [proposal.diff]);
+  const hasCode = proposal.proposed.trim().length > 0;
+  const canApply = status === 'pending' && proposal.valid && hasCode;
+
+  return (
+    <div className="diff" data-testid="ai-diff">
+      <div className="diff__head">
+        <span className="diff__path" title={proposal.path}>
+          {proposal.path || 'current buffer'}
+        </span>
+        {hasCode && (
+          <span className="diff__stat">
+            <span className="diff__stat-add">+{proposal.added}</span>
+            <span className="diff__stat-del">−{proposal.removed}</span>
+          </span>
+        )}
+        <span className={`diff__badge diff__badge--${proposal.valid && hasCode ? 'ok' : 'bad'}`}>
+          {!hasCode
+            ? 'no code returned'
+            : proposal.valid
+              ? 'parses'
+              : `check failed${proposal.invalidReason ? `: ${proposal.invalidReason}` : ''}`}
+        </span>
+      </div>
+
+      {lines.length > 0 ? (
+        <div className="diff__body">
+          {lines.map((line, i) => (
+            <div key={i} className={`diff__line diff__line--${line.kind}`}>
+              <span className="diff__sign">
+                {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'hunk' ? '@' : ' '}
+              </span>
+              <span className="diff__text">{line.text}</span>
+            </div>
+          ))}
+        </div>
+      ) : (
+        <div className="diff__empty">
+          The model's reply contained no code block. Nothing can be applied.
+        </div>
+      )}
+
+      <div className="diff__foot">
+        {status === 'pending' ? (
+          <>
+            <button className="mini mini--primary" disabled={!canApply} onClick={() => onApprove(proposal)} title={canApply ? 'Apply this region to the editor buffer (undoable)' : 'A proposal that fails the compiler check cannot be applied'}>
+              Apply
+            </button>
+            <button className="mini" onClick={onReject}>
+              Reject
+            </button>
+            <span className="diff__note">
+              Applies to the editor buffer only — nothing is written to disk until you save.
+            </span>
+          </>
+        ) : status === 'applied' ? (
+          <span className="diff__note diff__note--ok">Applied to the buffer — Ctrl+S to save.</span>
+        ) : (
+          <span className="diff__note">Rejected — the buffer is unchanged.</span>
+        )}
+      </div>
+    </div>
+  );
+}

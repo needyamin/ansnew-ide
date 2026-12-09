@@ -1,0 +1,150 @@
+{
+  "measuredAt": "2026-12-09T04:27:01.822Z",
+  "poc": "scripts/phase10/poc/ffi_poc.matrix",
+  "build": "release, --target-cpu native, --allow-dlopen",
+  "runs": [
+    {
+      "ok": true,
+      "verdict": "RESULT ALL_PASS",
+      "correctness": [
+        "PASS dl_open kernel32 + ucrtbase  [ptr handles]",
+        "PASS llama.dll loaded and answering through the FFI boundary  [engine route]"
+      ],
+      "allLines": [
+        "PASS dl_open kernel32 + ucrtbase  [ptr handles]",
+        "GetTickCount64() = 494350468 ms  [usize]",
+        "GetCurrentProcessId() = 30248  [int]",
+        "IsDebuggerPresent() = false  [bool]",
+        "lstrlenA(\"hello from Spid3r\") = 17  [string copy-in]",
+        "pow(2.0, 10.0) = 1024.0  [float]",
+        "llama_print_system_info() = \"\"  (empty here — return-ABI of this fn needs the milestone-2 shim to settle)",
+        "llama_max_devices() = 16  [computed inside llama.dll]",
+        "PASS llama.dll loaded and answering through the FFI boundary  [engine route]",
+        "string built: byte_len=131072"
+      ],
+      "bench": {
+        "dl_call_int": {
+          "value": 17446,
+          "unit": "ns_per_call",
+          "raw": "BENCH dl_call_int 17446 ns_per_call (acc=16387983044, n=1000000)"
+        },
+        "native_loop": {
+          "value": 193,
+          "unit": "ns_per_iter",
+          "raw": "BENCH native_loop 193 ns_per_iter (acc=499999500000, n=1000000)"
+        },
+        "string_copyin": {
+          "value": 10.659466668835341,
+          "unit": "GB_per_s",
+          "raw": "BENCH string_copyin 10.659466668835341 GB_per_s (bytes=262144000, calls=2000, ns=24592600)"
+        },
+        "dl_call_float": {
+          "value": 3708,
+          "unit": "ns_per_call",
+          "raw": "BENCH dl_call_float 3708 ns_per_call (acc=200000.04000027626, n=200000)"
+        }
+      }
+    },
+    {
+      "ok": true,
+      "verdict": "RESULT ALL_PASS",
+      "correctness": [
+        "PASS dl_open kernel32 + ucrtbase  [ptr handles]",
+        "PASS llama.dll loaded and answering through the FFI boundary  [engine route]"
+      ],
+      "allLines": [
+        "PASS dl_open kernel32 + ucrtbase  [ptr handles]",
+        "GetTickCount64() = 494350531 ms  [usize]",
+        "GetCurrentProcessId() = 20620  [int]",
+        "IsDebuggerPresent() = false  [bool]",
+        "lstrlenA(\"hello from Spid3r\") = 17  [string copy-in]",
+        "pow(2.0, 10.0) = 1024.0  [float]",
+        "llama_print_system_info() = \"\"  (empty here — return-ABI of this fn needs the milestone-2 shim to settle)",
+        "llama_max_devices() = 16  [computed inside llama.dll]",
+        "PASS llama.dll loaded and answering through the FFI boundary  [engine route]",
+        "string built: byte_len=131072"
+      ],
+      "bench": {
+        "dl_call_int": {
+          "value": 17578,
+          "unit": "ns_per_call",
+          "raw": "BENCH dl_call_int 17578 ns_per_call (acc=16387983044, n=1000000)"
+        },
+        "native_loop": {
+          "value": 193,
+          "unit": "ns_per_iter",
+          "raw": "BENCH native_loop 193 ns_per_iter (acc=499999500000, n=1000000)"
+        },
+        "string_copyin": {
+          "value": 10.993436916818688,
+          "unit": "GB_per_s",
+          "raw": "BENCH string_copyin 10.993436916818688 GB_per_s (bytes=262144000, calls=2000, ns=23845500)"
+        },
+        "dl_call_float": {
+          "value": 3763,
+          "unit": "ns_per_call",
+          "raw": "BENCH dl_call_float 3763 ns_per_call (acc=200000.04000027626, n=200000)"
+        }
+      }
+    },
+    {
+      "ok": true,
+      "verdict": "RESULT ALL_PASS",
+      "correctness": [
+        "PASS dl_open kernel32 + ucrtbase  [ptr handles]",
+        "PASS llama.dll loaded and answering through the FFI boundary  [engine route]"
+      ],
+      "allLines": [
+        "PASS dl_open kernel32 + ucrtbase  [ptr handles]",
+        "GetTickCount64() = 494350609 ms  [usize]",
+        "GetCurrentProcessId() = 14240  [int]",
+        "IsDebuggerPresent() = false  [bool]",
+        "lstrlenA(\"hello from Spid3r\") = 17  [string copy-in]",
+        "pow(2.0, 10.0) = 1024.0  [float]",
+        "llama_print_system_info() = \"\"  (empty here — return-ABI of this fn needs the milestone-2 shim to settle)",
+        "llama_max_devices() = 16  [computed inside llama.dll]",
+        "PASS llama.dll loaded and answering through the FFI boundary  [engine route]",
+        "string built: byte_len=131072"
+      ],
+      "bench": {
+        "dl_call_int": {
+          "value": 17439,
+          "unit": "ns_per_call",
+          "raw": "BENCH dl_call_int 17439 ns_per_call (acc=16387983044, n=1000000)"
+        },
+        "native_loop": {
+          "value": 193,
+          "unit": "ns_per_iter",
+          "raw": "BENCH native_loop 193 ns_per_iter (acc=499999500000, n=1000000)"
+        },
+        "string_copyin": {
+          "value": 10.91852672528333,
+          "unit": "GB_per_s",
+          "raw": "BENCH string_copyin 10.91852672528333 GB_per_s (bytes=262144000, calls=2000, ns=24009100)"
+        },
+        "dl_call_float": {
+          "value": 3696,
+          "unit": "ns_per_call",
+          "raw": "BENCH dl_call_float 3696 ns_per_call (acc=200000.04000027626, n=200000)"
+        }
+      }
+    }
+  ],
+  "llamaDllLoadedViaFfi": true,
+  "benches": {
+    "dl_call_int_ns": 17446,
+    "native_loop_ns": 193,
+    "string_copyin_GBps": 10.91852672528333,
+    "dl_call_float_ns": 3708
+  },
+  "llamaServer": {
+    "tokPerSec1k": 49.7,
+    "msPerToken": 20.12,
+    "source": "shots/phase7-thread-sweep.json"
+  },
+  "derived": {
+    "pullLoopOverheadPctOfDecode": 0.0867,
+    "prompt1kCopyUs": 0.4
+  },
+  "verdict": "ALL_PASS"
+}

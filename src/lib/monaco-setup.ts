@@ -1,0 +1,183 @@
+/**
+ * Monaco bootstrapping: workers, language registration, theme, TextMate wiring.
+ *
+ * The theme is derived from the CSS custom properties in tokens.css rather than
+ * hard-coded, so the editor and the surrounding chrome can never drift apart.
+ */
+import * as monaco from 'monaco-editor';
+import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
+import grammarJson from '../grammar/spid3r.tmLanguage.json';
+import languageConfig from '../grammar/language-configuration.json';
+import snippets from '../grammar/snippets.json';
+import { registerTextMateLanguage, fallbackMonarch } from './textmate';
+
+(self as any).MonacoEnvironment = {
+  getWorker() {
+    return new EditorWorker();
+  },
+};
+
+export const SPID3R_LANGUAGE = 'spid3r';
+
+let registered = false;
+
+/** Reads a CSS custom property, with a fallback for the pre-paint case. */
+function cssVar(name: string, fallback: string): string {
+  const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return value || fallback;
+}
+
+function hex(color: string): string {
+  // Monaco wants bare hex without '#'.
+  return color.replace('#', '');
+}
+
+/** Builds a Monaco theme from the live CSS tokens. */
+export function buildTheme(dark: boolean): monaco.editor.IStandaloneThemeData {
+  const bg = cssVar('--bg-editor', '#0b0e14');
+  const fg = cssVar('--fg-primary', '#e4e9f2');
+
+  const rules: monaco.editor.ITokenThemeRule[] = [
+    { token: '', foreground: hex(fg) },
+    { token: 'comment', foreground: hex(cssVar('--syn-comment', '#69748a')), fontStyle: 'italic' },
+    { token: 'comment.doc', foreground: hex(cssVar('--syn-comment-doc', '#8b96a8')), fontStyle: 'italic' },
+    { token: 'keyword', foreground: hex(cssVar('--syn-keyword', '#ff7b9c')) },
+    { token: 'keyword.control', foreground: hex(cssVar('--syn-keyword-control', '#ff7b9c')) },
+    { token: 'type', foreground: hex(cssVar('--syn-type', '#ffb86c')) },
+    { token: 'class', foreground: hex(cssVar('--syn-class', '#ffd479')) },
+    { token: 'interface', foreground: hex(cssVar('--syn-interface', '#ffd479')) },
+    { token: 'enum', foreground: hex(cssVar('--syn-enum', '#ffd479')) },
+    { token: 'function', foreground: hex(cssVar('--syn-function', '#b392f0')) },
+    { token: 'method', foreground: hex(cssVar('--syn-method', '#b392f0')) },
+    { token: 'variable', foreground: hex(cssVar('--syn-variable', '#e4e9f2')) },
+    { token: 'parameter', foreground: hex(cssVar('--syn-parameter', '#ffb86c')) },
+    { token: 'property', foreground: hex(cssVar('--syn-property', '#79c0ff')) },
+    { token: 'constant', foreground: hex(cssVar('--syn-constant', '#79c0ff')) },
+    { token: 'number', foreground: hex(cssVar('--syn-number', '#79c0ff')) },
+    { token: 'string', foreground: hex(cssVar('--syn-string', '#7ee787')) },
+    { token: 'string.template', foreground: hex(cssVar('--syn-string-template', '#7ee787')) },
+    { token: 'string.escape', foreground: hex(cssVar('--syn-escape', '#56d4dd')) },
+    { token: 'operator', foreground: hex(cssVar('--syn-operator', '#56d4dd')) },
+    { token: 'regexp', foreground: hex(cssVar('--syn-regexp', '#ffa657')) },
+    { token: 'decorator', foreground: hex(cssVar('--syn-decorator', '#d2a8ff')) },
+    { token: 'invalid', foreground: hex(cssVar('--syn-invalid', '#f05252')) },
+    { token: 'identifier', foreground: hex(fg) },
+  ];
+
+  return {
+    base: dark ? 'vs-dark' : 'vs',
+    inherit: true,
+    rules,
+    colors: {
+      'editor.background': bg,
+      'editor.foreground': fg,
+      'editorLineNumber.foreground': cssVar('--editor-gutter-fg', '#4b5464'),
+      'editorLineNumber.activeForeground': cssVar('--fg-secondary', '#9aa5b8'),
+      'editor.lineHighlightBackground': cssVar('--editor-line-highlight', '#121722'),
+      'editor.selectionBackground': cssVar('--editor-selection', '#1d3355'),
+      'editor.inactiveSelectionBackground': cssVar('--editor-selection', '#1d3355'),
+      'editorCursor.foreground': cssVar('--accent', '#4c8dff'),
+      'editorIndentGuide.background1': cssVar('--editor-indent-guide', '#1a2130'),
+      'editorIndentGuide.activeBackground1': cssVar('--border-strong', '#2a3345'),
+      'editorWhitespace.foreground': cssVar('--border-strong', '#2a3345'),
+      'editorBracketMatch.background': cssVar('--accent-muted', '#1d3355'),
+      'editorBracketMatch.border': cssVar('--accent', '#4c8dff'),
+      'editorGutter.background': cssVar('--editor-gutter', '#0b0e14'),
+      'editorWidget.background': cssVar('--bg-overlay', '#171d29'),
+      'editorWidget.border': cssVar('--border-strong', '#2a3345'),
+      'editorSuggestWidget.background': cssVar('--bg-overlay', '#171d29'),
+      'editorSuggestWidget.border': cssVar('--border-strong', '#2a3345'),
+      'editorSuggestWidget.selectedBackground': cssVar('--bg-selected', '#1b2b45'),
+      'editorHoverWidget.background': cssVar('--bg-overlay', '#171d29'),
+      'editorHoverWidget.border': cssVar('--border-strong', '#2a3345'),
+      'editorError.foreground': cssVar('--error', '#f05252'),
+      'editorWarning.foreground': cssVar('--warning', '#e3a008'),
+      'editorInfo.foreground': cssVar('--info', '#4c8dff'),
+      'editorOverviewRuler.border': cssVar('--border', '#1d2432'),
+      'scrollbarSlider.background': cssVar('--border-strong', '#2a3345') + '88',
+      'scrollbarSlider.hoverBackground': cssVar('--fg-tertiary', '#69748a') + 'aa',
+      'minimap.background': cssVar('--editor-minimap', '#0b0e14'),
+      'editorStickyScroll.background': cssVar('--bg-panel', '#0f131c'),
+      'editorStickyScrollHover.background': cssVar('--bg-hover', '#1c2230'),
+      'editorInlayHint.foreground': cssVar('--fg-tertiary', '#69748a'),
+      'editorInlayHint.background': cssVar('--bg-elevated', '#151a24'),
+    },
+  };
+}
+
+export function applyTheme(mode: 'dark' | 'light'): void {
+  document.documentElement.setAttribute('data-theme', mode);
+  monaco.editor.defineTheme('spid3r-dark', buildTheme(true));
+  monaco.editor.defineTheme('spid3r-light', buildTheme(false));
+  monaco.editor.setTheme(mode === 'dark' ? 'spid3r-dark' : 'spid3r-light');
+}
+
+/** Registers the language, its configuration, snippets and TextMate grammar. */
+export async function setupMonaco(): Promise<void> {
+  if (registered) return;
+  registered = true;
+
+  monaco.languages.register({
+    id: SPID3R_LANGUAGE,
+    extensions: ['.matrix', '.mt'],
+    aliases: ['Spid3r', 'spid3r', 'matrix'],
+  });
+
+  monaco.languages.setLanguageConfiguration(SPID3R_LANGUAGE, {
+    comments: { lineComment: languageConfig.comments.lineComment },
+    brackets: languageConfig.brackets as [string, string][],
+    autoClosingPairs: (languageConfig.autoClosingPairs as any[]).map((p: any) => ({
+      open: p.open,
+      close: p.close,
+      notIn: p.notIn,
+    })),
+    surroundingPairs: (languageConfig.surroundingPairs as [string, string][]).map(([open, close]) => ({
+      open,
+      close,
+    })),
+    wordPattern: new RegExp(languageConfig.wordPattern),
+    // Monaco requires RegExp objects here, not the strings that live in the
+    // language-configuration.json file. Passing strings makes it try to assign
+    // `lastIndex` on a primitive and throws on the first Enter inside a block.
+    indentationRules: {
+      increaseIndentPattern: new RegExp(languageConfig.indentationRules.increaseIndentPattern),
+      decreaseIndentPattern: new RegExp(languageConfig.indentationRules.decreaseIndentPattern),
+    },
+    onEnterRules: (languageConfig.onEnterRules as any[]).map((rule: any) => ({
+      beforeText: new RegExp(rule.beforeText),
+      afterText: rule.afterText ? new RegExp(rule.afterText) : undefined,
+      action: rule.action,
+    })),
+  });
+
+  // Snippets are offered alongside LSP completions. Monaco merges providers, so
+  // these appear even when the language server is down.
+  const snippetItems = Object.entries((snippets as any).snippets || {}).map(([label, s]: [string, any]) => ({
+    label,
+    kind: monaco.languages.CompletionItemKind.Snippet,
+    insertText: s.body,
+    insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+    documentation: s.description,
+    detail: 'snippet',
+    range: undefined as any,
+  }));
+
+  monaco.languages.registerCompletionItemProvider(SPID3R_LANGUAGE, {
+    provideCompletionItems: (model, position) => {
+      const word = model.getWordUntilPosition(position);
+      const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
+      return { suggestions: snippetItems.map((s) => ({ ...s, range })) };
+    },
+  });
+
+  applyTheme((document.documentElement.getAttribute('data-theme') as 'dark' | 'light') || 'dark');
+
+  // TextMate is the primary tokenizer. If it fails (e.g. wasm blocked), fall
+  // back to a Monarch grammar so the editor is never left uncoloured.
+  try {
+    await registerTextMateLanguage(SPID3R_LANGUAGE, grammarJson, 'source.spid3r');
+  } catch (err) {
+    console.warn('TextMate grammar unavailable, falling back to Monarch:', err);
+    monaco.languages.setMonarchTokensProvider(SPID3R_LANGUAGE, fallbackMonarch);
+  }
+}

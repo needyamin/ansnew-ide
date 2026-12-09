@@ -1,0 +1,221 @@
+/**
+ * AI model manager — plan.md §4.
+ *
+ * Owns the model manifest, resolves weight paths in the OS application-data
+ * directory, verifies SHA-256 before anything is loaded, and performs
+ * resumable downloads with progress reporting.
+ *
+ * Design notes:
+ * - Weights never live inside the source tree; they live under
+ *   %LOCALAPPDATA%/Spid3rIDE/models (override with SPID3R_AI_MODELS).
+ * - The manifest in the repo (models/manifests/models.json) is the source of
+ *   truth for identity and integrity. A weight file whose hash does not match
+ *   is never handed to the inference server — a corrupt GGUF can crash the
+ *   server, and unverified bytes are never loaded (plan §13).
+ */
+import fs from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { createReadStream, statSync } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
+
+export const MODELS_DIR = process.env.SPID3R_AI_MODELS || path.join(os.homedir(), 'AppData', 'Local', 'Spid3rIDE', 'models');
+/**
+ * Manifest location. Overridable so a packaged build can ship its own manifest
+ * and so the download tests can point at a fixture without touching the real
+ * one (Phase 8).
+ */
+const MANIFEST_PATH = process.env.SPID3R_AI_MANIFEST || path.join(PROJECT_ROOT, 'models', 'manifests', 'models.json');
+
+let manifestCache = null;
+
+export async function loadManifest() {
+  if (manifestCache) return manifestCache;
+  const raw = await fs.readFile(MANIFEST_PATH, 'utf8');
+  const parsed = JSON.parse(raw);
+  manifestCache = parsed;
+  return parsed;
+}
+
+/** Test hook — a changed manifest must not stay cached. */
+export function resetManifestCache() {
+  manifestCache = null;
+}
+
+export function pathForModel(entry) {
+  return path.join(MODELS_DIR, entry.file);
+}
+
+/** Manifest entries decorated with on-disk presence and size. */
+export async function listModels() {
+  const manifest = await loadManifest();
+  return manifest.models.map((entry) => {
+    const file = pathForModel(entry);
+    let present = false;
+    let sizeBytes = 0;
+    try {
+      sizeBytes = statSync(file).size;
+      present = sizeBytes > 0;
+    } catch {
+      present = false;
+    }
+    return {
+      id: entry.id,
+      task: entry.task,
+      tasks: entry.tasks ?? [entry.task],
+      license: entry.license,
+      /** Quantization, for the compatibility matrix in plan §14 Phase 7. */
+      quant: entry.quant ?? null,
+      fimTokens: entry.fimTokens || [],
+      contextTokens: entry.contextTokens,
+      manifestBytes: entry.bytes,
+      sizeBytes,
+      present,
+      verified: null, // set by verifyModel — expensive, never done implicitly
+    };
+  });
+}
+
+/**
+ * Picks the manifest entry for a task.
+ *
+ * Tasks: 'completion' (FIM ghost text), 'code' (generate/refactor),
+ * 'chat' (explain/diagnose/conversation). An entry may serve several tasks via
+ * its `tasks` array — Phase 6 routes code tasks to the code model, which is
+ * both better at code and 3–5× faster on this CPU [Phase 1 measured 28 vs 5.9
+ * tok/s at 1 K], instead of paying a Gemma reload for every refactor.
+ */
+export async function modelForTask(task) {
+  const manifest = await loadManifest();
+  const candidates = manifest.models.filter((m) => (m.tasks ?? [m.task]).includes(task));
+  for (const entry of candidates) {
+    try {
+      const st = await fs.stat(pathForModel(entry));
+      if (st.size > 0) return entry;
+    } catch {
+      /* not present, try the next candidate */
+    }
+  }
+  return null;
+}
+
+/** Streaming SHA-256 — hashing a 3 GB file must not block the event loop. */
+export function sha256File(file) {
+  return new Promise((resolve, reject) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(file);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('error', reject);
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+/** Verifies a weight file against its manifest hash. Returns { ok, expected, actual }. */
+export async function verifyModel(id) {
+  const manifest = await loadManifest();
+  const entry = manifest.models.find((m) => m.id === id);
+  if (!entry) return { ok: false, reason: 'unknown model id' };
+  const file = pathForModel(entry);
+  try {
+    await fs.access(file);
+  } catch {
+    return { ok: false, reason: 'weight file missing' };
+  }
+  const actual = await sha256File(file);
+  return { ok: actual === entry.sha256, expected: entry.sha256, actual };
+}
+
+/**
+ * Resumable download with progress callbacks and post-download verification
+ * (plan §4 HTTP Range resume; §13 "downloaded model files are verified against
+ * the signed manifest before llama-server loads them").
+ *
+ * Phases reported to `onProgress`:
+ *   { phase: 'downloading', receivedBytes, totalBytes, resumedFrom }
+ *   { phase: 'verifying' }
+ *   { phase: 'done', bytes }
+ *
+ * The file is never visible under its real name until the SHA-256 matches: a
+ * half-downloaded or corrupted GGUF must not be loadable, because llama-server
+ * can crash on one and "the AI is broken" is indistinguishable from a bug.
+ *
+ * @param {string} id
+ * @param {(p: object) => void} [onProgress]
+ * @param {{ signal?: AbortSignal }} [options]
+ */
+export async function downloadModel(id, onProgress, { signal } = {}) {
+  const manifest = await loadManifest();
+  const entry = manifest.models.find((m) => m.id === id);
+  if (!entry) throw new Error(`unknown model id: ${id}`);
+  await fs.mkdir(MODELS_DIR, { recursive: true });
+  const dest = pathForModel(entry);
+  const partial = `${dest}.part`;
+
+  let resumeFrom = 0;
+  try {
+    resumeFrom = (await fs.stat(partial)).size;
+  } catch {
+    /* no partial yet */
+  }
+  // A partial larger than the expected file is garbage, not a head start.
+  if (entry.bytes && resumeFrom > entry.bytes) {
+    await fs.rm(partial, { force: true });
+    resumeFrom = 0;
+  }
+
+  const abortError = () => Object.assign(new Error('download cancelled'), { name: 'AbortError' });
+  if (signal?.aborted) throw abortError();
+
+  const res = await fetch(entry.source, {
+    headers: resumeFrom > 0 ? { Range: `bytes=${resumeFrom}-` } : {},
+    redirect: 'follow',
+    signal,
+  });
+  if (!res.ok && res.status !== 206) {
+    throw new Error(`download failed: HTTP ${res.status} for ${entry.source}`);
+  }
+  if (res.status === 200 && resumeFrom > 0) {
+    // The server ignored our Range header and restarted; the partial is stale.
+    resumeFrom = 0;
+  }
+
+  const totalBytes = Number(res.headers.get('content-length') || 0) + resumeFrom;
+  const handle = await fs.open(partial, resumeFrom > 0 ? 'a' : 'w');
+  let received = resumeFrom;
+  const reader = res.body.getReader();
+  try {
+    for (;;) {
+      if (signal?.aborted) throw abortError();
+      const { done, value } = await reader.read();
+      if (done) break;
+      await handle.write(value);
+      received += value.byteLength;
+      onProgress?.({ phase: 'downloading', receivedBytes: received, totalBytes, resumedFrom: resumeFrom });
+    }
+  } finally {
+    await handle.close();
+  }
+
+  const finalSize = (await fs.stat(partial)).size;
+  if (entry.bytes && finalSize !== entry.bytes) {
+    // Keep the .part: a truncated transfer is resumable, a deleted one is not.
+    throw new Error(`download incomplete: ${finalSize}/${entry.bytes} bytes (kept for resume)`);
+  }
+
+  onProgress?.({ phase: 'verifying' });
+  const actual = await sha256File(partial);
+  if (actual !== entry.sha256) {
+    // Wrong bytes are worthless — do not leave them lying around as a resume
+    // candidate, or every retry inherits the corruption.
+    await fs.rm(partial, { force: true });
+    throw new Error(`SHA-256 mismatch for ${id}: expected ${entry.sha256.slice(0, 12)}…, got ${actual.slice(0, 12)}…`);
+  }
+
+  await fs.rename(partial, dest);
+  onProgress?.({ phase: 'done', bytes: finalSize });
+  return { file: dest, bytes: finalSize, verified: true };
+}

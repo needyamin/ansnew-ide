@@ -1,0 +1,43 @@
+{
+  "measuredAt": "2026-12-09T03:20:19.234Z",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265K",
+  "logicalCores": 20,
+  "task": "chat",
+  "model": "gemma-3n-e2b-it-q4km",
+  "ctx": 8192,
+  "reps": 1,
+  "rows": [
+    {
+      "threads": 16,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 1893,
+            "totalMs": 3296,
+            "promptTokens": 648,
+            "genTokens": 47,
+            "genTokPerSec": 33.5
+          },
+          "p1024": {
+            "ttfbMs": 3485,
+            "totalMs": 4905,
+            "promptTokens": 1193,
+            "genTokens": 47,
+            "genTokPerSec": 33.1
+          }
+        }
+      ],
+      "loadMs": 1432,
+      "ttfb512": 1893,
+      "ttfb1024": 3485,
+      "gen512": 33.5,
+      "gen1024": 33.1,
+      "score": 1
+    }
+  ],
+  "best": {
+    "threads": 16,
+    "score": 1
+  }
+}

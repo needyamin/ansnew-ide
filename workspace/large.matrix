@@ -1,0 +1,7201 @@
+// large synthetic file
+fn sample_0(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_1(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_2(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_3(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_4(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_5(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_6(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_7(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_8(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_9(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_10(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_11(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_12(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_13(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_14(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_15(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_16(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_17(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_18(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_19(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_20(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_21(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_22(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_23(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_24(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_25(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_26(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_27(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_28(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_29(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_30(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_31(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_32(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_33(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_34(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_35(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_36(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_37(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_38(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_39(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_40(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_41(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_42(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_43(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_44(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_45(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_46(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_47(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_48(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_49(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_50(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_51(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_52(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_53(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_54(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_55(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_56(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_57(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_58(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_59(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_60(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_61(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_62(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_63(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_64(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_65(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_66(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_67(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_68(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_69(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_70(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_71(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_72(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_73(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_74(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_75(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_76(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_77(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_78(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_79(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_80(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_81(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_82(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_83(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_84(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_85(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_86(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_87(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_88(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_89(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_90(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_91(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_92(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_93(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_94(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_95(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_96(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_97(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_98(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_99(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_100(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_101(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_102(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_103(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_104(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_105(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_106(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_107(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_108(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_109(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_110(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_111(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_112(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_113(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_114(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_115(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_116(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_117(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_118(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_119(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_120(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_121(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_122(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_123(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_124(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_125(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_126(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_127(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_128(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_129(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_130(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_131(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_132(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_133(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_134(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_135(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_136(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_137(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_138(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_139(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_140(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_141(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_142(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_143(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_144(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_145(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_146(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_147(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_148(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_149(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_150(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_151(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_152(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_153(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_154(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_155(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_156(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_157(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_158(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_159(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_160(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_161(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_162(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_163(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_164(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_165(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_166(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_167(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_168(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_169(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_170(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_171(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_172(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_173(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_174(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_175(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_176(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_177(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_178(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_179(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_180(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_181(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_182(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_183(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_184(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_185(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_186(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_187(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_188(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_189(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_190(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_191(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_192(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_193(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_194(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_195(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_196(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_197(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_198(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_199(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_200(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_201(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_202(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_203(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_204(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_205(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_206(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_207(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_208(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_209(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_210(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_211(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_212(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_213(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_214(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_215(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_216(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_217(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_218(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_219(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_220(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_221(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_222(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_223(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_224(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_225(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_226(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_227(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_228(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_229(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_230(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_231(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_232(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_233(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_234(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_235(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_236(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_237(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_238(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_239(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_240(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_241(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_242(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_243(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_244(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_245(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_246(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_247(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_248(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_249(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_250(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_251(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_252(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_253(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_254(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_255(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_256(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_257(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_258(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_259(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_260(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_261(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_262(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_263(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_264(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_265(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_266(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_267(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_268(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_269(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_270(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_271(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_272(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_273(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_274(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_275(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_276(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_277(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_278(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_279(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_280(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_281(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_282(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_283(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_284(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_285(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_286(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_287(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_288(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_289(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_290(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_291(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_292(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_293(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_294(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_295(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_296(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_297(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_298(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_299(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_300(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_301(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_302(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_303(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_304(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_305(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_306(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_307(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_308(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_309(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_310(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_311(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_312(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_313(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_314(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_315(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_316(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_317(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_318(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_319(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_320(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_321(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_322(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_323(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_324(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_325(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_326(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_327(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_328(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_329(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_330(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_331(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_332(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_333(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_334(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_335(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_336(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_337(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_338(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_339(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_340(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_341(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_342(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_343(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_344(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_345(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_346(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_347(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_348(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_349(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_350(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_351(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_352(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_353(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_354(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_355(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_356(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_357(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_358(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_359(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_360(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_361(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_362(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_363(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_364(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_365(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_366(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_367(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_368(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_369(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_370(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_371(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_372(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_373(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_374(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_375(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_376(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_377(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_378(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_379(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_380(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_381(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_382(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_383(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_384(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_385(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_386(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_387(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_388(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_389(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_390(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_391(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_392(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_393(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_394(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_395(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_396(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_397(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_398(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_399(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_400(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_401(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_402(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_403(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_404(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_405(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_406(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_407(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_408(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_409(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_410(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_411(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_412(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_413(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_414(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_415(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_416(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_417(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_418(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_419(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_420(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_421(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_422(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_423(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_424(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_425(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_426(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_427(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_428(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_429(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_430(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_431(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_432(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_433(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_434(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_435(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_436(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_437(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_438(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_439(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_440(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_441(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_442(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_443(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_444(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_445(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_446(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_447(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_448(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_449(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_450(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_451(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_452(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_453(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_454(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_455(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_456(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_457(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_458(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_459(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_460(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_461(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_462(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_463(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_464(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_465(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_466(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_467(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_468(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_469(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_470(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_471(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_472(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_473(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_474(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_475(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_476(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_477(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_478(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_479(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_480(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_481(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_482(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_483(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_484(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_485(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_486(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_487(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_488(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_489(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_490(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_491(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_492(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_493(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_494(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_495(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_496(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_497(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_498(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_499(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_500(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_501(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_502(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_503(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_504(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_505(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_506(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_507(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_508(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_509(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_510(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_511(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_512(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_513(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_514(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_515(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_516(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_517(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_518(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_519(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_520(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_521(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_522(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_523(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_524(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_525(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_526(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_527(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_528(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_529(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_530(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_531(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_532(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_533(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_534(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_535(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_536(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_537(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_538(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_539(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_540(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_541(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_542(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_543(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_544(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_545(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_546(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_547(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_548(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_549(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_550(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_551(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_552(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_553(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_554(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_555(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_556(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_557(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_558(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_559(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_560(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_561(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_562(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_563(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_564(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_565(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_566(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_567(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_568(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_569(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_570(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_571(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_572(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_573(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_574(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_575(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_576(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_577(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_578(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_579(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_580(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_581(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_582(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_583(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_584(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_585(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_586(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_587(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_588(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_589(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_590(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_591(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_592(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_593(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_594(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_595(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_596(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_597(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_598(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_599(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_600(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_601(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_602(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_603(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_604(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_605(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_606(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_607(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_608(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_609(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_610(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_611(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_612(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_613(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_614(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_615(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_616(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_617(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_618(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_619(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_620(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_621(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_622(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_623(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_624(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_625(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_626(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_627(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_628(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_629(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_630(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_631(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_632(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_633(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_634(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_635(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_636(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_637(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_638(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_639(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_640(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_641(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_642(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_643(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_644(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_645(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_646(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_647(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_648(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_649(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_650(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_651(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_652(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_653(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_654(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_655(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_656(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_657(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_658(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_659(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_660(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_661(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_662(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_663(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_664(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_665(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_666(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_667(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_668(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_669(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_670(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_671(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_672(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_673(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_674(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_675(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_676(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_677(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_678(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_679(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_680(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_681(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_682(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_683(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_684(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_685(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_686(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_687(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_688(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_689(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_690(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_691(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_692(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_693(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_694(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_695(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_696(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_697(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_698(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_699(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_700(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_701(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_702(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_703(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_704(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_705(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_706(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_707(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_708(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_709(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_710(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_711(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_712(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_713(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_714(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_715(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_716(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_717(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_718(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_719(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_720(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_721(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_722(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_723(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_724(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_725(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_726(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_727(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_728(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_729(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_730(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_731(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_732(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_733(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_734(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_735(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_736(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_737(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_738(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_739(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_740(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_741(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_742(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_743(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_744(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_745(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_746(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_747(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_748(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_749(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_750(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_751(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_752(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_753(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_754(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_755(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_756(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_757(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_758(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_759(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_760(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_761(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_762(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_763(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_764(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_765(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_766(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_767(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_768(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_769(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_770(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_771(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_772(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_773(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_774(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_775(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_776(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_777(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_778(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_779(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_780(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_781(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_782(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_783(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_784(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_785(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_786(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_787(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_788(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_789(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_790(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_791(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_792(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_793(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_794(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_795(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_796(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_797(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_798(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_799(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_800(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_801(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_802(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_803(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_804(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_805(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_806(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_807(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_808(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_809(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_810(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_811(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_812(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_813(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_814(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_815(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_816(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_817(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_818(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_819(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_820(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_821(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_822(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_823(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_824(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_825(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_826(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_827(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_828(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_829(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_830(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_831(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_832(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_833(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_834(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_835(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_836(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_837(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_838(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_839(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_840(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_841(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_842(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_843(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_844(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_845(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_846(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_847(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_848(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_849(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_850(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_851(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_852(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_853(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_854(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_855(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_856(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_857(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_858(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_859(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_860(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_861(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_862(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_863(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_864(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_865(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_866(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_867(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_868(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_869(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_870(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_871(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_872(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_873(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_874(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_875(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_876(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_877(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_878(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_879(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_880(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_881(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_882(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_883(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_884(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_885(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_886(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_887(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_888(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_889(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_890(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_891(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_892(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_893(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_894(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_895(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_896(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_897(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_898(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+
+fn sample_899(a: int, b: int) -> int {
+    let t = a * 2 + b;
+    if t > 100 {
+        println("big " + string(t));
+    }
+    return t;
+}
+

@@ -1,0 +1,64 @@
+{
+  "label": "qwen-coder-1.5b",
+  "model": "C:\\Users\\needyamin\\AppData\\Local/Spid3rIDE/models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+  "threads": 19,
+  "ctx": 8192,
+  "cacheReuse": "256",
+  "startedAt": "2026-12-09T01:49:14.047Z",
+  "loadMs": 1339,
+  "loadWallMs": 1347,
+  "prompts": {
+    "512": {
+      "ttfbMs": 835,
+      "totalMs": 2607,
+      "promptTokens": 566,
+      "genTokens": 96,
+      "genTokPerSec": 36.8
+    },
+    "1024": {
+      "ttfbMs": 1563,
+      "totalMs": 3425,
+      "promptTokens": 1039,
+      "genTokens": 96,
+      "genTokPerSec": 28
+    },
+    "2048": {
+      "ttfbMs": 3364,
+      "totalMs": 5475,
+      "promptTokens": 2042,
+      "genTokens": 96,
+      "genTokPerSec": 17.5
+    }
+  },
+  "cache": [
+    {
+      "i": 1,
+      "ttfbMs": 40,
+      "totalMs": 649,
+      "promptTokens": 1039
+    },
+    {
+      "i": 2,
+      "ttfbMs": 21,
+      "totalMs": 631,
+      "promptTokens": 1039
+    },
+    {
+      "i": 3,
+      "ttfbMs": 21,
+      "totalMs": 626,
+      "promptTokens": 1039
+    }
+  ],
+  "cancel": {
+    "cancelled": true,
+    "nextTtfbMs": 137
+  },
+  "fim": {
+    "ttfbMs": 71,
+    "parseOk": true,
+    "diagnostics": [],
+    "generated": "return a + b;"
+  },
+  "ok": true
+}

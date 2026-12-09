@@ -1,0 +1,13 @@
+fn main() {
+    let d = dl_open("../../../vendor/llama/llama.dll");
+    if d == null { println("no dll"); return 1; }
+    let f = dl_sym(d, "llama_max_devices");
+    println("sym null: " + string(f == null));
+    if f != null {
+        let n = dl_call(f, "fn() -> usize");
+        println("llama_max_devices() = " + string(n));
+    }
+    let f2 = dl_sym(d, "llama_vocab_bos");
+    println("llama_vocab_bos exported: " + string(f2 != null));
+    return 0;
+}

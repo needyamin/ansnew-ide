@@ -1,0 +1,5 @@
+fn main() {
+    let lib = dl_open("kernel32.dll");
+    println(string(lib == null));
+    return 0;
+}

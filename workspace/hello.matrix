@@ -1,0 +1,5 @@
+fn main() {
+    println("Hello from Spid3r Studio");
+    let unused = 42;
+    return 0;
+}

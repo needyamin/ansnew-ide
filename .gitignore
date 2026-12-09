@@ -1,0 +1,49 @@
+# ---------------------------------------------------------------- deps
+node_modules/
+
+# ------------------------------------------------------------ build out
+dist/
+*.tsbuildinfo
+
+# ------------------------------------------- packaged app / releases
+# 306 MB of built artefacts (bundled node.exe, zip). Rebuild with
+# scripts/phase8/package.mjs; they do not belong in source control.
+deliverables/
+
+# ------------------------------------- bundled inference runtime (bin)
+# llama.cpp b12977 binaries (65 MB). Fetched separately — see README.
+vendor/llama/
+
+# ------------------------- compiled output (Spid3r toolchain + PoCs)
+*.exe
+*.dll
+*.wasm
+*.matrixc
+*.o
+*.obj
+*.pdb
+
+# ------------------------------------------------ model weights
+# Weights live in %LOCALAPPDATA%\Spid3rIDE\models and are downloaded by
+# the model manager. models/manifests/*.json (hashes, licences) IS tracked.
+*.gguf
+*.part
+models/weights/
+
+# ------------------------------------------- runtime scratch / logs
+shots/*-tmp/
+shots/*.log
+workspace/_ai_validate_*
+_ai_validate_*.matrix
+
+# ------------------------------------- local overrides (never commit)
+server/ai/config.local.json
+
+# ------------------------------------------------------- editor / OS
+.DS_Store
+Thumbs.db
+*.swp
+.workbuddy-ai/
+
+# ------------------------------------------------------------- scratch
+_tp.mjs

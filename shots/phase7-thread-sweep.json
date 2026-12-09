@@ -1,0 +1,366 @@
+{
+  "measuredAt": "2026-12-09T03:17:07.690Z",
+  "cpu": "Intel(R) Core(TM) Ultra 7 265K",
+  "logicalCores": 20,
+  "model": "qwen2.5-coder-1.5b-q4km",
+  "ctx": 8192,
+  "reps": 2,
+  "rows": [
+    {
+      "threads": 4,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 1950,
+            "totalMs": 3905,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 32.7
+          },
+          "p1024": {
+            "ttfbMs": 3728,
+            "totalMs": 5595,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 34.3
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 49,
+            "totalMs": 1811,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 36.3
+          },
+          "p1024": {
+            "ttfbMs": 48,
+            "totalMs": 1865,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 35.2
+          }
+        }
+      ],
+      "loadMs": 973,
+      "ttfb512": 999.5,
+      "ttfb1024": 1888,
+      "gen512": 34.5,
+      "gen1024": 34.8,
+      "score": 0.612
+    },
+    {
+      "threads": 6,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 1338,
+            "totalMs": 2802,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 43.7
+          },
+          "p1024": {
+            "ttfbMs": 2554,
+            "totalMs": 4134,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 40.5
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 40,
+            "totalMs": 1480,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 44.4
+          },
+          "p1024": {
+            "ttfbMs": 41,
+            "totalMs": 1561,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 42.1
+          }
+        }
+      ],
+      "loadMs": 938,
+      "ttfb512": 689,
+      "ttfb1024": 1297.5,
+      "gen512": 44.1,
+      "gen1024": 41.3,
+      "score": 0.766
+    },
+    {
+      "threads": 8,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 1100,
+            "totalMs": 2449,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 47.4
+          },
+          "p1024": {
+            "ttfbMs": 2037,
+            "totalMs": 3523,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 43.1
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 39,
+            "totalMs": 1370,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 48.1
+          },
+          "p1024": {
+            "ttfbMs": 37,
+            "totalMs": 1445,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 45.5
+          }
+        }
+      ],
+      "loadMs": 935,
+      "ttfb512": 569.5,
+      "ttfb1024": 1037,
+      "gen512": 47.8,
+      "gen1024": 44.3,
+      "score": 0.861
+    },
+    {
+      "threads": 10,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 1005,
+            "totalMs": 2288,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 49.9
+          },
+          "p1024": {
+            "ttfbMs": 1961,
+            "totalMs": 3376,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 45.2
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 36,
+            "totalMs": 1358,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 48.4
+          },
+          "p1024": {
+            "ttfbMs": 36,
+            "totalMs": 1459,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 45
+          }
+        }
+      ],
+      "loadMs": 953,
+      "ttfb512": 520.5,
+      "ttfb1024": 998.5,
+      "gen512": 49.2,
+      "gen1024": 45.1,
+      "score": 0.882
+    },
+    {
+      "threads": 12,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 960,
+            "totalMs": 2207,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 51.3
+          },
+          "p1024": {
+            "ttfbMs": 1776,
+            "totalMs": 3129,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 47.3
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 36,
+            "totalMs": 1299,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 50.7
+          },
+          "p1024": {
+            "ttfbMs": 35,
+            "totalMs": 1399,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 46.9
+          }
+        }
+      ],
+      "loadMs": 944,
+      "ttfb512": 498,
+      "ttfb1024": 905.5,
+      "gen512": 51,
+      "gen1024": 47.1,
+      "score": 0.938
+    },
+    {
+      "threads": 14,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 949,
+            "totalMs": 2132,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 54.1
+          },
+          "p1024": {
+            "ttfbMs": 1783,
+            "totalMs": 3084,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 49.2
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 33,
+            "totalMs": 1287,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 51
+          },
+          "p1024": {
+            "ttfbMs": 38,
+            "totalMs": 1524,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 43.1
+          }
+        }
+      ],
+      "loadMs": 936,
+      "ttfb512": 491,
+      "ttfb1024": 910.5,
+      "gen512": 52.6,
+      "gen1024": 46.2,
+      "score": 0.924
+    },
+    {
+      "threads": 16,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 913,
+            "totalMs": 2331,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 45.1
+          },
+          "p1024": {
+            "ttfbMs": 1686,
+            "totalMs": 2999,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 48.7
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 33,
+            "totalMs": 1232,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 53.4
+          },
+          "p1024": {
+            "ttfbMs": 34,
+            "totalMs": 1296,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 50.7
+          }
+        }
+      ],
+      "loadMs": 1100,
+      "ttfb512": 473,
+      "ttfb1024": 860,
+      "gen512": 49.3,
+      "gen1024": 49.7,
+      "score": 0.989
+    },
+    {
+      "threads": 20,
+      "ok": true,
+      "reps": [
+        {
+          "p512": {
+            "ttfbMs": 846,
+            "totalMs": 2103,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 50.9
+          },
+          "p1024": {
+            "ttfbMs": 1631,
+            "totalMs": 2938,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 49
+          }
+        },
+        {
+          "p512": {
+            "ttfbMs": 33,
+            "totalMs": 1257,
+            "promptTokens": 565,
+            "genTokens": 64,
+            "genTokPerSec": 52.3
+          },
+          "p1024": {
+            "ttfbMs": 32,
+            "totalMs": 1346,
+            "promptTokens": 1038,
+            "genTokens": 64,
+            "genTokPerSec": 48.7
+          }
+        }
+      ],
+      "loadMs": 942,
+      "ttfb512": 439.5,
+      "ttfb1024": 831.5,
+      "gen512": 51.6,
+      "gen1024": 48.9,
+      "score": 0.989
+    }
+  ],
+  "best": {
+    "threads": 16,
+    "score": 0.989
+  }
+}

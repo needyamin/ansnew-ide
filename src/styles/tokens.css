@@ -1,0 +1,181 @@
+/**
+ * Design tokens. Every colour in the app comes from here — components reference
+ * variables only, so a theme change is a single-file edit.
+ *
+ * Dark is the primary theme; light is provided for completeness.
+ */
+
+:root,
+[data-theme='dark'] {
+  /* Background layers, darkest to lightest */
+  --bg-app: #14181c;
+  --bg-panel: #191e23;
+  --bg-editor: #14181c;
+  --bg-elevated: #1f252b;
+  /* Surface for raised content inside a panel (chat bubbles, text areas).
+     Referenced by app.css since Phase 4 but never defined — every use fell
+     back to transparent. Defined here rather than patched at each call site. */
+  --bg-surface: #1f252b;
+  --bg-overlay: #1f252b;
+  --bg-hover: #222930;
+  --bg-active: #2c343c;
+  --bg-selected: #26313a;
+
+  /* Foreground ramp */
+  --fg-primary: #d6dde4;
+  --fg-secondary: #9ba7b3;
+  --fg-tertiary: #7e8a97;
+  --fg-disabled: #5a646e;
+  --fg-inverse: #0b1417;
+
+  /* Lines — only `contrast` is meaningful on its own */
+  --border: #232a31;
+  --border-strong: #3c4650;
+  --border-contrast: #68737f;
+  --focus-ring: #38bdd0;
+
+  /* Accent */
+  --accent: #38bdd0;
+  --accent-hover: #4fd0e2;
+  --accent-muted: #1b3d45;
+  --accent-fg: #0b1417;
+
+  /* Status */
+  --error: #e5646a;
+  --error-bg: #3a1d20;
+  --warning: #dfae55;
+  --warning-bg: #35290f;
+  --info: #5fa8e0;
+  --info-bg: #16293a;
+  --success: #63be7b;
+  --success-bg: #14301c;
+
+  /* Engine hues — one per backend */
+  --engine-tree: #6fbf73;
+  --engine-vm: #38bdd0;
+  --engine-native: #e08c4a;
+  --engine-wasm: #a98be0;
+
+  /* Syntax — 5-hue budget across the 16 TextMate scopes, all AA on editor bg */
+  --syn-keyword: #c79aea;
+  --syn-keyword-control: #c79aea;
+  --syn-type: #6fcfc0;
+  --syn-class: #e2c08b;
+  --syn-interface: #c0a8e8;
+  --syn-enum: #d9b87a;
+  --syn-function: #82c0ee;
+  --syn-method: #82c0ee;
+  --syn-variable: #d6dde4;
+  --syn-parameter: #b4c0cc;
+  --syn-property: #a8b6c4;
+  --syn-constant: #e2c08b;
+  --syn-number: #e2a87a;
+  --syn-string: #9cc97a;
+  --syn-string-template: #9cc97a;
+  --syn-escape: #6fcfc0;
+  --syn-comment: #8895a3;
+  --syn-comment-doc: #9ba7b3;
+  --syn-operator: #9ba7b3;
+  --syn-regexp: #e2a87a;
+  --syn-decorator: #e58fa8;
+  --syn-invalid: #e5646a;
+
+  /* Editor furniture */
+  --editor-line-highlight: #181d22;
+  --editor-selection: #233c46;
+  --editor-gutter: #14181c;
+  --editor-gutter-fg: #6b7684;
+  --editor-indent-guide: #232a31;
+  --editor-minimap: #14181c;
+
+  /* Chrome metrics */
+  --h-activitybar: 48px;
+  --h-titlebar: 34px;
+  --h-tabbar: 36px;
+  --h-statusbar: 24px;
+  --w-sidebar: 248px;
+  --h-panel: 208px;
+  --h-row: 22px;
+  --radius: 4px;
+  --radius-lg: 6px;
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-strong);
+  --shadow-float: 0 6px 18px rgba(0, 0, 0, 0.45);
+
+  /* Typography */
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  --fs-ui: 12px;
+  --fs-small: 11px;
+  --fs-mono: 13px;
+  --lh-ui: 1.5;
+  --lh-mono: 1.54;
+}
+
+[data-theme='light'] {
+  --bg-app: #ffffff;
+  --bg-panel: #f6f8fa;
+  --bg-editor: #ffffff;
+  --bg-elevated: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-overlay: #ffffff;
+  --bg-hover: #eef1f5;
+  --bg-active: #e3e8ef;
+  --bg-selected: #dbeafe;
+
+  --fg-primary: #1c2129;
+  --fg-secondary: #57606a;
+  --fg-tertiary: #8b949e;
+  --fg-disabled: #b1b8c0;
+  --fg-inverse: #ffffff;
+
+  --border: #e1e6ec;
+  --border-strong: #cdd5de;
+  --focus-ring: #0969da;
+
+  --accent: #0969da;
+  --accent-hover: #0a5fc2;
+  --accent-muted: #dbeafe;
+  --accent-fg: #ffffff;
+
+  --error: #cf222e;
+  --error-bg: #ffebe9;
+  --warning: #9a6700;
+  --warning-bg: #fff8c5;
+  --info: #0969da;
+  --info-bg: #ddf4ff;
+  --success: #1a7f37;
+  --success-bg: #dafbe1;
+
+  --syn-keyword: #cf222e;
+  --syn-keyword-control: #cf222e;
+  --syn-type: #953800;
+  --syn-class: #953800;
+  --syn-interface: #953800;
+  --syn-enum: #953800;
+  --syn-function: #8250df;
+  --syn-method: #8250df;
+  --syn-variable: #1c2129;
+  --syn-parameter: #953800;
+  --syn-property: #0550ae;
+  --syn-constant: #0550ae;
+  --syn-number: #0550ae;
+  --syn-string: #0a7d3e;
+  --syn-string-template: #0a7d3e;
+  --syn-escape: #0f7b8a;
+  --syn-comment: #6e7781;
+  --syn-comment-doc: #57606a;
+  --syn-operator: #0f7b8a;
+  --syn-regexp: #953800;
+  --syn-decorator: #8250df;
+  --syn-invalid: #cf222e;
+
+  --editor-line-highlight: #f6f8fa;
+  --editor-selection: #dbeafe;
+  --editor-gutter: #ffffff;
+  --editor-gutter-fg: #8b949e;
+  --editor-indent-guide: #eaeef2;
+  --editor-minimap: #ffffff;
+
+  --shadow-overlay: 0 12px 32px rgba(31, 35, 40, 0.18), 0 0 0 1px var(--border-strong);
+  --shadow-float: 0 6px 18px rgba(31, 35, 40, 0.14);
+}

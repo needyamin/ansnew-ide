@@ -1,0 +1,64 @@
+{
+  "label": "gemma-3n-e2b",
+  "model": "C:\\Users\\needyamin\\AppData\\Local/Spid3rIDE/models/gemma-3n-E2B-it-Q4_K_M.gguf",
+  "threads": 19,
+  "ctx": 8192,
+  "cacheReuse": "256",
+  "startedAt": "2026-12-09T01:49:43.975Z",
+  "loadMs": 1598,
+  "loadWallMs": 1607,
+  "prompts": {
+    "512": {
+      "ttfbMs": 1998,
+      "totalMs": 3956,
+      "promptTokens": 649,
+      "genTokens": 47,
+      "genTokPerSec": 11.9
+    },
+    "1024": {
+      "ttfbMs": 3544,
+      "totalMs": 4375,
+      "promptTokens": 1194,
+      "genTokens": 26,
+      "genTokPerSec": 5.9
+    },
+    "2048": {
+      "ttfbMs": 7017,
+      "totalMs": 8529,
+      "promptTokens": 2350,
+      "genTokens": 47,
+      "genTokPerSec": 5.5
+    }
+  },
+  "cache": [
+    {
+      "i": 1,
+      "ttfbMs": 107,
+      "totalMs": 1212,
+      "promptTokens": 1194
+    },
+    {
+      "i": 2,
+      "ttfbMs": 44,
+      "totalMs": 1083,
+      "promptTokens": 1194
+    },
+    {
+      "i": 3,
+      "ttfbMs": 48,
+      "totalMs": 1077,
+      "promptTokens": 1194
+    }
+  ],
+  "cancel": {
+    "cancelled": true,
+    "nextTtfbMs": 322
+  },
+  "fim": {
+    "ttfbMs": -1,
+    "parseOk": true,
+    "diagnostics": [],
+    "generated": ""
+  },
+  "ok": true
+}

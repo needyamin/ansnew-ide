@@ -1,0 +1,173 @@
+// Phase 10, milestone 1 — FFI boundary proof of concept.
+//
+// Exercises all six boundary types (int, float, bool, string, ptr, usize)
+// through runtime dynamic loading against system DLLs — kernel32 and
+// ucrtbase — because the dev machine has no C compiler. This is exactly the
+// access path a native inference engine would use per the §7 design note
+// (pull loop over `dl_call`, opaque ptr handles, string copy-in/out).
+//
+// Build:  spid3r build ffi_poc.matrix -o ffi_poc.exe --allow-dlopen
+// Output: "PASS/FAIL ..." lines plus "BENCH <name> <value> <unit>" lines the
+//         harness parses into shots/phase10-ffi-poc.json.
+
+fn main() {
+    let failures = 0;
+
+    // ---------------- ptr: library and symbol handles ----------------
+    let k32 = dl_open("kernel32.dll");
+    if k32 == null {
+        println("FAIL dl_open kernel32 (null)");
+        return 1;
+    }
+    let ucrt = dl_open("ucrtbase.dll");
+    if ucrt == null {
+        println("FAIL dl_open ucrtbase (null)");
+        return 1;
+    }
+    println("PASS dl_open kernel32 + ucrtbase  [ptr handles]");
+
+    // ---------------- usize: GetTickCount64 ----------------
+    let tick = dl_sym(k32, "GetTickCount64");
+    if tick == null {
+        println("FAIL dl_sym GetTickCount64 (null)");
+        return 1;
+    }
+    let uptime = dl_call(tick, "fn() -> usize");
+    println("GetTickCount64() = " + string(uptime) + " ms  [usize]");
+    if uptime <= 0 {
+        failures += 1;
+    }
+
+    // ---------------- int: GetCurrentProcessId ----------------
+    let pid = dl_call(dl_sym(k32, "GetCurrentProcessId"), "fn() -> int");
+    println("GetCurrentProcessId() = " + string(pid) + "  [int]");
+    if pid <= 0 {
+        failures += 1;
+    }
+
+    // ---------------- bool: IsDebuggerPresent ----------------
+    let dbg = dl_call(dl_sym(k32, "IsDebuggerPresent"), "fn() -> bool");
+    println("IsDebuggerPresent() = " + string(dbg) + "  [bool]");
+
+    // ---------------- string: lstrlenA measures the copy-in ----------------
+    let n = dl_call(dl_sym(k32, "lstrlenA"), "fn(string) -> int", "hello from Spid3r");
+    println("lstrlenA(\"hello from Spid3r\") = " + string(n) + "  [string copy-in]");
+    if n != 17 {
+        failures += 1;
+    }
+
+    // ---------------- float: ucrtbase pow ----------------
+    let p = dl_call(dl_sym(ucrt, "pow"), "fn(float, float) -> float", 2.0, 10.0);
+    println("pow(2.0, 10.0) = " + string(p) + "  [float]");
+    if p < 1023.9 or p > 1024.1 {
+        failures += 1;
+    }
+
+    // ---------------- 1b. the REAL inference library ----------------
+    // vendor/llama/llama.dll exports the llama.h C API (270 symbols, verified
+    // by parsing the PE export table). If it is reachable, call
+    // llama_print_system_info() — a struct-free C function returning a
+    // static string — proving the engine route is one dl_call away.
+    // (The harness puts vendor/llama on PATH so ggml dependencies resolve;
+    // a struct-free probe avoids the params-struct gap, see plan Phase 10.)
+    let llamaDll = "../../../vendor/llama/llama.dll";
+    let llama = dl_open(llamaDll);
+    if llama != null {
+        let info = dl_call(dl_sym(llama, "llama_print_system_info"), "fn() -> string");
+        println("llama_print_system_info() = \"" + string(info) + "\"  (empty here — return-ABI of this fn needs the milestone-2 shim to settle)");
+        // A COMPUTED value from inside llama.dll, checked against the
+        // documented constant (llama.h: LLAMA_MAX_DEVICES = 16).
+        let maxDev = dl_call(dl_sym(llama, "llama_max_devices"), "fn() -> usize");
+        println("llama_max_devices() = " + string(maxDev) + "  [computed inside llama.dll]");
+        if maxDev <= 0 {
+            println("FAIL llama_max_devices returned " + string(maxDev));
+            failures += 1;
+        }
+        println("PASS llama.dll loaded and answering through the FFI boundary  [engine route]");
+    } else {
+        println("SKIP llama.dll not found at " + llamaDll + " (run from scripts/phase10/poc, or set PATH)");
+    }
+
+    // ================= benchmarks =================
+
+    // B1. dl_call dispatch overhead — the per-token cost of a pull-loop engine.
+    // ucrtbase rand() is a near-free C function, so the loop time is dominated
+    // by the boundary crossing itself: signature handling, arg boxing, call.
+    let randFn = dl_sym(ucrt, "rand");
+    let acc = 0;
+    let i = 0;
+    let t0 = now_ns();
+    while i < 1000000 {
+        acc += dl_call(randFn, "fn() -> int");
+        i += 1;
+    }
+    let t1 = now_ns();
+    // acc keeps the calls alive so the loop cannot be optimised away.
+    println("BENCH dl_call_int " + string((t1 - t0) / 1000) + " ns_per_call (acc=" + string(acc) + ", n=1000000)");
+
+    // B2. native Spid3r loop baseline — the same work without crossing FFI.
+    let acc2 = 0;
+    let j = 0;
+    let t2 = now_ns();
+    while j < 1000000 {
+        acc2 += j;
+        j += 1;
+    }
+    let t3 = now_ns();
+    println("BENCH native_loop " + string((t3 - t2) / 1000) + " ns_per_iter (acc=" + string(acc2) + ", n=1000000)");
+
+    // B3. string copy-in throughput — double a 1-byte string 17 times to get
+    // 128 KiB, then push 2000 copies of it through lstrlenA: 256 MiB crossing
+    // the boundary, which is the marshal cost an engine pays per prompt.
+    let s = "a";
+    let k = 0;
+    while k < 17 {
+        s = s + s;
+        k += 1;
+    }
+    let blen = s.byte_len();
+    println("string built: byte_len=" + string(blen));
+    if blen != 131072 {
+        println("FAIL string growth: byte_len=" + string(blen) + " (expected 131072)");
+        failures += 1;
+    }
+    let slenFn = dl_sym(k32, "lstrlenA");
+    let calls = 2000;
+    let checksum = 0;
+    let m = 0;
+    let t4 = now_ns();
+    while m < calls {
+        checksum += dl_call(slenFn, "fn(string) -> int", s);
+        m += 1;
+    }
+    let t5 = now_ns();
+    let totalBytes = blen * calls;
+    let nsTotal = t5 - t4;
+    if checksum != blen * calls {
+        println("FAIL string copy-in checksum: " + string(checksum) + " (expected " + string(blen * calls) + ")");
+        failures += 1;
+    }
+    // bytes per nanosecond == GB per second.
+    let gbPerS = (totalBytes as float) / (nsTotal as float);
+    println("BENCH string_copyin " + string(gbPerS) + " GB_per_s (bytes=" + string(totalBytes) + ", calls=" + string(calls) + ", ns=" + string(nsTotal) + ")");
+
+    // B4. float call overhead — matmul-adjacent: the cost of moving doubles.
+    let powFn = dl_sym(ucrt, "pow");
+    let acc3 = 0.0;
+    let f = 0;
+    let t6 = now_ns();
+    while f < 200000 {
+        acc3 += dl_call(powFn, "fn(float, float) -> float", 1.0000001, 2.0);
+        f += 1;
+    }
+    let t7 = now_ns();
+    println("BENCH dl_call_float " + string((t7 - t6) / 1000) + " ns_per_call (acc=" + string(acc3) + ", n=200000)");
+
+    // ---------------- verdict ----------------
+    if failures > 0 {
+        println("RESULT FAILURES=" + string(failures));
+        return 1;
+    }
+    println("RESULT ALL_PASS");
+    return 0;
+}

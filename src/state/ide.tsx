@@ -1,0 +1,330 @@
+/**
+ * Central IDE state. Kept in one reducer so that tab/document/diagnostic
+ * transitions are explicit and testable, rather than scattered across
+ * component-local useState calls.
+ */
+import { createContext, useContext } from 'react';
+import type { Diagnostic } from '../lib/api';
+
+/**
+ * `spid3r run --engine` accepts exactly these three. WebAssembly is a bundle
+ * target (`bundle --target wasm`), not an execution engine, so it is not here.
+ */
+export type Engine = 'tree' | 'vm' | 'native';
+/** Tier-1 LLVM JIT mode. Only meaningful on the vm engine. */
+export type JitMode = 'off' | 'auto' | 'eager';
+export type SidebarView = 'explorer' | 'outline' | 'search';
+export type PanelTab = 'problems' | 'output' | 'terminal' | 'bytecode' | 'profile' | 'ai';
+
+/**
+ * A request queued for the AI pane by some other surface (the Problems panel,
+ * the command palette). The pane consumes it and clears it — state is the
+ * channel so no component needs a handle on another component's client.
+ */
+export type AiRequestKind = 'generate' | 'refactor' | 'explain' | 'diagnose';
+export interface AiRequest {
+  /** Distinguishes two identical requests so the pane consumes each once. */
+  nonce: number;
+  kind: AiRequestKind;
+  payload: Record<string, unknown>;
+}
+
+export interface OpenTab {
+  path: string;
+  name: string;
+  content: string;
+  savedContent: string;
+  language: string;
+  cursor?: { line: number; column: number };
+}
+
+export interface FileNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children?: FileNode[];
+  expanded?: boolean;
+}
+
+export interface OutputLine {
+  kind: 'stdout' | 'stderr' | 'info' | 'command' | 'success' | 'error';
+  text: string;
+}
+
+export interface IdeState {
+  rootPath: string;
+  tree: FileNode[];
+  tabs: OpenTab[];
+  activePath: string | null;
+  engine: Engine;
+  jit: JitMode;
+  sidebarView: SidebarView;
+  sidebarVisible: boolean;
+  panelTab: PanelTab;
+  panelVisible: boolean;
+  diagnostics: Record<string, Diagnostic[]>;
+  output: OutputLine[];
+  running: boolean;
+  status: string;
+  spid3rVersion: string | null;
+  spid3rAvailable: boolean;
+  lspStatus: 'connecting' | 'ready' | 'error' | 'stopped';
+  /** AI runtime state — mirrors the bridge's /ai status (plan §11). */
+  ai: {
+    phase: 'stopped' | 'starting' | 'ready' | 'error';
+    modelId: string | null;
+    enabled: boolean;
+    /**
+     * Whether requests may include a project index (plan §5F: project context
+     * "only when necessary and permitted by the user"). Off by default.
+     */
+    projectContext: boolean;
+  };
+  /** One-shot request queued for the AI pane; null when idle. */
+  aiRequest: AiRequest | null;
+  coverage: Array<{ file: string; percent: number; covered: number; total: number }>;
+  profile: { instructions: number; rows: Array<{ count: number; percent: number; opcode: string }> };
+  disasm: Array<{ title: string; bytes: number; instructions: Array<{ offset: string; text: string }> }>;
+}
+
+export const initialState: IdeState = {
+  rootPath: '',
+  tree: [],
+  tabs: [],
+  activePath: null,
+  engine: 'vm',
+  jit: 'auto',
+  sidebarView: 'explorer',
+  sidebarVisible: true,
+  panelTab: 'problems',
+  panelVisible: true,
+  diagnostics: {},
+  output: [],
+  running: false,
+  status: 'Ready',
+  spid3rVersion: null,
+  spid3rAvailable: false,
+  lspStatus: 'connecting',
+  ai: { phase: 'stopped', modelId: null, enabled: true, projectContext: false },
+  aiRequest: null,
+  coverage: [],
+  profile: { instructions: 0, rows: [] },
+  disasm: [],
+};
+
+export type Action =
+  | { type: 'setTree'; tree: FileNode[]; rootPath: string }
+  | { type: 'setExpanded'; path: string; expanded: boolean; children?: FileNode[] }
+  | { type: 'openTab'; tab: OpenTab }
+  | { type: 'closeTab'; path: string }
+  | { type: 'activateTab'; path: string }
+  | { type: 'setTabContent'; path: string; content: string }
+  | { type: 'markSaved'; path: string; content: string }
+  | { type: 'setEngine'; engine: Engine }
+  | { type: 'setJit'; jit: JitMode }
+  | { type: 'setSidebarView'; view: SidebarView }
+  | { type: 'toggleSidebar' }
+  | { type: 'setPanelTab'; tab: PanelTab }
+  | { type: 'togglePanel' }
+  | { type: 'setPanelVisible'; visible: boolean }
+  | { type: 'setDiagnostics'; path: string; diagnostics: Diagnostic[]; source: 'lsp' | 'check' }
+  | { type: 'appendOutput'; lines: OutputLine[] }
+  | { type: 'clearOutput' }
+  | { type: 'setRunning'; running: boolean }
+  | { type: 'setStatus'; status: string }
+  | { type: 'setInfo'; version: string | null; available: boolean; rootPath: string }
+  | { type: 'setLspStatus'; status: IdeState['lspStatus'] }
+  | { type: 'setAiStatus'; phase: IdeState['ai']['phase']; modelId: string | null }
+  | { type: 'toggleAi' }
+  | { type: 'toggleAiProjectContext' }
+  | { type: 'requestAi'; kind: AiRequestKind; payload: Record<string, unknown> }
+  | { type: 'consumeAiRequest' }
+  | { type: 'setCoverage'; coverage: IdeState['coverage'] }
+  | { type: 'setProfile'; profile: IdeState['profile'] }
+  | { type: 'setDisasm'; disasm: IdeState['disasm'] }
+  | { type: 'renameTab'; from: string; to: string; name: string };
+
+export function reducer(state: IdeState, action: Action): IdeState {
+  switch (action.type) {
+    case 'setTree':
+      return { ...state, tree: action.tree, rootPath: action.rootPath };
+
+    case 'setExpanded':
+      return {
+        ...state,
+        tree: updateNode(state.tree, action.path, (n) => ({
+          ...n,
+          expanded: action.expanded,
+          children: action.children ?? n.children,
+        })),
+      };
+
+    case 'openTab': {
+      const exists = state.tabs.find((t) => t.path === action.tab.path);
+      if (exists) return { ...state, activePath: action.tab.path };
+      return { ...state, tabs: [...state.tabs, action.tab], activePath: action.tab.path };
+    }
+
+    case 'closeTab': {
+      const idx = state.tabs.findIndex((t) => t.path === action.path);
+      if (idx === -1) return state;
+      const tabs = state.tabs.filter((t) => t.path !== action.path);
+      let activePath = state.activePath;
+      if (state.activePath === action.path) {
+        activePath = tabs[Math.min(idx, tabs.length - 1)]?.path ?? null;
+      }
+      // Drop the closed file's diagnostics, or the Problems panel keeps counting
+      // a file that is no longer open and clicking the row 404s.
+      const diagnostics = { ...state.diagnostics };
+      delete diagnostics[action.path];
+      return { ...state, tabs, activePath, diagnostics };
+    }
+
+    case 'activateTab':
+      return { ...state, activePath: action.path };
+
+    case 'setTabContent':
+      return {
+        ...state,
+        tabs: state.tabs.map((t) => (t.path === action.path ? { ...t, content: action.content } : t)),
+      };
+
+    case 'markSaved':
+      return {
+        ...state,
+        tabs: state.tabs.map((t) =>
+          t.path === action.path ? { ...t, content: action.content, savedContent: action.content } : t
+        ),
+      };
+
+    case 'renameTab': {
+      // Diagnostics are keyed by path, so a rename has to carry them across or
+      // the Problems panel keeps pointing at a file that no longer exists.
+      // Markers are not state — they live on the Monaco models — so there is
+      // nothing to migrate for them here.
+      const diagnostics = { ...state.diagnostics };
+      if (action.from !== action.to && diagnostics[action.from]) {
+        diagnostics[action.to] = diagnostics[action.from];
+        delete diagnostics[action.from];
+      }
+      return {
+        ...state,
+        tabs: state.tabs.map((t) =>
+          t.path === action.from ? { ...t, path: action.to, name: action.name } : t
+        ),
+        activePath: state.activePath === action.from ? action.to : state.activePath,
+        diagnostics,
+      };
+    }
+
+    case 'setEngine':
+      return { ...state, engine: action.engine };
+
+    case 'setJit':
+      return { ...state, jit: action.jit };
+
+    case 'setSidebarView':
+      return { ...state, sidebarView: action.view, sidebarVisible: true };
+
+    case 'toggleSidebar':
+      return { ...state, sidebarVisible: !state.sidebarVisible };
+
+    case 'setPanelTab':
+      return { ...state, panelTab: action.tab, panelVisible: true };
+
+    case 'togglePanel':
+      return { ...state, panelVisible: !state.panelVisible };
+
+    case 'setPanelVisible':
+      return { ...state, panelVisible: action.visible };
+
+    case 'setDiagnostics': {
+      // Replace only the entries belonging to the reporting source. The LSP and
+      // the compiler's `check` pass are independent views of the same file, so
+      // letting either clear the other's findings made the Problems panel
+      // flicker between two different truths on every save.
+      const previous = state.diagnostics[action.path] ?? [];
+      const kept = previous.filter((d) => (d.source ?? 'lsp') !== action.source);
+      const merged = [...kept, ...action.diagnostics];
+      const diagnostics = { ...state.diagnostics };
+      if (merged.length === 0) delete diagnostics[action.path];
+      else diagnostics[action.path] = merged;
+      return { ...state, diagnostics };
+    }
+
+    case 'appendOutput':
+      return { ...state, output: [...state.output, ...action.lines].slice(-4000) };
+
+    case 'clearOutput':
+      return { ...state, output: [] };
+
+    case 'setRunning':
+      return { ...state, running: action.running };
+
+    case 'setStatus':
+      return { ...state, status: action.status };
+
+    case 'setInfo':
+      return { ...state, spid3rVersion: action.version, spid3rAvailable: action.available, rootPath: action.rootPath };
+
+    case 'setLspStatus':
+      return { ...state, lspStatus: action.status };
+
+    case 'setAiStatus':
+      return { ...state, ai: { ...state.ai, phase: action.phase, modelId: action.modelId } };
+
+    case 'toggleAi':
+      return { ...state, ai: { ...state.ai, enabled: !state.ai.enabled } };
+
+    case 'toggleAiProjectContext':
+      return { ...state, ai: { ...state.ai, projectContext: !state.ai.projectContext } };
+
+    case 'requestAi':
+      // Opening the panel is part of the request: a Problems-row action that
+      // queued work into a hidden pane would look like nothing happened.
+      return {
+        ...state,
+        aiRequest: { nonce: Date.now() + Math.random(), kind: action.kind, payload: action.payload },
+        panelTab: 'ai',
+        panelVisible: true,
+      };
+
+    case 'consumeAiRequest':
+      return state.aiRequest ? { ...state, aiRequest: null } : state;
+
+    case 'setCoverage':
+      return { ...state, coverage: action.coverage };
+
+    case 'setProfile':
+      return { ...state, profile: action.profile };
+
+    case 'setDisasm':
+      return { ...state, disasm: action.disasm };
+
+    default:
+      return state;
+  }
+}
+
+function updateNode(nodes: FileNode[], path: string, fn: (n: FileNode) => FileNode): FileNode[] {
+  return nodes.map((n) => {
+    if (n.path === path) return fn(n);
+    if (n.children) return { ...n, children: updateNode(n.children, path, fn) };
+    return n;
+  });
+}
+
+export const IdeContext = createContext<{
+  state: IdeState;
+  dispatch: React.Dispatch<Action>;
+} | null>(null);
+
+export function useIde() {
+  const ctx = useContext(IdeContext);
+  if (!ctx) throw new Error('useIde must be used inside IdeContext');
+  return ctx;
+}
+
+export function isDirty(tab: OpenTab): boolean {
+  return tab.content !== tab.savedContent;
+}

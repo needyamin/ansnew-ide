@@ -1,0 +1,107 @@
+{
+  "Main function": {
+    "prefix": "main",
+    "body": ["fn main() {", "\t$0", "\treturn 0;", "}"],
+    "description": "Program entry point (spid3r run requires fn main)"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": ["fn ${1:name}(${2:args}) {", "\t$0", "\treturn ${3:0};", "}"],
+    "description": "Named function declaration"
+  },
+  "Public function": {
+    "prefix": "pfn",
+    "body": ["public fn ${1:name}(${2:args}) -> ${3:string} {", "\t$0", "\treturn ${4:value};", "}"],
+    "description": "Public function with return type"
+  },
+  "Variable": {
+    "prefix": "let",
+    "body": "let ${1:name} = ${2:value};",
+    "description": "Mutable variable"
+  },
+  "Constant": {
+    "prefix": "const",
+    "body": "const ${1:NAME} = ${2:value};",
+    "description": "Immutable compile-time constant"
+  },
+  "Class": {
+    "prefix": "class",
+    "body": ["class ${1:Name} {", "\tpublic fn new(${2:args}) {", "\t\t$0", "\t}", "", "\tpublic fn ${3:method}(self) {", "\t\t", "\t}", "}"],
+    "description": "Class with constructor and method"
+  },
+  "Interface": {
+    "prefix": "interface",
+    "body": ["interface ${1:Name} {", "\t$0", "}"],
+    "description": "Interface declaration"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": ["enum ${1:Name} { ${2:A, B} }"],
+    "description": "Enum declaration"
+  },
+  "If / elif / else": {
+    "prefix": "if",
+    "body": ["if ${1:cond} {", "\t$0", "} elif ${2:cond2} {", "\t", "} else {", "\t", "}"],
+    "description": "If-elif-else block"
+  },
+  "While loop": {
+    "prefix": "while",
+    "body": ["while ${1:cond} {", "\t$0", "}"],
+    "description": "While loop"
+  },
+  "For-in loop": {
+    "prefix": "for",
+    "body": ["for ${1:item} in ${2:items} {", "\t$0", "}"],
+    "description": "For-in loop over a collection"
+  },
+  "Match": {
+    "prefix": "match",
+    "body": ["match ${1:value} {", "\t$0", "}"],
+    "description": "Match expression"
+  },
+  "Try / catch / finally": {
+    "prefix": "try",
+    "body": ["try {", "\t$0", "} catch ${1:err} {", "\tprintln(err);", "} finally {", "\t", "}"],
+    "description": "Error handling block"
+  },
+  "Import module": {
+    "prefix": "import",
+    "body": "import \"${1:module}\" as ${2:m};",
+    "description": "Import a stdlib module with alias"
+  },
+  "Import named": {
+    "prefix": "importfrom",
+    "body": "import { ${1:Class} } from \"${2:module}\";",
+    "description": "Import named symbols from a module"
+  },
+  "Spawn task": {
+    "prefix": "spawn",
+    "body": ["spawn fn() {", "\t$0", "};"],
+    "description": "Spawn a concurrent task"
+  },
+  "Async function": {
+    "prefix": "async",
+    "body": ["async fn ${1:name}(${2:args}) {", "\t$0", "}"],
+    "description": "Async function declaration"
+  },
+  "Print line": {
+    "prefix": "println",
+    "body": "println(\"${1:text}\");",
+    "description": "Print to stdout with newline"
+  },
+  "Raw string": {
+    "prefix": "rstr",
+    "body": "r\"${1:C:\\\\path}\"",
+    "description": "Raw string literal (no escapes)"
+  },
+  "Map literal": {
+    "prefix": "map",
+    "body": ["{", "\t\"${1:key}\": ${2:value},", "}"],
+    "description": "Map (hash table) literal"
+  },
+  "Struct-like class": {
+    "prefix": "ctor",
+    "body": ["public fn new(${1:self_args}) {", "\tself.${2:field} = ${3:value};", "\treturn self;", "}"],
+    "description": "Class constructor method"
+  }
+}

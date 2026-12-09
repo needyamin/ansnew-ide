@@ -1,0 +1,62 @@
+{
+  "If / endif block": {
+    "prefix": "@if",
+    "body": ["@if(${1:cond})", "\t$0", "@endif"],
+    "description": "Conditional block with closing tag"
+  },
+  "If / else / endif": {
+    "prefix": "@ifelse",
+    "body": ["@if(${1:cond})", "\t$0", "@else", "\t", "@endif"],
+    "description": "If-else block with closing tag"
+  },
+  "Foreach / endforeach": {
+    "prefix": "@foreach",
+    "body": ["@foreach(${1:item} in ${2:items})", "\t$0", "@endforeach"],
+    "description": "Loop over collection with closing tag"
+  },
+  "Extend a layout": {
+    "prefix": "@extends",
+    "body": "@extends('${1:layouts.app}')",
+    "description": "Inherit a parent layout"
+  },
+  "Section block": {
+    "prefix": "@section",
+    "body": ["@section('${1:title}')", "\t$0", "@endsection"],
+    "description": "Define a fillable content section"
+  },
+  "Inline section": {
+    "prefix": "@sectionv",
+    "body": "@section('${1:title}', '${2:value}')",
+    "description": "Inline section with a literal value"
+  },
+  "Yield slot": {
+    "prefix": "@yield",
+    "body": "@yield('${1:title}')",
+    "description": "Output a section value inside a layout"
+  },
+  "Include partial": {
+    "prefix": "@include",
+    "body": "@include('${1:partials.nav}')",
+    "description": "Include another template partial"
+  },
+  "CSRF field": {
+    "prefix": "@csrf",
+    "body": "@csrf",
+    "description": "Expand to a hidden CSRF token input"
+  },
+  "Form method spoof": {
+    "prefix": "@method",
+    "body": "@method('${1:PUT}')",
+    "description": "Expand to a hidden _method input"
+  },
+  "Escaped output": {
+    "prefix": "{{",
+    "body": "{{ ${1:variable} }}",
+    "description": "HTML-escaped expression output"
+  },
+  "Raw output": {
+    "prefix": "{{{",
+    "body": "{{{ ${1:html} }}}",
+    "description": "Unescaped raw expression output"
+  }
+}

@@ -1,0 +1,629 @@
+/**
+ * Spid3r Studio — local bridge server.
+ *
+ * The renderer (Monaco in a browser or webview) cannot spawn processes or touch
+ * the filesystem. This process does both, and exposes them over HTTP + WebSocket.
+ *
+ *   REST   /api/info          resolved toolchain + workspace metadata
+ *          /api/fs/*          filesystem CRUD scoped to the workspace root
+ *          /api/exec          buffered one-shot command
+ *   WS     /lsp               spid3r lsp          (Content-Length framed, proxied)
+ *          /dap               spid3r debug --dap  (Content-Length framed, proxied)
+ *          /exec              streaming run/build with kill support
+ *          /term              line-based shell
+ */
+import express from 'express';
+import fs from 'node:fs/promises';
+import { realpathSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'node:http';
+import { WebSocketServer } from 'ws';
+import { spawn } from 'node:child_process';
+import { resolveSpid3rBin, spid3rVersion, runSpid3rBuffered } from './spid3r-bin.js';
+import { attachJsonRpcProxy } from './proxy.js';
+import { AiRuntime } from './ai/runtime.js';
+import { handleAiSocket, aiSummary } from './ai/socket.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, '..');
+
+const PORT = Number(process.env.PORT || 5178);
+const HOST = process.env.HOST || '127.0.0.1';
+
+// The workspace the IDE is allowed to touch. Everything is resolved against it
+// and rejected if it escapes.
+const WORKSPACE_ROOT = path.resolve(process.env.SPID3R_WORKSPACE || path.join(PROJECT_ROOT, 'workspace'));
+
+const app = express();
+app.use(express.json({ limit: '16mb' }));
+
+/**
+ * The bridge can write files, spawn processes and open a shell, so it must only
+ * be reachable from the local origin. Binding to loopback is not enough on its
+ * own: DNS rebinding lets a page on any domain resolve to 127.0.0.1 and then
+ * talk to us with its own Host and Origin. Both are checked.
+ */
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+
+function hostOf(value) {
+  if (!value) return null;
+  // Strip the port; handle bracketed IPv6.
+  const bracketed = /^\[([^\]]+)\]/.exec(value);
+  if (bracketed) return bracketed[1];
+  const idx = value.lastIndexOf(':');
+  return idx === -1 ? value : value.slice(0, idx);
+}
+
+function isLoopbackHost(hostHeader) {
+  const host = hostOf(hostHeader);
+  return host !== null && LOOPBACK.has(host);
+}
+
+/** Browsers send Origin on cross-origin requests; non-browser clients send none. */
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (origin === 'null') return false;
+  try {
+    return isLoopbackHost(new URL(origin).host);
+  } catch {
+    return false;
+  }
+}
+
+app.use((req, res, next) => {
+  if (!isLoopbackHost(req.headers.host)) {
+    return res.status(403).json({ ok: false, error: 'forbidden host' });
+  }
+  const origin = req.headers.origin;
+  if (origin && !isAllowedOrigin(origin)) {
+    return res.status(403).json({ ok: false, error: 'forbidden origin' });
+  }
+  next();
+});
+
+/**
+ * Resolves a client-supplied path against the workspace root and rejects
+ * anything that escapes it.
+ *
+ * The checks are explicit rather than relying on path.resolve alone, because
+ * Windows accepts several shapes that normalise in surprising ways:
+ *   - `C:foo`   is drive-relative, not absolute, and resolves against the
+ *                current directory of that drive
+ *   - `\\host\share` is UNC and leaves the workspace entirely
+ *   - a NUL byte truncates the path at the syscall boundary
+ */
+function safeResolve(target) {
+  if (typeof target !== 'string') throw new Error('path must be a string');
+  if (target.includes('\0')) throw new Error('path contains a NUL byte');
+
+  // Drive-relative ("C:foo") and UNC ("\\\\host\\share") forms.
+  if (/^[a-zA-Z]:(?![\\/])/.test(target)) throw new Error('drive-relative paths are not allowed');
+  if (/^[\\/]{2}/.test(target)) throw new Error('UNC paths are not allowed');
+
+  const abs = path.resolve(WORKSPACE_ROOT, target || '.');
+
+  // Compare canonical paths so a symlink or a prefix-sibling cannot slip through.
+  let realRoot;
+  let realAbs;
+  try {
+    realRoot = realpathSync(WORKSPACE_ROOT);
+    realAbs = realpathSync(abs);
+  } catch {
+    // Target does not exist yet (create/write): fall back to lexical comparison.
+    realRoot = WORKSPACE_ROOT;
+    realAbs = abs;
+  }
+
+  const rel = path.relative(realRoot, realAbs);
+  if (rel === '') return realAbs; // the workspace root itself
+  if (rel.startsWith('..') || path.isAbsolute(rel)) {
+    throw new Error('path escapes workspace root');
+  }
+  return realAbs;
+}
+
+function fail(res, err, code = 400) {
+  res.status(code).json({ ok: false, error: String(err?.message || err) });
+}
+
+// ---------------------------------------------------------------- info
+
+app.get('/api/info', async (_req, res) => {
+  const { bin, source } = resolveSpid3rBin();
+  const version = await spid3rVersion();
+  res.json({
+    ok: true,
+    spid3r: { bin, source, version, available: Boolean(bin) },
+    workspace: WORKSPACE_ROOT,
+    platform: process.platform,
+  });
+});
+
+app.get('/api/ai/status', async (_req, res) => {
+  try {
+    res.json({ ok: true, status: aiRuntime.status(), ...(await aiSummary()) });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// ---------------------------------------------------------------- filesystem
+
+app.get('/api/fs/list', async (req, res) => {
+  try {
+    const dir = safeResolve(req.query.path || '.');
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    const items = await Promise.all(
+      entries
+        .filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules')
+        .map(async (e) => {
+          const full = path.join(dir, e.name);
+          let size = 0;
+          let mtime = 0;
+          try {
+            const st = await fs.stat(full);
+            size = st.size;
+            mtime = st.mtimeMs;
+          } catch {
+            /* race with delete */
+          }
+          return {
+            name: e.name,
+            path: path.relative(WORKSPACE_ROOT, full).split(path.sep).join('/'),
+            isDir: e.isDirectory(),
+            size,
+            mtime,
+          };
+        })
+    );
+    items.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
+    res.json({ ok: true, path: path.relative(WORKSPACE_ROOT, dir).split(path.sep).join('/'), items });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.get('/api/fs/read', async (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    const stat = await fs.stat(file);
+    if (stat.size > 8 * 1024 * 1024) throw new Error('file too large to open (>8 MB)');
+    const content = await fs.readFile(file, 'utf8');
+    res.json({ ok: true, path: req.query.path, content });
+  } catch (err) {
+    fail(res, err, 404);
+  }
+});
+
+app.post('/api/fs/write', async (req, res) => {
+  try {
+    const file = safeResolve(req.body.path);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, req.body.content ?? '', 'utf8');
+    res.json({ ok: true });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/fs/mkdir', async (req, res) => {
+  try {
+    await fs.mkdir(safeResolve(req.body.path), { recursive: true });
+    res.json({ ok: true });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/fs/rename', async (req, res) => {
+  try {
+    const from = safeResolve(req.body.from);
+    const to = safeResolve(req.body.to);
+    await fs.rename(from, to);
+    res.json({ ok: true });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/fs/delete', async (req, res) => {
+  try {
+    const target = safeResolve(req.body.path);
+    // Deleting the workspace root would take the whole project with it.
+    if (path.resolve(target) === path.resolve(WORKSPACE_ROOT)) {
+      throw new Error('refusing to delete the workspace root');
+    }
+    await fs.rm(target, { recursive: true, force: false });
+    res.json({ ok: true });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// ---------------------------------------------------------------- exec (buffered)
+
+/**
+ * Maps a logical action to real spid3r argv.
+ * Order matters: options must precede the script path.
+ */
+function buildArgs({ action, file, engine, jit, extra = [] }) {
+  const eng = engine || 'vm';
+  // --jit is a VM-only modifier and is silently ignored under --prof/--coverage,
+  // so it is only emitted for a plain run on the vm engine.
+  const jitFlag = eng === 'vm' && jit ? [`--jit=${jit}`] : [];
+
+  switch (action) {
+    case 'run':
+      return ['run', `--engine=${eng}`, ...jitFlag, ...extra, file];
+    case 'run-prof':
+      return ['run', `--engine=${eng}`, '--prof', ...extra, file];
+    case 'run-coverage':
+      return ['run', `--engine=${eng}`, '--coverage', ...extra, file];
+    case 'check':
+      return ['check', file, '--json'];
+    case 'fmt':
+      return ['fmt', file];
+    case 'build':
+      return ['build', file, '--release', ...extra];
+    case 'compile':
+      return ['compile', file, ...extra];
+    case 'disasm':
+      return ['disasm', file];
+    case 'bundle-wasm':
+      return ['bundle', file, '--target', 'wasm', ...extra];
+    case 'test':
+      return ['test', '--format', 'json'];
+    default:
+      throw new Error(`unknown action: ${action}`);
+  }
+}
+
+app.post('/api/exec', async (req, res) => {
+  try {
+    const { action, file, engine, extra } = req.body || {};
+    if (!file) throw new Error('file is required');
+    const args = buildArgs({ action, file: safeResolve(file), engine, extra });
+    const started = Date.now();
+    const result = await runSpid3rBuffered(args, { cwd: WORKSPACE_ROOT, timeout: 60000 });
+    res.json({ ok: true, ...result, durationMs: Date.now() - started, argv: args });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// ---------------------------------------------------------------- static
+
+const DIST = path.join(PROJECT_ROOT, 'dist');
+app.use(express.static(DIST));
+app.get(/^\/(?!api\/).*/, async (_req, res) => {
+  try {
+    const html = await fs.readFile(path.join(DIST, 'index.html'), 'utf8');
+    res.type('html').send(html);
+  } catch {
+    res
+      .status(503)
+      .type('html')
+      .send(
+        '<h1>Spid3r Studio</h1><p>The frontend has not been built yet. Run <code>npm run dev</code> for development, or <code>npm run build</code> first.</p>'
+      );
+  }
+});
+
+// ---------------------------------------------------------------- websockets
+
+const server = createServer(app);
+const wss = new WebSocketServer({ noServer: true });
+
+// The AI runtime is a singleton shared by every /ai socket: one llama-server
+// child, one model per task, idle-stopped after ten minutes (see runtime.js).
+const aiRuntime = new AiRuntime({ onLog: (msg) => console.log(msg) });
+// Every path out of this process must take the inference server with it.
+// 'exit' covers graceful termination; SIGINT is Ctrl+C; SIGHUP/SIGBREAK are
+// what Windows delivers on console close (the launcher's window). A hard
+// TerminateProcess bypasses all of them — that residual is recorded in
+// plan §14 Phase 9, and the graceful paths are what the launcher and tests use.
+const stopAi = () => aiRuntime.shutdown();
+process.on('exit', stopAi);
+process.on('SIGINT', () => {
+  stopAi();
+  process.exit(0);
+});
+// A dying bridge used to vanish without a trace — the launcher window closed
+// and the user only saw a dead IDE. These handlers make the cause visible.
+// unhandledRejection logs and keeps serving (a failed background promise must
+// not take the IDE down); uncaughtException logs and exits, so start.bat's
+// `pause` keeps the real error on screen instead of a mystery.
+process.on('unhandledRejection', (reason) => {
+  console.error(`\n  [bridge] unhandled rejection (kept running): ${reason?.stack || reason}\n`);
+});
+process.on('uncaughtException', (err) => {
+  console.error(`\n  [bridge] FATAL: ${err?.stack || err}\n  The bridge cannot continue. start.bat will keep this message visible.\n`);
+  stopAi();
+  process.exit(1);
+});
+process.on('SIGHUP', () => {
+  stopAi();
+  process.exit(0);
+});
+process.on('SIGBREAK', () => {
+  stopAi();
+  process.exit(0);
+});
+
+server.on('upgrade', (req, socket, head) => {
+  const { pathname } = new URL(req.url, 'http://localhost');
+
+  // Same trust boundary as the REST surface: a WebSocket that spawns a shell
+  // must not be reachable from a page on another origin.
+  if (!isLoopbackHost(req.headers.host) || !isAllowedOrigin(req.headers.origin)) {
+    socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+    socket.destroy();
+    return;
+  }
+
+  if (!['/lsp', '/dap', '/exec', '/term', '/ai'].includes(pathname)) {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => {
+    wss.emit('connection', ws, req, pathname);
+  });
+});
+
+wss.on('connection', (ws, req, pathname) => {
+  const { bin } = resolveSpid3rBin();
+
+  if (pathname === '/lsp') {
+    attachJsonRpcProxy(ws, { bin, args: ['lsp'], cwd: WORKSPACE_ROOT, label: 'lsp' });
+    return;
+  }
+
+  if (pathname === '/dap') {
+    attachJsonRpcProxy(ws, { bin, args: ['debug', '--dap'], cwd: WORKSPACE_ROOT, label: 'dap' });
+    return;
+  }
+
+  if (pathname === '/exec') {
+    handleExecSocket(ws, bin);
+    return;
+  }
+
+  if (pathname === '/term') {
+    handleTermSocket(ws);
+    return;
+  }
+
+  if (pathname === '/ai') {
+    handleAiSocket(ws, aiRuntime, { workspaceRoot: WORKSPACE_ROOT, spid3rBin: bin });
+  }
+});
+
+/** Streaming command execution with cancellation. */
+function handleExecSocket(ws, bin) {
+  let current = null;
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'kill') {
+      current?.kill();
+      current = null;
+      return;
+    }
+
+    if (msg.type !== 'start') return;
+    if (!bin) {
+      ws.send(JSON.stringify({ type: 'stderr', data: 'spid3r executable not found.\n' }));
+      ws.send(JSON.stringify({ type: 'exit', code: -1 }));
+      return;
+    }
+
+    let args;
+    try {
+      args = buildArgs({
+        action: msg.action,
+        file: safeResolve(msg.file),
+        engine: msg.engine,
+        jit: msg.jit,
+        extra: msg.extra,
+      });
+    } catch (err) {
+      ws.send(JSON.stringify({ type: 'stderr', data: `${err.message}\n` }));
+      ws.send(JSON.stringify({ type: 'exit', code: -1 }));
+      return;
+    }
+
+    const started = Date.now();
+    // A second `start` without an intervening `kill` would overwrite `current`
+    // and leave the first child running with no handle to stop it — it would
+    // keep writing to this socket and burn CPU until the process group died.
+    // Kill the previous run first; the client treats that exit as stale.
+    if (current) {
+      current.kill();
+      current = null;
+    }
+    ws.send(JSON.stringify({ type: 'start', argv: args }));
+
+    const child = spawn(bin, args, {
+      cwd: WORKSPACE_ROOT,
+      windowsHide: true,
+      env: { ...process.env, NO_COLOR: '1' },
+    });
+    current = child;
+
+    child.stdout.on('data', (d) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'stdout', data: d.toString() })));
+    child.stderr.on('data', (d) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'stderr', data: d.toString() })));
+    child.on('error', (err) => {
+      ws.readyState === 1 && ws.send(JSON.stringify({ type: 'stderr', data: `spawn error: ${err.message}\n` }));
+    });
+    child.on('close', (code) => {
+      current = null;
+      if (ws.readyState === 1) {
+        ws.send(JSON.stringify({ type: 'exit', code, durationMs: Date.now() - started }));
+      }
+    });
+  });
+
+  ws.on('close', () => current?.kill());
+  // Without an error listener, a socket reset becomes an unhandled 'error'
+  // event and takes the bridge down with it.
+  ws.on('error', () => current?.kill());
+}
+
+/**
+ * Terminal. Uses a real ConPTY via node-pty so ANSI, progress bars, colours and
+ * interactive programs (spid3r repl, spid3r debug) all behave normally.
+ * Falls back to a line-based shell if node-pty is unavailable.
+ */
+async function handleTermSocket(ws) {
+  let cwd = WORKSPACE_ROOT;
+  const send = (obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
+
+  let pty = null;
+  try {
+    const { createRequire } = await import('node:module');
+    const require = createRequire(import.meta.url);
+    pty = require('node-pty');
+  } catch {
+    pty = null;
+  }
+
+  if (!pty) {
+    return handleLineShell(ws);
+  }
+
+  // The socket may have closed during the await above. Registering handlers on a
+  // dead socket would spawn a PTY that nobody can ever kill.
+  if (ws.readyState !== 1) return;
+
+  const isWin = process.platform === 'win32';
+  const shell = isWin ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/bash';
+
+  let proc;
+  try {
+    proc = pty.spawn(shell, [], {
+      name: 'xterm-256color',
+      cols: 100,
+      rows: 24,
+      cwd,
+      env: { ...process.env, TERM: 'xterm-256color' },
+    });
+  } catch (err) {
+    // A bad COMSPEC or a missing ConPTY must not take the whole bridge down.
+    send({ type: 'stderr', data: `terminal unavailable: ${err.message}\n` });
+    send({ type: 'ready', cwd, pty: false });
+    return handleLineShell(ws);
+  }
+
+  send({ type: 'ready', cwd, pty: true });
+
+  proc.onData((data) => send({ type: 'stdout', data }));
+  proc.onExit(({ exitCode }) => {
+    send({ type: 'exit', code: exitCode });
+    try {
+      ws.close();
+    } catch {
+      /* ignore */
+    }
+  });
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (msg.type === 'input') proc.write(msg.data);
+    else if (msg.type === 'resize' && msg.cols > 0 && msg.rows > 0) {
+      try {
+        proc.resize(msg.cols, msg.rows);
+      } catch {
+        /* pty already gone */
+      }
+    }
+  });
+
+  const killProc = () => {
+    try {
+      proc.kill();
+    } catch {
+      /* already dead */
+    }
+  };
+  ws.on('close', killProc);
+  ws.on('error', killProc);
+}
+
+/** Dependency-free fallback: one shell per command, no ANSI. */
+function handleLineShell(ws) {
+  let cwd = WORKSPACE_ROOT;
+  const isWin = process.platform === 'win32';
+  const send = (obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
+
+  send({ type: 'ready', cwd, pty: false });
+
+  ws.on('message', (raw) => {
+    let msg;
+    try {
+      msg = JSON.parse(raw.toString());
+    } catch {
+      return;
+    }
+    if (msg.type !== 'line') return;
+
+    const line = String(msg.data || '').trim();
+    if (!line) {
+      send({ type: 'prompt', cwd });
+      return;
+    }
+
+    const cdMatch = /^cd(?:\s+(.+))?$/.exec(line);
+    if (cdMatch) {
+      const target = cdMatch[1] ? cdMatch[1].replace(/^["']|["']$/g, '') : WORKSPACE_ROOT;
+      const next = path.resolve(cwd, target);
+      fs.stat(next)
+        .then((st) => {
+          if (!st.isDirectory()) throw new Error('not a directory');
+          cwd = next;
+          send({ type: 'prompt', cwd });
+        })
+        .catch((err) => {
+          send({ type: 'stderr', data: `cd: ${err.message}\n` });
+          send({ type: 'prompt', cwd });
+        });
+      return;
+    }
+
+    const shell = isWin ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/sh';
+    const args = isWin ? ['/d', '/s', '/c', line] : ['-c', line];
+
+    const child = spawn(shell, args, { cwd, windowsHide: true, env: process.env });
+    child.stdout.on('data', (d) => send({ type: 'stdout', data: d.toString() }));
+    child.stderr.on('data', (d) => send({ type: 'stderr', data: d.toString() }));
+    child.on('error', (err) => send({ type: 'stderr', data: `${err.message}\n` }));
+    child.on('close', (code) => {
+      send({ type: 'exit', code });
+      send({ type: 'prompt', cwd });
+    });
+  });
+}
+
+server.listen(PORT, HOST, async () => {
+  const { bin, source } = resolveSpid3rBin();
+  const version = await spid3rVersion();
+  await fs.mkdir(WORKSPACE_ROOT, { recursive: true }).catch(() => {});
+  console.log(`\n  Spid3r Studio bridge`);
+  console.log(`  http://${HOST}:${PORT}`);
+  console.log(`  workspace : ${WORKSPACE_ROOT}`);
+  console.log(`  spid3r    : ${bin || '(not found)'}${bin ? ` [${source}] v${version}` : ''}\n`);
+  if (!bin) {
+    console.warn('  ! spid3r was not found. Set SPID3R_BIN to its full path.\n');
+  }
+});

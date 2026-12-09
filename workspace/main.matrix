@@ -1,0 +1,61 @@
+// Spid3r Studio sample — exercises the constructs the editor highlights.
+
+interface Greetable {
+    /// Every greeter must expose a display name.
+    public fn greet(self) -> string { return "Hi, " + self.name; }
+}
+
+class User implements Greetable {
+    public let name: string;
+    public let score: int;
+
+    fn new(name: string, score: int) {
+        self.name = name;
+        self.score = score;
+    }
+
+    public fn rank(self) -> string {
+        return match(self.score) {
+            92 => "gold",
+            74 => "silver",
+            _ => "bronze",
+        };
+    }
+}
+
+fn fibonacci(n: int) -> int {
+    if n < 2 {
+        return n;
+    }
+    return fibonacci(n - 1) + fibonacci(n - 2);
+}
+
+fn main() {
+    let users = [
+        User("Ada", 92),
+        User("Grace", 74),
+        User("Linus", 41),
+    ];
+
+    for u in users {
+        println(u.greet() + " - rank " + u.rank());
+    }
+
+    let doubled = [1, 2, 3, 4].map(x => x * 2);
+    println("doubled: " + string(doubled));
+
+    let total = 0;
+    for i in 0..10 {
+        total += fibonacci(i);
+    }
+    println("fib sum: " + string(total));
+
+    try {
+        let risky = 10 / 0;
+        println(string(risky));
+    } catch err {
+        println("caught: division by zero");
+    }
+
+    return 0;
+}

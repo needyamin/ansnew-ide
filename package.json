@@ -1,0 +1,39 @@
+{
+  "name": "spid3r-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A VSCode-like IDE for the Spid3r language",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -n web,bridge -c cyan,magenta \"vite\" \"node server/bridge.js\"",
+    "dev:web": "vite",
+    "dev:bridge": "node server/bridge.js",
+    "build": "vite build",
+    "start": "node server/bridge.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/xterm": "^5.5.0",
+    "express": "^4.21.2",
+    "monaco-editor": "^0.52.2",
+    "node-pty": "^1.1.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@types/ws": "^8.5.13",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "playwright": "^1.65.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.7"
+  }
+}

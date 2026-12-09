@@ -1,0 +1,196 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "SpiderBD Template",
+  "scopeName": "text.html.spiderbd",
+  "patterns": [
+    { "include": "#bd-output" },
+    { "include": "#bd-directives" },
+    { "include": "text.html.basic" }
+  ],
+  "repository": {
+    "bd-output": {
+      "patterns": [
+        {
+          "name": "meta.output.raw.spiderbd",
+          "begin": "\\{\\{\\{",
+          "end": "\\}\\}\\}",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.output.raw.begin.spiderbd" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.output.raw.end.spiderbd" }
+          },
+          "contentName": "meta.interpolation.expression.spid3r",
+          "patterns": [
+            { "include": "source.spid3r" }
+          ]
+        },
+        {
+          "name": "meta.output.escaped.spiderbd",
+          "begin": "\\{\\{",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "0": { "name": "punctuation.definition.output.begin.spiderbd" }
+          },
+          "endCaptures": {
+            "0": { "name": "punctuation.definition.output.end.spiderbd" }
+          },
+          "contentName": "meta.interpolation.expression.spid3r",
+          "patterns": [
+            { "include": "source.spid3r" }
+          ]
+        }
+      ]
+    },
+    "bd-directives": {
+      "patterns": [
+        {
+          "name": "meta.directive.condition.spiderbd",
+          "begin": "(@if)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.if.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "contentName": "meta.interpolation.expression.spid3r",
+          "patterns": [
+            { "include": "source.spid3r" }
+          ]
+        },
+        {
+          "name": "meta.directive.elseif.spiderbd",
+          "begin": "(@elseif|@elif)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.elseif.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "contentName": "meta.interpolation.expression.spid3r",
+          "patterns": [
+            { "include": "source.spid3r" }
+          ]
+        },
+        {
+          "name": "keyword.control.directive.else.spiderbd",
+          "match": "@else\\b"
+        },
+        {
+          "name": "keyword.control.directive.endif.spiderbd",
+          "match": "@endif\\b"
+        },
+        {
+          "name": "meta.directive.foreach.spiderbd",
+          "begin": "(@foreach)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.foreach.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "contentName": "meta.interpolation.expression.spid3r",
+          "patterns": [
+            { "include": "source.spid3r" }
+          ]
+        },
+        {
+          "name": "keyword.control.directive.endforeach.spiderbd",
+          "match": "@endforeach\\b"
+        },
+        {
+          "name": "meta.directive.extends.spiderbd",
+          "begin": "(@extends)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.extends.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "patterns": [
+            {
+              "name": "string.quoted.single.spiderbd",
+              "match": "'[^']*'"
+            },
+            {
+              "name": "string.quoted.double.spiderbd",
+              "match": "\"[^\"]*\""
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.section.spiderbd",
+          "begin": "(@section)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.section.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "patterns": [
+            {
+              "name": "string.quoted.single.spiderbd",
+              "match": "'[^']*'"
+            },
+            {
+              "name": "string.quoted.double.spiderbd",
+              "match": "\"[^\"]*\""
+            }
+          ]
+        },
+        {
+          "name": "keyword.control.directive.endsection.spiderbd",
+          "match": "@endsection\\b|@stop\\b"
+        },
+        {
+          "name": "meta.directive.yield.spiderbd",
+          "begin": "(@yield)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.yield.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "patterns": [
+            {
+              "name": "string.quoted.single.spiderbd",
+              "match": "'[^']*'"
+            },
+            {
+              "name": "string.quoted.double.spiderbd",
+              "match": "\"[^\"]*\""
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.include.spiderbd",
+          "begin": "(@include)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.include.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "patterns": [
+            {
+              "name": "string.quoted.single.spiderbd",
+              "match": "'[^']*'"
+            },
+            {
+              "name": "string.quoted.double.spiderbd",
+              "match": "\"[^\"]*\""
+            }
+          ]
+        },
+        {
+          "name": "meta.directive.method.spiderbd",
+          "begin": "(@method)\\s*\\(",
+          "end": "\\)",
+          "beginCaptures": {
+            "1": { "name": "keyword.control.directive.method.spiderbd punctuation.definition.directive.spiderbd" }
+          },
+          "patterns": [
+            {
+              "name": "string.quoted.single.spiderbd",
+              "match": "'[^']*'"
+            },
+            {
+              "name": "string.quoted.double.spiderbd",
+              "match": "\"[^\"]*\""
+            }
+          ]
+        },
+        {
+          "name": "keyword.control.directive.csrf.spiderbd",
+          "match": "@csrf\\b"
+        }
+      ]
+    }
+  }
+}

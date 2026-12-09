@@ -1,0 +1,65 @@
+{
+  "$comment": "Phase 1 output. Model manifest per plan.md §4. Weights live in %LOCALAPPDATA%/Spid3rIDE/models/. Qwen2.5-Coder is Apache-2.0 (ungated); Gemma 3n was fetched from an ungated mirror for local benchmarking only — bundling/redistribution requires the Gemma Terms compliance work (plan §4).",
+  "runtime": {
+    "backend": "llama-server",
+    "build": "b12977 (v1.1.1-dev, commit 1579b0254)",
+    "source": "https://github.com/ggml-org/llama.cpp/releases/download/b12977/llama-b12977-bin-win-cpu-x64.zip"
+  },
+  "models": [
+    {
+      "id": "qwen2.5-coder-1.5b-q4km",
+      "task": "completion",
+      "tasks": [
+        "completion",
+        "code"
+      ],
+      "file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
+      "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046",
+      "bytes": 1117300000,
+      "source": "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
+      "license": "apache-2.0",
+      "fimTokens": [
+        "<|fim_prefix|>",
+        "<|fim_suffix|>",
+        "<|fim_middle|>"
+      ],
+      "contextTokens": 8192,
+      "measured": {
+        "loadMs": 1339,
+        "ttfb512tokMs": 835,
+        "ttfb1024tokMs": 1563,
+        "ttfb2048tokMs": 3364,
+        "genTokPerSec": "36.8 / 28.0 / 17.5 (512 / 1K / 2K prompt)",
+        "cacheWarmTtfbMs": 21,
+        "cancelNextTtfbMs": 137,
+        "fimParseOk": true
+      },
+      "quant": "Q4_K_M"
+    },
+    {
+      "id": "gemma-3n-e2b-it-q4km",
+      "task": "chat",
+      "tasks": [
+        "chat"
+      ],
+      "file": "gemma-3n-E2B-it-Q4_K_M.gguf",
+      "sha256": "189d42b4303cb1078ea8d00963f437cd6d884069b7ba2ba80b38cd09585dc415",
+      "bytes": 3027000000,
+      "source": "https://huggingface.co/unsloth/gemma-3n-E2B-it-GGUF",
+      "license": "gemma-terms (see compliance note in $comment)",
+      "fimTokens": [],
+      "contextTokens": 8192,
+      "measured": {
+        "loadMs": 1598,
+        "ttfb512tokMs": 1998,
+        "ttfb1024tokMs": 3544,
+        "ttfb2048tokMs": 7017,
+        "genTokPerSec": "11.9 / 5.9 / 5.5 (512 / 1K / 2K prompt)",
+        "cacheWarmTtfbMs": 44,
+        "cancelNextTtfbMs": 322,
+        "fimParseOk": "n/a — emitted empty completion, confirming Gemma is not FIM-trained (plan R2)"
+      },
+      "quant": "Q4_K_M"
+    }
+  ]
+}

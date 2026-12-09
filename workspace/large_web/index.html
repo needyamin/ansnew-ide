@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>large</title>
+  
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace; margin: 0; padding: 24px; background: #0b0f17; color: #f1f5f9; }
+    h1 { color: #38bdf8; font-size: 1.5rem; }
+    #terminal { background: #05080e; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 16px; font-family: monospace; white-space: pre-wrap; min-height: 120px; color: #38bdf8; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div id="spid3r-root"></div>
+  <div id="terminal">Loading Spid3r WebAssembly runtime...</div>
+
+  <script src="spid3r.js"></script>
+  <script>
+    (async function() {
+      const term = document.getElementById('terminal');
+      try {
+        const sp = await Spid3r.init("spid3r.wasm");
+        const resp = await fetch("app.matrix");
+        const code = await resp.text();
+        const res = typeof sp.guiStart === "function" ? sp.guiStart(code, "vm") : sp.eval(code, "vm");
+        if (document.getElementById('spid3r-root').innerHTML.trim() !== "") {
+          term.style.display = res.stdout ? "block" : "none";
+        }
+        term.innerText = res.stdout || (res.ok ? "Program executed cleanly with exit code " + res.exit_code : "Error: " + res.error);
+      } catch (err) {
+        term.innerText = "Fatal execution error: " + err.message;
+      }
+    })();
+  </script>
+</body>
+</html>

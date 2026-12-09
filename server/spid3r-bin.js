@@ -1,0 +1,149 @@
+/**
+ * Resolves the spid3r executable and provides helpers to invoke it.
+ *
+ * A packaged app will not inherit the user's PATH, so resolution is layered:
+ *   1. SPID3R_BIN environment variable (explicit override)
+ *   2. PATH lookup
+ *   3. Well-known install locations (Windows installer, ~/.spid3r/bin)
+ */
+import { spawn, execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const EXE = process.platform === 'win32' ? 'spid3r.exe' : 'spid3r';
+
+function exists(p) {
+  try {
+    fs.accessSync(p, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function whichSync(name) {
+  const dirs = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    const candidate = path.join(dir, name);
+    if (exists(candidate)) return candidate;
+  }
+  return null;
+}
+
+function candidatePaths() {
+  const out = [];
+  if (process.env.SPID3R_BIN) out.push(process.env.SPID3R_BIN);
+
+  out.push(path.join(os.homedir(), '.spid3r', 'bin', EXE));
+
+  if (process.platform === 'win32') {
+    const local = process.env.LOCALAPPDATA;
+    if (local) out.push(path.join(local, 'Programs', 'Spid3r', EXE));
+    const pf = process.env.ProgramFiles;
+    if (pf) out.push(path.join(pf, 'Spid3r', EXE));
+    const pf86 = process.env['ProgramFiles(x86)'];
+    if (pf86) out.push(path.join(pf86, 'Spid3r', EXE));
+  } else {
+    out.push('/usr/local/bin/spid3r', '/opt/spid3r/bin/spid3r', '/usr/bin/spid3r');
+  }
+  return out;
+}
+
+let cached = null;
+
+export function resolveSpid3rBin() {
+  if (cached) return cached;
+
+  if (process.env.SPID3R_BIN && exists(process.env.SPID3R_BIN)) {
+    cached = { bin: process.env.SPID3R_BIN, source: 'SPID3R_BIN' };
+    return cached;
+  }
+  const onPath = whichSync(EXE);
+  if (onPath) {
+    cached = { bin: onPath, source: 'PATH' };
+    return cached;
+  }
+  for (const c of candidatePaths()) {
+    if (exists(c)) {
+      cached = { bin: c, source: 'known-location' };
+      return cached;
+    }
+  }
+  cached = { bin: null, source: 'not-found' };
+  return cached;
+}
+
+export function spid3rVersion() {
+  const { bin } = resolveSpid3rBin();
+  if (!bin) return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile(bin, ['--version'], { timeout: 8000, windowsHide: true }, (err, stdout, stderr) => {
+      // Do not bail out on a non-zero exit: the version banner may still be on
+      // stdout/stderr. Only a spawn failure (no output at all) means unknown.
+      const text = `${stdout || ''}${stderr || ''}`;
+      const m = text.match(/\bv?(\d+\.\d+\.\d+)\b/);
+      if (m) return resolve(m[1]);
+      resolve(null);
+    });
+  });
+}
+
+/**
+ * Runs spid3r with the given args, streaming stdout/stderr to callbacks.
+ * Returns a handle so the caller can kill a long-running process.
+ */
+export function runSpid3r(args, { cwd, onStdout, onStderr, onExit } = {}) {
+  const { bin } = resolveSpid3rBin();
+  if (!bin) {
+    onStderr?.('spid3r executable not found. Set SPID3R_BIN or install the toolchain.');
+    onExit?.(-1, null);
+    return { kill() {} };
+  }
+
+  const child = spawn(bin, args, {
+    cwd: cwd || process.cwd(),
+    windowsHide: true,
+    env: { ...process.env, NO_COLOR: '1' },
+  });
+
+  child.stdout.on('data', (d) => onStdout?.(d.toString()));
+  child.stderr.on('data', (d) => onStderr?.(d.toString()));
+  child.on('error', (err) => {
+    onStderr?.(`failed to start spid3r: ${err.message}`);
+    onExit?.(-1, null);
+  });
+  child.on('close', (code, signal) => onExit?.(code, signal));
+
+  return {
+    kill() {
+      try {
+        child.kill();
+      } catch {
+        /* already gone */
+      }
+    },
+  };
+}
+
+/** Buffered variant for short-lived commands. */
+export function runSpid3rBuffered(args, { cwd, timeout = 60000 } = {}) {
+  const { bin } = resolveSpid3rBin();
+  if (!bin) {
+    return Promise.resolve({ code: -1, stdout: '', stderr: 'spid3r executable not found.' });
+  }
+  return new Promise((resolve) => {
+    execFile(
+      bin,
+      args,
+      { cwd: cwd || process.cwd(), timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, NO_COLOR: '1' } },
+      (err, stdout, stderr) => {
+        resolve({
+          code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,
+          stdout: stdout || '',
+          stderr: stderr || '',
+        });
+      }
+    );
+  });
+}
