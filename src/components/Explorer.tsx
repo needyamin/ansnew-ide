@@ -43,6 +43,14 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
     void refreshRoot();
   }, [refreshRoot]);
 
+  // Files can appear without the explorer asking: an approved AI "Create"
+  // writes through the bridge, so the tree must hear about it.
+  useEffect(() => {
+    const onChanged = () => void refreshRoot();
+    window.addEventListener('spid3r:fs-changed', onChanged);
+    return () => window.removeEventListener('spid3r:fs-changed', onChanged);
+  }, [refreshRoot]);
+
   useEffect(() => {
     const close = () => setMenu(null);
     window.addEventListener('click', close);

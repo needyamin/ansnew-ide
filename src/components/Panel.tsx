@@ -21,6 +21,8 @@ interface Props {
   onGetTarget: () => { path: string; text: string; start: number; end: number; cursor: number; selectionText: string } | null;
   /** Applies an approved AI proposal to the editor buffer. */
   onApplyProposal: (proposal: Proposal) => boolean;
+  /** Writes an approved new file (chat "Create <name>") and opens it. */
+  onCreateFile: (path: string, content: string) => Promise<boolean>;
   /** Queues a diagnosis request for the AI pane. */
   onDiagnose: (diagnostic: Diagnostic & { path: string }) => void;
   /** Opens the first-run model manager (Phase 8). */
@@ -36,6 +38,7 @@ export function Panel({
   onInsertCode,
   onGetTarget,
   onApplyProposal,
+  onCreateFile,
   onDiagnose,
   onOpenSetup,
   onToast,
@@ -141,6 +144,7 @@ export function Panel({
             onInsertCode={onInsertCode}
             onGetTarget={onGetTarget}
             onApplyProposal={onApplyProposal}
+            onCreateFile={onCreateFile}
             onOpenSetup={onOpenSetup}
             onToast={onToast}
           />

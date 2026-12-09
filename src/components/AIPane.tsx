@@ -38,6 +38,8 @@ interface Props {
   onGetTarget: () => { path: string; text: string; start: number; end: number; cursor: number; selectionText: string } | null;
   /** Applies an approved proposal to the buffer. Returns false when it could not. */
   onApplyProposal: (proposal: Proposal) => boolean;
+  /** Writes an approved new file (chat "Create <name>") and opens it. */
+  onCreateFile: (path: string, content: string) => Promise<boolean>;
   /** Opens the first-run model manager (Phase 8). */
   onOpenSetup: () => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
@@ -51,6 +53,8 @@ interface ChatMessage {
   /** Present when the reply is an approvable change (Features B/E). */
   proposal?: Proposal;
   proposalStatus?: ProposalStatus;
+  /** True when approving this proposal creates a file instead of editing one. */
+  newFile?: boolean;
   /** Small caption: which action produced this, and how long it took. */
   meta?: string;
 }
@@ -62,7 +66,31 @@ function extractCode(text: string): string | null {
   return null;
 }
 
-export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyProposal, onOpenSetup, onToast }: Props) {
+/**
+ * Last-resort filename detection inside a reply — for answers that name the
+ * file themselves ("// yamin.matrix", "This creates yamin.matrix").
+ */
+function suggestFileName(text: string): string | null {
+  return /\b([\w.-]+(?:\/[\w.-]+)*\.matrix)\b/.exec(text)?.[1] ?? null;
+}
+
+/**
+ * The .matrix file a turn is about.
+ *
+ * The prompt is the reliable source: asked to "write yamin.matrix with hello
+ * output" the model returns only the code block and never repeats the name, so
+ * looking at the reply alone offered "Apply as diff" for what is plainly a new
+ * file. The reply is still checked as a fallback, for answers that name a file
+ * themselves.
+ */
+function suggestNewFile(promptText: string, reply: string): string | null {
+  const wantsWrite = /\b(write|create|make|save|new file|add a file|generate)\b/i.test(promptText);
+  const named = /\b([\w.-]+(?:\/[\w.-]+)*\.matrix)\b/.exec(promptText)?.[1] ?? null;
+  if (wantsWrite && named) return named;
+  return suggestFileName(reply);
+}
+
+export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyProposal, onCreateFile, onOpenSetup, onToast }: Props) {
   const { state, dispatch } = useIde();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
@@ -238,6 +266,39 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     );
   };
 
+  /**
+   * Chat reply describing a NEW file → same gate, different destination.
+   * Validated as a whole program (empty baseline, so the parser judges the
+   * snippet as a file), then written by App on approval — never by the model.
+   */
+  const proposeNewFile = (index: number, name: string, code: string) => {
+    if (!ai || !state.ai.enabled) return;
+    setProposing(index);
+    ai.propose(
+      { text: '', path: name, regionStart: 0, regionEnd: 0, proposed: code },
+      {
+        onDone: (result) => {
+          setProposing(null);
+          if (!result.proposal) {
+            onToast('The bridge returned no proposal.', 'error');
+            return;
+          }
+          setMessages((prev) =>
+            prev.map((m, i) =>
+              i === index
+                ? { ...m, proposal: result.proposal ?? undefined, proposalStatus: 'pending', newFile: true }
+                : m
+            )
+          );
+        },
+        onError: (message) => {
+          setProposing(null);
+          onToast(message, 'error');
+        },
+      }
+    );
+  };
+
   // ------------------------------------------------- generate / refactor
   const runCodeTask = (kind: 'generate' | 'refactor', instruction: string) => {
     if (!ai || !state.ai.enabled || busy) return;
@@ -401,6 +462,17 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
   };
 
   const applyProposal = (index: number, proposal: Proposal) => {
+    // A "new file" proposal writes a path, it does not edit a buffer — routing
+    // it through onApplyProposal would look for a model that does not exist yet
+    // and silently fail.
+    if (messages[index]?.newFile) {
+      void onCreateFile(proposal.path, proposal.proposed).then((ok) => {
+        setMessages((prev) =>
+          prev.map((m, i) => (i === index ? { ...m, proposalStatus: ok ? 'applied' : 'rejected' } : m))
+        );
+      });
+      return;
+    }
     const ok = onApplyProposal(proposal);
     // By index, not by object identity: a token arriving between render and
     // click replaces the message objects, and an identity match would then
@@ -418,6 +490,8 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
 
   const chatModel = models.find((m) => m.task === 'chat');
   const codeModel = models.find((m) => m.task === 'completion');
+  /** The file currently open, so a reply about it uses Apply rather than Create. */
+  const activePath = onGetTarget()?.path ?? null;
   const phaseLabel =
     state.ai.phase === 'ready'
       ? `ready — ${state.ai.modelId ?? chatModel?.id ?? ''}`
@@ -463,7 +537,15 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                 Select code and use <strong>Refactor</strong>, describe a change and use <strong>Generate</strong>, or just ask.
               </div>
             )}
-            {messages.map((m, i) => (
+            {messages.map((m, i) => {
+              const code = extractCode(m.content);
+              // The prompt names the file more reliably than the reply does;
+              // a *different* .matrix file means "create", not "splice into
+              // whatever buffer happens to be open".
+              const promptText = i > 0 && messages[i - 1]?.role === 'user' ? messages[i - 1].content : '';
+              const named = code ? suggestNewFile(promptText, m.content) : null;
+              const asNewFile = Boolean(named && named !== activePath);
+              return (
               <div key={i} className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}>
                 {m.meta && <div className="aipane__msg-meta">{m.meta}</div>}
                 {m.proposal ? (
@@ -486,17 +568,27 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                 )}
                 {m.role === 'assistant' && !m.streaming && m.content && !m.proposal && (
                   <div className="aipane__msg-actions">
-                    {extractCode(m.content) && (
+                    {code && asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
-                        onClick={() => proposeChatCode(i, extractCode(m.content) as string)}
+                        onClick={() => proposeNewFile(i, named as string, code)}
+                        title={`Create ${named} with this code — the compiler checks it first, then the file is written only if you approve`}
+                      >
+                        {proposing === i ? 'Checking…' : `Create ${named}`}
+                      </button>
+                    )}
+                    {code && !asNewFile && (
+                      <button
+                        className="mini"
+                        disabled={proposing === i}
+                        onClick={() => proposeChatCode(i, code)}
                         title="Diff this code against the editor and check it with the compiler before applying (replaces the selection, or inserts at the cursor)"
                       >
                         {proposing === i ? 'Diffing…' : 'Apply as diff'}
                       </button>
                     )}
-                    <button className="mini" onClick={() => void navigator.clipboard.writeText(extractCode(m.content) ?? m.content)}>
+                    <button className="mini" onClick={() => void navigator.clipboard.writeText(code ?? m.content)}>
                       Copy
                     </button>
                     <button className="mini" onClick={() => insert(m.content)} title="Insert the code block at the cursor">
@@ -505,7 +597,8 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                   </div>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="aipane__actions">

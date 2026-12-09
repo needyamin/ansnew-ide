@@ -202,6 +202,35 @@ export function App() {
     [toast]
   );
 
+  /**
+   * Creates a file from an approved AI proposal (chat "Create <name>").
+   *
+   * The write happens here, after approval, never inside the model or the
+   * bridge: the model has no filesystem access at all. An existing path is
+   * refused rather than overwritten — silently replacing a file the user
+   * already had is the one outcome a "create" action must never produce.
+   */
+  const createFileFromAi = useCallback(
+    async (path: string, content: string): Promise<boolean> => {
+      try {
+        const exists = await api.readFile(path).then(() => true).catch(() => false);
+        if (exists) {
+          toast(`${path} already exists — open it and use "Apply as diff" instead.`, 'error');
+          return false;
+        }
+        await api.writeFile(path, content);
+        await openFile(path, path.split('/').pop() ?? path);
+        window.dispatchEvent(new Event('spid3r:fs-changed'));
+        toast(`Created ${path}`, 'success');
+        return true;
+      } catch (err) {
+        toast(`Could not create ${path}: ${(err as Error).message}`, 'error');
+        return false;
+      }
+    },
+    [openFile, toast]
+  );
+
   /** Closes a tab, prompting first if the buffer has unsaved edits. */
   const closeTabSafe = useCallback((path: string) => {
     const tab = stateRef.current.tabs.find((t) => t.path === path);
@@ -1159,6 +1188,7 @@ export function App() {
               onInsertCode={insertAtCursor}
               onGetTarget={getAiTarget}
               onApplyProposal={applyProposal}
+              onCreateFile={createFileFromAi}
               onDiagnose={diagnoseProblem}
               onOpenSetup={() => setSetupOpen(true)}
               onToast={toast}
