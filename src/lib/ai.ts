@@ -125,8 +125,28 @@ export class AiClient {
   private downloads = new Map<string, DownloadHandlers>();
   /** Watchdogs so a dropped socket cannot hang the pane forever (see send). */
   private watchdogs = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Ids the bridge has acknowledged — proof the frame actually arrived. */
+  private acked = new Set<string>();
+  /** The exact frame sent per id, so an undelivered request can be resent. */
+  private sent = new Map<string, Record<string, unknown>>();
+  /** Ids already resent once — a second delivery failure is reported, not retried. */
+  private retried = new Set<string>();
   private connected = false;
   private queue: Array<() => void> = [];
+
+  /**
+   * How long to wait for the bridge to acknowledge a request. It answers before
+   * any await, so this only expires when the frame never arrived (half-open
+   * socket, killed bridge). Deliberately short: the answer is "resend", not
+   * "keep waiting".
+   */
+  private static readonly DELIVERY_MS = 8000;
+  /**
+   * How long a request may be silent *after* delivery. Tokens reset this, so a
+   * slow 512-token answer is not killed halfway through — the old watchdog
+   * measured total time and would abort a long stream that was working fine.
+   */
+  private static readonly SILENCE_MS = 90000;
 
   connect(): void {
     if (this.ws) return;
@@ -163,6 +183,16 @@ export class AiClient {
           return;
         }
       }
+      if (msg.type === 'accepted') {
+        // Delivery proven: switch from the short delivery timer to the silence
+        // timer, which tokens keep resetting. Only tracked for requests that
+        // have a watchdog (downloads manage their own liveness).
+        if (this.watchdogs.has(String(msg.id))) {
+          this.acked.add(String(msg.id));
+          this.touch(String(msg.id));
+        }
+        return;
+      }
       if (msg.type === 'token' || msg.type === 'done' || msg.type === 'error') {
         // Downloads share the id space but not the frame shape: their `done`
         // carries bytes + a refreshed inventory, not generated text.
@@ -178,10 +208,15 @@ export class AiClient {
           return;
         }
         const handlers = this.pending.get(String(msg.id));
-        if (msg.type === 'token') handlers?.onToken?.(msg.data);
+        if (msg.type === 'token') {
+          // Progress is liveness: restart the silence timer.
+          this.touch(String(msg.id));
+          handlers?.onToken?.(msg.data);
+        }
         if (msg.type === 'done') {
           this.pending.delete(String(msg.id));
           this.disarmWatchdog(String(msg.id));
+          this.forget(String(msg.id));
           handlers?.onDone?.({
             text: msg.text ?? '',
             ttfbMs: msg.ttfbMs ?? null,
@@ -200,12 +235,20 @@ export class AiClient {
           });
         }
         if (msg.type === 'error') {
-          if (msg.id) this.pending.delete(String(msg.id));
+          if (msg.id) {
+            this.pending.delete(String(msg.id));
+            this.disarmWatchdog(String(msg.id));
+            this.forget(String(msg.id));
+          }
           handlers?.onError?.(msg.message);
         }
       }
     };
     ws.onclose = () => {
+      // A socket we already replaced (delivery retry) must not tear down the
+      // state of its successor — that is how a retried request got cancelled
+      // by the corpse of the connection it was retried on.
+      if (this.ws !== ws) return;
       this.connected = false;
       // Fail everything in flight so callers do not hang on a dead socket.
       for (const [, h] of this.pending) h.onError?.('AI connection closed');
@@ -214,6 +257,12 @@ export class AiClient {
       this.downloads.clear();
       for (const [, t] of this.watchdogs) clearTimeout(t);
       this.watchdogs.clear();
+      // Queued sends would otherwise wait forever for an `onopen` that belongs
+      // to a socket that is gone.
+      this.queue = [];
+      this.acked.clear();
+      this.sent.clear();
+      this.retried.clear();
       this.ws = null;
     };
     ws.onerror = () => {
@@ -226,30 +275,81 @@ export class AiClient {
     // restart, laptop sleep, a stale tab). Without this, every request after
     // a drop queued forever and the pane showed "…" with no response — found
     // live when a user's chat hung while the bridge reported zero requests.
+    // A socket that exists but is CLOSING/CLOSED counts as gone: queueing onto
+    // it is how a frame disappears without an error at either end.
+    if (this.ws && this.ws.readyState !== WebSocket.OPEN) this.dropSocket();
     if (!this.ws) this.connect();
     const doSend = () => this.ws?.send(JSON.stringify(msg));
     if (this.connected && this.ws?.readyState === WebSocket.OPEN) doSend();
     else this.queue.push(doSend);
   }
 
+  /** Abandons the current socket without letting its `onclose` clean up state. */
+  private dropSocket(): void {
+    const ws = this.ws;
+    this.ws = null;
+    this.connected = false;
+    this.queue = [];
+    try {
+      ws?.close();
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Clears the bookkeeping for a finished request. */
+  private forget(id: string): void {
+    this.acked.delete(id);
+    this.sent.delete(id);
+    this.retried.delete(id);
+  }
+
   /**
-   * Arms a watchdog for a generation-type request. Inference itself can take
-   * a while, but tokens stream continuously and model load is ~2 s — silence
-   * longer than this means the request never reached the bridge (dropped
-   * socket, dead bridge) and the caller must hear about it instead of waiting
-   * forever. Downloads are exempt: a multi-GB transfer legitimately silences.
+   * Arms a watchdog for a generation-type request.
+   *
+   * Two stages, because two different failures were being conflated:
+   *  - no `accepted` frame within DELIVERY_MS → the frame never arrived
+   *    (half-open socket, killed bridge). Rebuild the socket and resend once.
+   *  - delivered but silent for SILENCE_MS → the bridge took the request and
+   *    stopped answering. Report it; tokens reset this timer, so a long but
+   *    healthy stream is never aborted.
+   * Downloads are exempt from the silence stage: a multi-GB transfer
+   * legitimately goes quiet between progress frames.
    */
-  private armWatchdog(id: string, ms = 150000) {
+  private armWatchdog(id: string, ms = AiClient.DELIVERY_MS) {
+    this.disarmWatchdog(id);
     this.watchdogs.set(
       id,
-      setTimeout(() => {
-        const handlers = this.pending.get(id);
-        if (handlers) {
-          this.pending.delete(id);
-          handlers.onError?.('AI request timed out — no response from the bridge. Is it still running? (Check the console window, then try again.)');
-        }
-        this.watchdogs.delete(id);
-      }, ms)
+      setTimeout(() => this.onWatchdog(id), ms)
+    );
+  }
+
+  /** Restarts the timer after a frame proves the request is alive. */
+  private touch(id: string) {
+    if (!this.watchdogs.has(id)) return;
+    this.armWatchdog(id, AiClient.SILENCE_MS);
+  }
+
+  private onWatchdog(id: string) {
+    this.watchdogs.delete(id);
+    const handlers = this.pending.get(id);
+    if (!handlers) return;
+    const message = this.sent.get(id);
+    if (!this.acked.has(id) && message && !this.retried.has(id)) {
+      // Never delivered. A half-open socket looks OPEN to the page, so the
+      // only fix is to build a new one and put the same frame on it.
+      this.retried.add(id);
+      this.dropSocket();
+      this.armWatchdog(id);
+      this.send(message);
+      return;
+    }
+    this.pending.delete(id);
+    this.forget(id);
+    handlers.onError?.(
+      this.acked.has(id)
+        ? 'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'
+        : 'AI request timed out — the bridge is not reachable. Is it still running? (Check the console window, then try again.)'
     );
   }
 
@@ -264,8 +364,10 @@ export class AiClient {
   private request(type: string, payload: Record<string, unknown>, handlers: CompleteHandlers): { cancel: () => void } {
     const id = String(this.nextId++);
     this.pending.set(id, handlers);
+    const message = { type, id, ...payload };
+    this.sent.set(id, message);
     this.armWatchdog(id);
-    this.send({ type, id, ...payload });
+    this.send(message);
     return { cancel: () => this.cancel(id) };
   }
 
@@ -353,7 +455,9 @@ export class AiClient {
         onError: (message) => reject(new Error(message)),
       });
       this.armWatchdog(id);
-      this.send({ type: 'verify', id, modelId });
+      const message = { type: 'verify', id, modelId };
+      this.sent.set(id, message);
+      this.send(message);
     });
   }
 
@@ -484,6 +588,7 @@ export class AiClient {
   cancel(id: string): void {
     this.pending.delete(id);
     this.disarmWatchdog(id);
+    this.forget(id);
     this.send({ type: 'cancel', id });
   }
 
@@ -506,7 +611,9 @@ export class AiClient {
         onError: (message) => reject(new Error(message)),
       });
       this.armWatchdog(id);
-      this.send({ type: 'complete', id, task: 'completion', ...request });
+      const message = { type: 'complete', id, task: 'completion', ...request };
+      this.sent.set(id, message);
+      this.send(message);
     });
   }
 
@@ -526,5 +633,9 @@ export class AiClient {
     this.connected = false;
     this.pending.clear();
     this.downloads.clear();
+    this.acked.clear();
+    this.sent.clear();
+    this.retried.clear();
+    this.queue = [];
   }
 }

@@ -82,6 +82,18 @@ const MAX_REGION_CHARS = 6000;
  */
 const STRUCTURAL_PHASES = new Set(['lexer', 'parser']);
 
+/**
+ * Request types that get an immediate `accepted` frame.
+ *
+ * A WebSocket can be half-open: the page still believes it is OPEN, the bridge
+ * process is gone, and a `send()` disappears with no error at either end. The
+ * client cannot distinguish that from "the model is thinking", so it waited for
+ * its watchdog. Acknowledging on arrival — before any await — makes delivery
+ * provable, and the client can rebuild the socket and resend instead of
+ * reporting a timeout 150 s later.
+ */
+const ACKED_TYPES = new Set(['complete', 'chat', 'generate', 'refactor', 'explain', 'diagnose', 'propose', 'download', 'verify']);
+
 let validateCounter = 0;
 
 /**
@@ -241,6 +253,11 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       msg = JSON.parse(raw.toString());
     } catch {
       return;
+    }
+
+    // Prove receipt before doing any work (see ACKED_TYPES).
+    if (msg.id != null && ACKED_TYPES.has(String(msg.type))) {
+      send({ type: 'accepted', id: String(msg.id) });
     }
 
     switch (msg.type) {
