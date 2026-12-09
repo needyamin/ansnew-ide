@@ -1003,6 +1003,12 @@ export function AIPane({
                       isNewFile={Boolean(m.newFile)}
                       onApprove={(p) => applyProposal(i, p)}
                       onReject={() => rejectProposal(i)}
+                      onFix={(p) =>
+                        sendChat(
+                          `The Spid3r compiler rejected this code with: ${p.invalidReason ?? 'it does not compile'}. ` +
+                            `Return the corrected code as one matrix code block, and nothing else.\n\n\`\`\`matrix\n${p.proposed}\n\`\`\``
+                        )
+                      }
                     />
                   </>
                 ) : m.role === 'assistant' ? (

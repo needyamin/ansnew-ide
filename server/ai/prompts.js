@@ -61,6 +61,7 @@ export function chatSystemPreamble() {
     'If naming a file for the code block, put `// file: filename.matrix` as the first line inside the block.',
     'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.matrix`).',
     'When you do write code, use real Spid3r syntax; console output is println(value);',
+    'String literals use double quotes, open and close on the SAME line — `"Hello, world!"` is valid; `\'Hello\'` (single quotes) and a quote left open across lines are lexer errors.',
     'A runnable Spid3r program is `fn main() { … return 0; }`; a top-level statement on its own is not a program.',
     'Never invent standard-library functions.',
   ].join(' ');
@@ -128,6 +129,7 @@ export function codeSystemPreamble(primer) {
     'Reply with exactly ONE fenced code block containing the complete replacement for the region.',
     'No explanation, no diff, no line numbers, no markdown outside the block.',
     'The replacement must be valid Spid3r on its own and must keep the surrounding code compiling.',
+    'String literals use double quotes, open and close on the SAME line — single quotes or a quote left open across lines are lexer errors.',
     primer ? `\n${primer}` : '',
   ]
     .filter(Boolean)

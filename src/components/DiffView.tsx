@@ -20,12 +20,17 @@ interface Props {
   isNewFile?: boolean;
   onApprove: (proposal: Proposal) => void;
   onReject: () => void;
+  /** One-click repair for a compiler-rejected proposal: routes the diagnostic
+   *  and the rejected code back through the chat, where the result is checked
+   *  again before anything can be applied. */
+  onFix?: (proposal: Proposal) => void;
 }
 
-export function DiffView({ proposal, status, isNewFile = false, onApprove, onReject }: Props) {
+export function DiffView({ proposal, status, isNewFile = false, onApprove, onReject, onFix }: Props) {
   const lines = useMemo(() => parseDiff(proposal.diff), [proposal.diff]);
   const hasCode = proposal.proposed.trim().length > 0;
   const canApply = status === 'pending' && proposal.valid && hasCode;
+  const canFix = status === 'pending' && !proposal.valid && hasCode && Boolean(onFix);
 
   return (
     <div className="diff" data-testid="ai-diff">
@@ -85,6 +90,15 @@ export function DiffView({ proposal, status, isNewFile = false, onApprove, onRej
             <button className="mini" onClick={onReject}>
               Reject
             </button>
+            {canFix && (
+              <button
+                className="mini"
+                onClick={() => onFix!(proposal)}
+                title="Send the compiler diagnostic and this code back to the model; the fixed result is checked again before anything is applied"
+              >
+                Fix with AI
+              </button>
+            )}
             <span className="diff__note">
               {isNewFile
                 ? `Creates ${proposal.path} on disk and opens it in the editor.`
