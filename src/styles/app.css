@@ -2334,3 +2334,15 @@ kbd {
     box-shadow: -8px 0 24px rgba(0, 0, 0, 0.25);
   }
 }
+
+/* Model picker in the composer row (VS Code Copilot placement). */
+.aipane__actions .aipane__model-select {
+  max-width: 200px;
+  margin-right: auto;
+}
+
+/* Model picker in the composer row (VS Code Copilot placement). */
+.aipane__actions .aipane__model-select {
+  max-width: 200px;
+  margin-right: auto;
+}

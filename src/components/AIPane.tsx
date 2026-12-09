@@ -918,27 +918,6 @@ export function AIPane({
           </button>
         ) : null}
         <div style={{ flex: 1 }} />
-        {chatCandidates.length > 1 && (
-          <select
-            className="mini aipane__model-select"
-            value={preferred ?? ''}
-            disabled={switching || busy}
-            onChange={(e) => switchModel(e.target.value)}
-            title="Chat model and engine (completion/FIM always runs on the dedicated code model)"
-            aria-label="Chat model"
-          >
-            {chatCandidates.map((m) => {
-              const usable = m.usable !== false && m.present;
-              const tag = m.backend === 'colibri' ? 'colibri' : 'llama';
-              return (
-                <option key={m.id} value={m.id} disabled={!usable}>
-                  {m.id} · {tag}
-                  {usable ? '' : m.backend === 'colibri' && m.present ? ' · needs import' : ' · not downloaded'}
-                </option>
-              );
-            })}
-          </select>
-        )}
         <button
           className={`iconbtn${state.ai.projectContext ? ' iconbtn--active' : ''}`}
           onClick={() => dispatch({ type: 'toggleAiProjectContext' })}
@@ -1152,6 +1131,34 @@ export function AIPane({
               )}
             </div>
             <div className="aipane__actions">
+              {/* The model picker lives in the composer row, like VS Code's
+                  Copilot model dropdown — and renders even before the model
+                  list arrives, so its place is always discoverable. */}
+              {chatCandidates.length > 0 ? (
+                <select
+                  className="mini aipane__model-select"
+                  value={preferred ?? ''}
+                  disabled={switching || busy}
+                  onChange={(e) => switchModel(e.target.value)}
+                  title="Chat model and engine (completion/FIM always runs on the dedicated code model)"
+                  aria-label="Chat model"
+                >
+                  {chatCandidates.map((m) => {
+                    const usable = m.usable !== false && m.present;
+                    const tag = m.backend === 'colibri' ? 'colibri' : 'llama';
+                    return (
+                      <option key={m.id} value={m.id} disabled={!usable}>
+                        {m.id} · {tag}
+                        {usable ? '' : m.backend === 'colibri' && m.present ? ' · needs import' : ' · not downloaded'}
+                      </option>
+                    );
+                  })}
+                </select>
+              ) : (
+                <select className="mini aipane__model-select" disabled aria-label="Chat model">
+                  <option>{state.ai.phase === 'error' ? 'AI offline' : 'loading models…'}</option>
+                </select>
+              )}
               <button
                 className="mini"
                 disabled={busy}
