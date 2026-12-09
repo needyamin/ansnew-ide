@@ -18,7 +18,9 @@ const MAX_CELLS = 4_000_000;
 
 /** CRLF is normalised so a Windows buffer and a model reply compare cleanly. */
 function splitLines(text) {
-  return String(text ?? '').replace(/\r\n/g, '\n').split('\n');
+  const s = String(text ?? '');
+  if (s === '') return [];
+  return s.replace(/\r\n/g, '\n').split('\n');
 }
 
 /**

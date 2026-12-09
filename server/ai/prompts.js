@@ -155,7 +155,11 @@ function regionUserMessage({ instruction, path, code, project, extra }) {
   parts.push(`TASK: ${instruction}`);
   if (project) parts.push(`PROJECT FILES (real, compiling):\n${project}`);
   if (extra) parts.push(extra);
-  parts.push(`REPLACE THIS REGION (return the whole region, not just the changed lines):\n\`\`\`\n${code}\n\`\`\``);
+  if (!String(code ?? '').trim()) {
+    parts.push('CREATE CODE FOR THIS EMPTY REGION/FILE (return the complete Spid3r code):');
+  } else {
+    parts.push(`REPLACE THIS REGION (return the whole region, not just the changed lines):\n\`\`\`\n${code}\n\`\`\``);
+  }
   return parts.join('\n\n');
 }
 

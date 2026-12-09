@@ -84,6 +84,7 @@ export interface CompleteHandlers {
   onToken?: (delta: string) => void;
   onDone?: (result: CompletionResult) => void;
   onError?: (message: string) => void;
+  onCancelled?: () => void;
 }
 
 export interface ProjectFile {
@@ -176,10 +177,20 @@ export class AiClient {
         return;
       }
       if (msg.type === 'cancelled') {
-        const dl = this.downloads.get(String(msg.id));
+        const id = String(msg.id);
+        const dl = this.downloads.get(id);
         if (dl) {
-          this.downloads.delete(String(msg.id));
+          this.downloads.delete(id);
           dl.onCancelled?.();
+          return;
+        }
+        const handlers = this.pending.get(id);
+        if (handlers) {
+          this.pending.delete(id);
+          this.disarmWatchdog(id);
+          this.forget(id);
+          if (handlers.onCancelled) handlers.onCancelled();
+          else handlers.onError?.('AI request was cancelled');
           return;
         }
       }
@@ -277,7 +288,9 @@ export class AiClient {
     // live when a user's chat hung while the bridge reported zero requests.
     // A socket that exists but is CLOSING/CLOSED counts as gone: queueing onto
     // it is how a frame disappears without an error at either end.
-    if (this.ws && this.ws.readyState !== WebSocket.OPEN) this.dropSocket();
+    if (this.ws && (this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED)) {
+      this.dropSocket();
+    }
     if (!this.ws) this.connect();
     const doSend = () => this.ws?.send(JSON.stringify(msg));
     if (this.connected && this.ws?.readyState === WebSocket.OPEN) doSend();
@@ -344,10 +357,11 @@ export class AiClient {
       this.send(message);
       return;
     }
+    const wasAcked = this.acked.has(id);
     this.pending.delete(id);
     this.forget(id);
     handlers.onError?.(
-      this.acked.has(id)
+      wasAcked
         ? 'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'
         : 'AI request timed out — the bridge is not reachable. Is it still running? (Check the console window, then try again.)'
     );
@@ -609,6 +623,7 @@ export class AiClient {
       this.pending.set(id, {
         onDone: (result) => resolve(result),
         onError: (message) => reject(new Error(message)),
+        onCancelled: () => resolve({ text: '', ttfbMs: null, totalMs: 0, valid: false }),
       });
       this.armWatchdog(id);
       const message = { type: 'complete', id, task: 'completion', ...request };

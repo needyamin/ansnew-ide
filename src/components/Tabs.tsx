@@ -76,50 +76,51 @@ export function Tabs({ onActivate, onClose, onRun, onStop, onDebug, onBuild, onB
 
   return (
     <div className="tabbar">
-      {state.tabs.map((tab) => (
-        <div
-          key={tab.path}
-          className={`tab${state.activePath === tab.path ? ' tab--active' : ''}`}
-          onClick={() => onActivate(tab.path)}
-          onAuxClick={(e) => {
-            if (e.button === 1) {
-              e.preventDefault();
-              onClose(tab.path);
-            }
-          }}
-          title={tab.path}
-        >
-          <span style={{ color: 'var(--fg-tertiary)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
-            <IconFileCode size={13} />
-          </span>
-          <span className="tab__name">{tab.name}</span>
-          {isDirty(tab) ? (
-            <button
-              className="tab__close"
-              onClick={(e) => {
-                e.stopPropagation();
+      <div className="tabbar__tabs">
+        {state.tabs.map((tab) => (
+          <div
+            key={tab.path}
+            className={`tab${state.activePath === tab.path ? ' tab--active' : ''}`}
+            onClick={() => onActivate(tab.path)}
+            onAuxClick={(e) => {
+              if (e.button === 1) {
+                e.preventDefault();
                 onClose(tab.path);
-              }}
-              title="Close (unsaved)"
-            >
-              <span className="tab__dot" />
-            </button>
-          ) : (
-            <button
-              className="tab__close"
-              onClick={(e) => {
-                e.stopPropagation();
-                onClose(tab.path);
-              }}
-              title="Close"
-            >
-              <IconClose size={11} />
-            </button>
-          )}
-        </div>
-      ))}
-
-      <div className="tabbar__spacer" />
+              }
+            }}
+            title={tab.path}
+          >
+            <span style={{ color: 'var(--fg-tertiary)', display: 'grid', placeItems: 'center', flexShrink: 0 }}>
+              <IconFileCode size={13} />
+            </span>
+            <span className="tab__name">{tab.name}</span>
+            {isDirty(tab) ? (
+              <button
+                className="tab__close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(tab.path);
+                }}
+                title="Close (unsaved)"
+              >
+                <span className="tab__dot" />
+              </button>
+            ) : (
+              <button
+                className="tab__close"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onClose(tab.path);
+                }}
+                title="Close"
+              >
+                <IconClose size={11} />
+              </button>
+            )}
+          </div>
+        ))}
+        <div className="tabbar__spacer" />
+      </div>
 
       <div className="tabbar__tools">
         <div className="runtoolbar">
@@ -134,13 +135,13 @@ export function Tabs({ onActivate, onClose, onRun, onStop, onDebug, onBuild, onB
             </button>
           )}
           <button className="btn btn--outline" onClick={onDebug} disabled={!state.activePath} title="Debug (DAP)">
-            <IconBug size={12} /> Debug
+            <IconBug size={12} /> <span className="btn__label">Debug</span>
           </button>
           <button className="btn" onClick={onBuild} disabled={!state.activePath} title="Build native executable (LLVM AOT)">
-            <IconHammer size={12} /> Build
+            <IconHammer size={12} /> <span className="btn__label">Build</span>
           </button>
           <button className="btn" onClick={onBundle} disabled={!state.activePath} title="Bundle to WebAssembly">
-            <IconPackage size={12} /> WASM
+            <IconPackage size={12} /> <span className="btn__label">WASM</span>
           </button>
           <button className="iconbtn" onClick={onTogglePanel} title="Toggle panel (Ctrl+J)">
             <IconPanel size={14} />

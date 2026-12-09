@@ -215,7 +215,14 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
       </div>
 
       {menu && (
-        <div className="ctxmenu" style={{ left: menu.x, top: menu.y }} onClick={(e) => e.stopPropagation()}>
+        <div
+          className="ctxmenu"
+          style={{
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 190)),
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 180)),
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
           <button className="ctxmenu__item" onClick={() => { createFile(menuParent); setMenu(null); }}>
             New File
           </button>

@@ -12,6 +12,7 @@ export default defineConfig({
       '/dap': { target: 'ws://127.0.0.1:5178', ws: true },
       '/exec': { target: 'ws://127.0.0.1:5178', ws: true },
       '/term': { target: 'ws://127.0.0.1:5178', ws: true },
+      '/ai': { target: 'ws://127.0.0.1:5178', ws: true },
     },
   },
   worker: { format: 'es' },

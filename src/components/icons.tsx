@@ -196,6 +196,32 @@ export const IconLogo = ({ size = 18 }: Props) => (
   </svg>
 );
 
+export const IconSidebar = ({ size = 14 }: Props) => (
+  <svg {...base(size)}>
+    <rect x="1.8" y="2.8" width="12.4" height="10.4" rx="1" />
+    <path d="M5.8 2.8v10.4" />
+  </svg>
+);
+
+export const IconMaximize = ({ size = 13 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9.2 6.8M2.5 13.5l4.3-4.3" />
+  </svg>
+);
+
+export const IconRestore = ({ size = 13 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M13.5 6.5h-4v-4M2.5 9.5h4v4M9.5 6.5 13.5 2.5M6.5 9.5l-4 4" />
+  </svg>
+);
+
+export const IconSend = ({ size = 13 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M13.8 8 2.4 2.8l2.4 5.2-2.4 5.2z" />
+    <path d="M4.8 8h5.2" />
+  </svg>
+);
+
 export const IconBigLogo = ({ size = 68 }: Props) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <path

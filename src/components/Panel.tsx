@@ -6,7 +6,7 @@ import { useIde, type PanelTab } from '../state/ide';
 import { wsUrl, type Diagnostic } from '../lib/api';
 import { AiClient, type Proposal } from '../lib/ai';
 import { AIPane } from './AIPane';
-import { IconError, IconInfo, IconWarning, IconClose } from './icons';
+import { IconError, IconInfo, IconWarning, IconClose, IconMaximize, IconRestore } from './icons';
 
 interface Props {
   onOpenFile: (path: string, name: string) => void;
@@ -30,6 +30,11 @@ interface Props {
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
+function clampPanelHeight(wanted: number): number {
+  const max = Math.max(120, window.innerHeight - 220);
+  return Math.max(100, Math.min(max, wanted));
+}
+
 export function Panel({
   onOpenFile,
   onClose,
@@ -44,7 +49,10 @@ export function Panel({
   onToast,
 }: Props) {
   const { state, dispatch } = useIde();
-  const [height, setHeight] = useState(232);
+  const [height, setHeight] = useState(() => clampPanelHeight(232));
+  const [maximized, setMaximized] = useState(false);
+  const preMaxHeightRef = useRef(232);
+  const aiSizedRef = useRef(false);
   const draggingRef = useRef(false);
 
   const allDiagnostics = Object.entries(state.diagnostics).flatMap(([path, list]) =>
@@ -54,30 +62,60 @@ export function Panel({
   const warnCount = allDiagnostics.filter((d) => d.severity === 'warning').length;
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    const onMove = (e: PointerEvent) => {
       if (!draggingRef.current) return;
       const next = window.innerHeight - e.clientY - 24;
-      setHeight(Math.max(100, Math.min(window.innerHeight - 220, next)));
+      setMaximized(false);
+      setHeight(clampPanelHeight(next));
     };
     const onUp = () => {
       draggingRef.current = false;
       document.body.style.cursor = '';
     };
+    const onWindowResize = () => {
+      setHeight((h) => (maximized ? clampPanelHeight(window.innerHeight - 220) : clampPanelHeight(h)));
+    };
     // The AI pane asks for room when it has a diff to show. Without this the
     // approval card opens below the fold of a 232 px panel and reads as empty.
     const onRequestHeight = (e: Event) => {
       const wanted = Number((e as CustomEvent).detail?.height) || 420;
-      setHeight(Math.max(100, Math.min(window.innerHeight - 220, wanted)));
+      setMaximized(false);
+      setHeight(clampPanelHeight(wanted));
     };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', onWindowResize);
     window.addEventListener('spid3r:panelheight', onRequestHeight as EventListener);
     return () => {
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('resize', onWindowResize);
       window.removeEventListener('spid3r:panelheight', onRequestHeight as EventListener);
     };
-  }, []);
+  }, [maximized]);
+
+  // Give AI Chat enough vertical room on first open so messages aren't cramped.
+  useEffect(() => {
+    if (state.panelTab === 'ai' && state.panelVisible && !aiSizedRef.current) {
+      aiSizedRef.current = true;
+      if (window.innerHeight >= 680) {
+        setHeight((h) => (h < 300 ? clampPanelHeight(320) : h));
+      }
+    }
+  }, [state.panelTab, state.panelVisible]);
+
+  const toggleMaximize = () => {
+    if (maximized) {
+      setMaximized(false);
+      setHeight(clampPanelHeight(preMaxHeightRef.current));
+    } else {
+      preMaxHeightRef.current = height;
+      setMaximized(true);
+      setHeight(clampPanelHeight(window.innerHeight - 220));
+    }
+  };
 
   // The panel is hidden with CSS rather than unmounted: unmounting the terminal
   // would close its socket, and the bridge would kill the shell along with any
@@ -97,28 +135,39 @@ export function Panel({
     <div className="panel" style={{ height, display: hidden ? 'none' : undefined }}>
       <div
         className="panel__resizer"
-        onMouseDown={() => {
+        onPointerDown={(e) => {
+          e.preventDefault();
           draggingRef.current = true;
           document.body.style.cursor = 'ns-resize';
         }}
       />
       <div className="panel__header">
-        {tabs.map((t) => (
+        <div className="panel__tabs">
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              className={`panel__tab${state.panelTab === t.id ? ' panel__tab--active' : ''}`}
+              onClick={() => dispatch({ type: 'setPanelTab', tab: t.id })}
+            >
+              {t.label}
+              {t.count !== undefined && t.count > 0 && (
+                <span className={`panel__count ${t.countClass || ''}`}>{t.count}</span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div className="panel__actions">
           <button
-            key={t.id}
-            className={`panel__tab${state.panelTab === t.id ? ' panel__tab--active' : ''}`}
-            onClick={() => dispatch({ type: 'setPanelTab', tab: t.id })}
+            className="iconbtn"
+            onClick={toggleMaximize}
+            title={maximized ? 'Restore panel size' : 'Maximize panel'}
           >
-            {t.label}
-            {t.count !== undefined && t.count > 0 && (
-              <span className={`panel__count ${t.countClass || ''}`}>{t.count}</span>
-            )}
+            {maximized ? <IconRestore size={12} /> : <IconMaximize size={12} />}
           </button>
-        ))}
-        <div style={{ flex: 1 }} />
-        <button className="iconbtn" onClick={onClose} title="Close panel">
-          <IconClose size={12} />
-        </button>
+          <button className="iconbtn" onClick={onClose} title="Close panel">
+            <IconClose size={12} />
+          </button>
+        </div>
       </div>
 
       <div className="panel__body">
@@ -137,7 +186,8 @@ export function Panel({
           />
         )}
         {state.panelTab === 'output' && <Output />}
-        {state.panelTab === 'ai' && (
+        {/* Kept mounted for its whole lifetime so switching tabs or running code preserves chat history & streams. */}
+        <div style={{ display: state.panelTab === 'ai' ? 'block' : 'none', height: '100%' }}>
           <AIPane
             ai={ai}
             onGetSelection={onGetSelection}
@@ -148,7 +198,7 @@ export function Panel({
             onOpenSetup={onOpenSetup}
             onToast={onToast}
           />
-        )}
+        </div>
         {/* Kept mounted for its whole lifetime; only its visibility changes. */}
         <div style={{ display: state.panelTab === 'terminal' ? 'block' : 'none', height: '100%' }}>
           <TerminalPane />

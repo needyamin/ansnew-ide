@@ -210,10 +210,17 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     return { ok: true, attributed: false, diagnostic: null };
   }
 
+  /** Clamps a numeric offset into [0, max], falling back when missing/NaN. */
+  function clampOffset(raw, fallback, max) {
+    if (raw === undefined || raw === null || raw === '') return fallback;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(n, max)) : fallback;
+  }
+
   /** Clamps a client-supplied region to the buffer it refers to. */
   function regionOf(text, startRaw, endRaw) {
-    const s = Math.max(0, Math.min(Number(startRaw ?? 0) || 0, text.length));
-    const e = Math.max(s, Math.min(Number(endRaw ?? text.length) || text.length, text.length));
+    const s = clampOffset(startRaw, 0, text.length);
+    const e = Math.max(s, clampOffset(endRaw, text.length, text.length));
     return { start: s, end: e, original: text.slice(s, e) };
   }
 
@@ -373,7 +380,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           // preamble must still lead it: previously any supplied `messages`
           // replaced the whole array, so a multi-turn chat lost its grounding
           // and answered as a bare model.
-          const supplied = Array.isArray(msg.messages) ? msg.messages.filter((m) => m && m.role && m.content != null) : [];
+          const supplied = Array.isArray(msg.messages) ? sanitizeChatMessages(msg.messages) : [];
           // Ground the turn in what the user is looking at. The preamble stays
           // first and byte-stable so llama-server's prefix cache still hits on
           // the part that never changes; the context follows it.
@@ -420,8 +427,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         const id = String(msg.id ?? '');
         try {
           const text = String(msg.text ?? '');
-          const start = Math.max(0, Math.min(Number(msg.regionStart) || 0, text.length));
-          const end = Math.max(start, Math.min(Number(msg.regionEnd) ?? start, text.length));
+          const start = clampOffset(msg.regionStart, 0, text.length);
+          const end = Math.max(start, clampOffset(msg.regionEnd, start, text.length));
           const proposed = String(msg.proposed ?? '');
           if (!proposed.trim()) throw new Error('nothing to apply — the reply contained no code');
           if (proposed.length > MAX_REGION_CHARS) {
@@ -535,9 +542,16 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         try {
           const cfg = getConfig();
           const text = String(msg.text ?? '');
-          if (!text) throw new Error('generate/refactor needs the current buffer text');
+          const instruction = String(msg.instruction ?? '').trim();
           const region = regionOf(text, msg.regionStart, msg.regionEnd);
-          if (!region.original.trim()) throw new Error('the target region is empty — select some code first');
+          if (msg.type === 'refactor') {
+            if (!text) throw new Error('refactor needs the current buffer text');
+            if (!region.original.trim()) throw new Error('the target region is empty — select some code first');
+          } else {
+            if (!region.original.trim() && !instruction) {
+              throw new Error('describe what to generate, or select some code first');
+            }
+          }
           if (region.original.length > MAX_REGION_CHARS) {
             throw new Error(
               `the target region is ${region.original.length} chars; select a block under ${MAX_REGION_CHARS} so the model can return it intact`
@@ -550,14 +564,14 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           const messages =
             msg.type === 'generate'
               ? buildGenerateMessages({
-                  instruction: String(msg.instruction ?? 'Implement the missing code.'),
+                  instruction: instruction || 'Implement the missing code.',
                   path: msg.path,
                   code: region.original,
                   project,
                   primer,
                 })
               : buildRefactorMessages({
-                  instruction: msg.instruction ? String(msg.instruction) : '',
+                  instruction,
                   path: msg.path,
                   code: region.original,
                   project,
@@ -621,10 +635,18 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       }
 
       case 'explain':
-      case 'diagnose': {        const id = String(msg.id ?? '');
+      case 'diagnose': {
+        const id = String(msg.id ?? '');
         try {
           const cfg = getConfig();
-          const text = String(msg.text ?? '');
+          let text = String(msg.text ?? '');
+          if (!text && msg.path) {
+            try {
+              text = fs.readFileSync(resolveWorkspaceFile(msg.path), 'utf8');
+            } catch {
+              /* optional fallback when file is not open in a tab */
+            }
+          }
           const primer = await languagePrimer();
           const project = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
 
@@ -688,6 +710,28 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         send({ type: 'error', message: `unknown message type: ${String(msg.type)}` });
     }
   });
+}
+
+/**
+ * Normalises client-supplied chat history so roles strictly alternate
+ * user → assistant → user → … (required by Gemma/Jinja chat templates).
+ */
+export function sanitizeChatMessages(supplied) {
+  const out = [];
+  for (const m of supplied) {
+    if (!m || typeof m.role !== 'string' || m.content == null) continue;
+    const role = m.role === 'assistant' ? 'assistant' : m.role === 'user' ? 'user' : null;
+    if (!role) continue;
+    const content = String(m.content).trim();
+    if (!content) continue;
+    if (out.length === 0 && role !== 'user') continue;
+    if (out.length > 0 && out[out.length - 1].role === role) {
+      out[out.length - 1] = { role, content: `${out[out.length - 1].content}\n\n${content}` };
+    } else {
+      out.push({ role, content });
+    }
+  }
+  return out;
 }
 
 /** Convenience for the REST surface. */

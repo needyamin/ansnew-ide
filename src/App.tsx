@@ -12,6 +12,7 @@ import {
   IconOutline,
   IconSearch,
   IconRefresh,
+  IconSidebar,
 } from './components/icons';
 import { IdeContext, initialState, reducer, type SidebarView } from './state/ide';
 import { setupMonaco, applyTheme } from './lib/monaco-setup';
@@ -46,6 +47,11 @@ export function App() {
   const [booted, setBooted] = useState(false);
   /** First-run model manager (Phase 8). */
   const [setupOpen, setSetupOpen] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(248);
+  const [isNarrow, setIsNarrow] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
+  );
+  const sidebarDragRef = useRef(false);
 
   const lspRef = useRef<LspClient | null>(null);
   const aiRef = useRef<AiClient | null>(null);
@@ -73,6 +79,44 @@ export function App() {
   /** Forwards edited text to the language server (debounced inside the client). */
   const handleContentChange = useCallback((path: string, value: string) => {
     lspRef.current?.changeDocument(pathToUri(path), value);
+  }, []);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 860px)');
+    if (mq.matches) dispatch({ type: 'setSidebarVisible', visible: false });
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsNarrow(e.matches);
+      if (e.matches) dispatch({ type: 'setSidebarVisible', visible: false });
+    };
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      if (!sidebarDragRef.current) return;
+      const activityW = window.innerWidth <= 600 ? 40 : 48;
+      const max = Math.max(180, Math.min(480, window.innerWidth - 220));
+      setSidebarWidth(Math.max(160, Math.min(max, e.clientX - activityW)));
+    };
+    const onUp = () => {
+      sidebarDragRef.current = false;
+      document.body.style.cursor = '';
+    };
+    const onResize = () => {
+      const max = Math.max(180, Math.min(480, window.innerWidth - 220));
+      setSidebarWidth((w) => Math.max(160, Math.min(max, w)));
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('resize', onResize);
+    };
   }, []);
 
   // ------------------------------------------------------------ boot
@@ -186,6 +230,9 @@ export function App() {
       const existing = stateRef.current.tabs.find((t) => t.path === path);
       if (existing) {
         dispatch({ type: 'activateTab', path });
+        if (window.matchMedia('(max-width: 860px)').matches) {
+          dispatch({ type: 'setSidebarVisible', visible: false });
+        }
         return;
       }
       try {
@@ -195,6 +242,9 @@ export function App() {
           tab: { path, name, content: res.content, savedContent: res.content, language: 'spid3r' },
         });
         lspRef.current?.openDocument(pathToUri(path), res.content);
+        if (window.matchMedia('(max-width: 860px)').matches) {
+          dispatch({ type: 'setSidebarVisible', visible: false });
+        }
       } catch (err) {
         toast(`Could not open ${name}: ${(err as Error).message}`, 'error');
       }
@@ -748,21 +798,21 @@ export function App() {
    */
   const applyProposal = useCallback((proposal: Proposal): boolean => {
     const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(proposal.path));
-    const editors = monaco.editor.getEditors();
-    const editor = editors.find((e) => e.getModel() === model);
-    if (!model || !editor) return false;
+    if (!model) return false;
     const current = model.getValue();
     if (current.slice(proposal.regionStart, proposal.regionEnd) !== proposal.original) return false;
     const start = model.getPositionAt(proposal.regionStart);
     const end = model.getPositionAt(proposal.regionEnd);
-    editor.executeEdits('spid3r-ai', [
-      {
-        range: new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column),
-        text: proposal.proposed,
-        forceMoveMarkers: true,
-      },
-    ]);
-    editor.focus();
+    const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
+    const editors = monaco.editor.getEditors();
+    const editor = editors.find((e) => e.getModel() === model);
+    if (editor) {
+      editor.executeEdits('spid3r-ai', [{ range, text: proposal.proposed, forceMoveMarkers: true }]);
+      editor.focus();
+    } else {
+      model.pushEditOperations([], [{ range, text: proposal.proposed }], () => null);
+      dispatch({ type: 'activateTab', path: proposal.path });
+    }
     return true;
   }, []);
 
@@ -1054,9 +1104,16 @@ export function App() {
     <IdeContext.Provider value={ctx}>
       <div className="shell">
         <div className="titlebar">
+          <button
+            className="iconbtn titlebar__sidebar-btn"
+            title="Toggle sidebar (Ctrl+B)"
+            onClick={() => dispatch({ type: 'toggleSidebar' })}
+          >
+            <IconSidebar size={14} />
+          </button>
           <div className="titlebar__brand">
             <IconLogo size={16} />
-            SPID3R STUDIO
+            <span className="titlebar__brand-text">SPID3R STUDIO</span>
           </div>
           <div className="titlebar__menu">
             <button onClick={() => setPalette('commands')}>Go</button>
@@ -1085,20 +1142,51 @@ export function App() {
 
         <div className="shell__body">
           <div className="activitybar">
-            <ActivityButton view="explorer" current={state.sidebarView} onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })} title="Explorer (Ctrl+Shift+E)">
+            <ActivityButton
+              view="explorer"
+              current={state.sidebarView}
+              sidebarVisible={state.sidebarVisible}
+              onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
+              onToggle={() => dispatch({ type: 'toggleSidebar' })}
+              title="Explorer (Ctrl+Shift+E)"
+            >
               <IconFiles size={19} />
             </ActivityButton>
-            <ActivityButton view="outline" current={state.sidebarView} onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })} title="Outline">
+            <ActivityButton
+              view="outline"
+              current={state.sidebarView}
+              sidebarVisible={state.sidebarVisible}
+              onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
+              onToggle={() => dispatch({ type: 'toggleSidebar' })}
+              title="Outline"
+            >
               <IconOutline size={19} />
             </ActivityButton>
-            <ActivityButton view="search" current={state.sidebarView} onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })} title="Quick open (Ctrl+P)">
+            <ActivityButton
+              view="search"
+              current={state.sidebarView}
+              sidebarVisible={state.sidebarVisible}
+              onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
+              onToggle={() => dispatch({ type: 'toggleSidebar' })}
+              title="Quick open (Ctrl+P)"
+            >
               <IconSearch size={19} />
             </ActivityButton>
             <div className="activitybar__spacer" />
           </div>
 
+          {state.sidebarVisible && isNarrow && (
+            <div
+              className="sidebar-backdrop"
+              onClick={() => dispatch({ type: 'setSidebarVisible', visible: false })}
+            />
+          )}
+
           {state.sidebarVisible && (
-            <div className="sidebar">
+            <div
+              className={`sidebar${isNarrow ? ' sidebar--drawer' : ''}`}
+              style={isNarrow ? undefined : { width: sidebarWidth }}
+            >
               {state.sidebarView === 'explorer' && (
                 <Explorer onOpenFile={openFile} onToast={toast} onTabRenamed={handleTabRenamed} />
               )}
@@ -1156,6 +1244,16 @@ export function App() {
                     </div>
                   </div>
                 </>
+              )}
+              {!isNarrow && (
+                <div
+                  className="sidebar__resizer"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    sidebarDragRef.current = true;
+                    document.body.style.cursor = 'ew-resize';
+                  }}
+                />
               )}
             </div>
           )}
@@ -1255,20 +1353,33 @@ function Breadcrumbs({ path }: { path: string | null }) {
 function ActivityButton({
   view,
   current,
+  sidebarVisible,
   onSelect,
+  onToggle,
   title,
   children,
 }: {
   view: SidebarView;
   current: SidebarView;
+  sidebarVisible: boolean;
   onSelect: (v: SidebarView) => void;
+  onToggle: () => void;
   title: string;
   children: React.ReactNode;
 }) {
+  const active = sidebarVisible && current === view;
   return (
     <button
-      className={`activitybar__item${current === view ? ' activitybar__item--active' : ''}`}
-      onClick={() => (view === 'search' ? window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true })) : onSelect(view))}
+      className={`activitybar__item${active ? ' activitybar__item--active' : ''}`}
+      onClick={() => {
+        if (view === 'search') {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true }));
+        } else if (active) {
+          onToggle();
+        } else {
+          onSelect(view);
+        }
+      }}
       title={title}
     >
       {children}

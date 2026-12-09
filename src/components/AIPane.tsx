@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import { AiClient, type AiStatus, type Proposal } from '../lib/ai';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AiClient, type Proposal } from '../lib/ai';
+import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
 import { useIde } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
+import { IconSend, IconStop } from './icons';
 
 /**
  * AI assistant pane — plan.md §11 (Features B–F) / Phase 6.
@@ -57,37 +59,80 @@ interface ChatMessage {
   newFile?: boolean;
   /** Small caption: which action produced this, and how long it took. */
   meta?: string;
+  /** Structured retry payload for failed requests. */
+  retry?: {
+    kind: 'chat' | 'generate' | 'refactor' | 'explain' | 'diagnose';
+    prompt: string;
+    diagnostics?: Array<Record<string, unknown>>;
+    path?: string;
+    text?: string;
+  };
 }
 
 /** Pulls the first fenced code block out of an assistant reply, if any. */
 function extractCode(text: string): string | null {
-  const match = /```(?:\w+)?\n([\s\S]*?)```/.exec(text);
-  if (match) return match[1].trimEnd();
+  const body = String(text ?? '');
+  const fenced = /```[a-zA-Z0-9_.+-]*[ \t]*\r?\n([\s\S]*?)```/.exec(body);
+  if (fenced) return fenced[1].replace(/\s+$/, '');
+  const inline = /```([\s\S]*?)```/.exec(body);
+  if (inline) return inline[1].replace(/\s+$/, '');
   return null;
 }
 
 /**
- * Last-resort filename detection inside a reply — for answers that name the
- * file themselves ("// yamin.matrix", "This creates yamin.matrix").
+ * Last-resort filename detection inside a reply — only matches explicit
+ * file-creation phrasing or a leading file comment (`// yamin.matrix`), so a
+ * prose mention of another file does not replace "Apply as diff" with "Create".
  */
 function suggestFileName(text: string): string | null {
-  return /\b([\w.-]+(?:\/[\w.-]+)*\.matrix)\b/.exec(text)?.[1] ?? null;
+  const commentHeader = /(?:^|\n)\s*\/\/\s*([\w.-]+(?:\/[\w.-]+)*\.(?:matrix|mt))\b/.exec(text);
+  if (commentHeader) return commentHeader[1];
+  const explicit = /\b(?:creat(?:e|es|ing)|writ(?:e|es|ing)|sav(?:e|es|ing)|new file|named?)\s+[`'"*]?([\w.-]+(?:\/[\w.-]+)*\.(?:matrix|mt))[`'"*]?\b/i.exec(
+    text
+  );
+  if (explicit) return explicit[1];
+  return null;
 }
 
 /**
- * The .matrix file a turn is about.
+ * The .matrix / .mt file a turn is about.
  *
  * The prompt is the reliable source: asked to "write yamin.matrix with hello
  * output" the model returns only the code block and never repeats the name, so
  * looking at the reply alone offered "Apply as diff" for what is plainly a new
- * file. The reply is still checked as a fallback, for answers that name a file
- * themselves.
+ * file. The reply is still checked as a fallback when explicit naming is used.
  */
-function suggestNewFile(promptText: string, reply: string): string | null {
+function suggestNewFile(promptText: string, reply: string, activePath: string | null): string | null {
   const wantsWrite = /\b(write|create|make|save|new file|add a file|generate)\b/i.test(promptText);
-  const named = /\b([\w.-]+(?:\/[\w.-]+)*\.matrix)\b/.exec(promptText)?.[1] ?? null;
+  const named = /\b([\w.-]+(?:\/[\w.-]+)*\.(?:matrix|mt))\b/.exec(promptText)?.[1] ?? null;
   if (wantsWrite && named) return named;
+  if (activePath && !wantsWrite) return null;
   return suggestFileName(reply);
+}
+
+/** Copies text safely with a textarea fallback for non-secure/restricted contexts. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    /* fall through to textarea fallback */
+  }
+  try {
+    const el = document.createElement('textarea');
+    el.value = text;
+    el.style.position = 'fixed';
+    el.style.opacity = '0';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyProposal, onCreateFile, onOpenSetup, onToast }: Props) {
@@ -98,7 +143,9 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
   const [busy, setBusy] = useState(false);
   /** Index of the message being turned into a diff, so its button can wait. */
   const [proposing, setProposing] = useState<number | null>(null);
+  const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
   const idRef = useRef(0);
   const cancelRef = useRef<(() => void) | null>(null);
   const consumedRef = useRef<number | null>(null);
@@ -106,24 +153,51 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
   const activeDiagnostics = state.activePath ? state.diagnostics[state.activePath] ?? [] : [];
   const problemCount = activeDiagnostics.length;
 
-  useEffect(() => {
-    let cancelled = false;
+  const refreshStatus = useCallback(() => {
     AiClient.fetchStatus()
       .then(({ status, models: list }) => {
-        if (cancelled) return;
         setModels(list);
         dispatch({ type: 'setAiStatus', phase: status.phase, modelId: status.model?.id ?? null });
       })
       .catch(() => {
-        if (!cancelled) dispatch({ type: 'setAiStatus', phase: 'error', modelId: null });
+        dispatch({ type: 'setAiStatus', phase: 'error', modelId: null });
       });
-    return () => {
-      cancelled = true;
-    };
-  }, [dispatch, state.ai.phase]);
+  }, [dispatch]);
 
   useEffect(() => {
-    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    refreshStatus();
+    const onModelsChanged = () => refreshStatus();
+    window.addEventListener('spid3r:ai-models-changed', onModelsChanged);
+    return () => window.removeEventListener('spid3r:ai-models-changed', onModelsChanged);
+  }, [refreshStatus, state.ai.enabled]);
+
+  // Disable AI or unmount must cancel in-flight requests and clear busy state so
+  // re-enabling AI never leaves the textarea permanently locked.
+  useEffect(() => {
+    if (!state.ai.enabled) {
+      cancelRef.current?.();
+      cancelRef.current = null;
+      setBusy(false);
+      setProposing(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.streaming ? { ...m, streaming: false, content: m.content || 'Cancelled.' } : m
+        )
+      );
+    }
+  }, [state.ai.enabled]);
+
+  useEffect(() => {
+    return () => {
+      cancelRef.current?.();
+      cancelRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (listRef.current && stickToBottomRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight;
+    }
   }, [messages]);
 
   /**
@@ -159,13 +233,16 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
 
   const begin = (label: string, meta: string) => {
     idRef.current += 1;
+    stickToBottomRef.current = true;
     setMessages((prev) => [
       ...prev,
       { role: 'user', content: label },
       { role: 'assistant', content: '', streaming: true, meta },
     ]);
     setBusy(true);
-    dispatch({ type: 'setAiStatus', phase: 'starting', modelId: state.ai.modelId });
+    if (state.ai.phase !== 'ready') {
+      dispatch({ type: 'setAiStatus', phase: 'starting', modelId: state.ai.modelId });
+    }
   };
 
   const settle = () => {
@@ -183,14 +260,28 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     const text = raw.trim();
     if (!text) return;
     setInput('');
-    // Follow-up questions need the earlier turns, otherwise every message is
-    // answered as if it were the first one. Bounded: the last 6 settled turns,
-    // 2000 chars each, so a long session cannot push the prompt past the
-    // context window. Proposal cards are excluded — a diff is not conversation.
-    const history = messages
-      .filter((m) => !m.error && !m.streaming && !m.proposal && m.content.trim())
-      .slice(-6)
-      .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) }));
+    // Build strictly alternating (user, assistant) history pairs from settled
+    // turns so Gemma/Jinja chat templates never reject mismatched roles.
+    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+    for (let i = 0; i + 1 < messages.length; i++) {
+      const u = messages[i];
+      const a = messages[i + 1];
+      if (
+        u.role === 'user' &&
+        a.role === 'assistant' &&
+        !a.error &&
+        !a.streaming &&
+        !a.proposal &&
+        a.content.trim() &&
+        a.content.trim() !== 'Cancelled.' &&
+        !a.content.endsWith('[stopped]')
+      ) {
+        history.push({ role: 'user', content: u.content.slice(0, 2000) });
+        history.push({ role: 'assistant', content: a.content.slice(0, 2000) });
+        i += 1;
+      }
+    }
+    const boundedHistory = history.slice(-6);
     begin(text, 'chat');
     // Ground the question in what the user is looking at: the selection when
     // there is one, otherwise the open buffer, plus the project index when the
@@ -201,7 +292,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     cancelRef.current = ai.chat(
       {
         message: text,
-        messages: history.length ? [...history, { role: 'user', content: text }] : undefined,
+        messages: boundedHistory.length ? [...boundedHistory, { role: 'user', content: text }] : undefined,
         path: target?.path,
         text: selection.trim() ? undefined : target?.text,
         selection: selection.trim() ? selection : undefined,
@@ -215,7 +306,11 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
           settle();
         },
         onError: (message) => {
-          finishMessage({ content: message, error: true });
+          finishMessage({ content: message, error: true, retry: { kind: 'chat', prompt: text } });
+          settle();
+        },
+        onCancelled: () => {
+          finishMessage({ content: 'Cancelled.' });
           settle();
         },
       }
@@ -242,9 +337,18 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     const hasSelection = (onGetSelection() ?? '').trim().length > 0;
     const start = hasSelection ? target.start : target.cursor;
     const end = hasSelection ? target.end : target.cursor;
+    let proposed = code;
+    if (!hasSelection && start === end) {
+      if (start > 0 && target.text[start - 1] !== '\n' && !proposed.startsWith('\n')) {
+        proposed = '\n' + proposed;
+      }
+      if (end < target.text.length && target.text[end] !== '\n' && proposed.includes('\n') && !proposed.endsWith('\n')) {
+        proposed = proposed + '\n';
+      }
+    }
     setProposing(index);
     ai.propose(
-      { text: target.text, path: target.path, regionStart: start, regionEnd: end, proposed: code },
+      { text: target.text, path: target.path, regionStart: start, regionEnd: end, proposed },
       {
         onDone: (result) => {
           setProposing(null);
@@ -308,10 +412,16 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
       return;
     }
     const hasSelection = target.selectionText.trim().length > 0;
-    const start = hasSelection ? target.start : 0;
-    const end = hasSelection ? target.end : target.text.length;
-    if (!target.text.slice(start, end).trim()) {
-      onToast('The target region is empty — select some code first.', 'warning');
+    const start = hasSelection ? target.start : target.text.trim() ? 0 : target.cursor;
+    const end = hasSelection ? target.end : target.text.trim() ? target.text.length : target.cursor;
+    const regionEmpty = !target.text.slice(start, end).trim();
+    if (regionEmpty && (kind === 'refactor' || !instruction.trim())) {
+      onToast(
+        kind === 'refactor'
+          ? 'The target region is empty — select some code first.'
+          : 'Describe what to generate, or open a file with code.',
+        'warning'
+      );
       return;
     }
 
@@ -321,7 +431,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
       : kind === 'generate'
         ? 'Generate code for this region'
         : 'Refactor this region';
-    begin(label, `${kind} · ${hasSelection ? 'selection' : 'whole file'}`);
+    begin(label, `${kind} · ${hasSelection ? 'selection' : regionEmpty ? 'empty file' : 'whole file'}`);
 
     const handlers = {
       onToken: appendToken,
@@ -335,7 +445,11 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
         settle();
       },
       onError: (message: string) => {
-        finishMessage({ content: message, error: true });
+        finishMessage({ content: message, error: true, retry: { kind, prompt: instruction } });
+        settle();
+      },
+      onCancelled: () => {
+        finishMessage({ content: 'Cancelled.' });
         settle();
       },
     };
@@ -363,6 +477,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
       onToast('Select code to explain, or open a file.', 'warning');
       return;
     }
+    if (question?.trim()) setInput('');
     begin(question?.trim() || 'Explain this code', 'explain');
     cancelRef.current = ai.explain(
       {
@@ -379,7 +494,11 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
           settle();
         },
         onError: (message) => {
-          finishMessage({ content: message, error: true });
+          finishMessage({ content: message, error: true, retry: { kind: 'explain', prompt: question ?? '' } });
+          settle();
+        },
+        onCancelled: () => {
+          finishMessage({ content: 'Cancelled.' });
           settle();
         },
       }
@@ -402,7 +521,15 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
           settle();
         },
         onError: (message) => {
-          finishMessage({ content: message, error: true });
+          finishMessage({
+            content: message,
+            error: true,
+            retry: { kind: 'diagnose', prompt: '', diagnostics, path, text },
+          });
+          settle();
+        },
+        onCancelled: () => {
+          finishMessage({ content: 'Cancelled.' });
           settle();
         },
       }
@@ -437,9 +564,18 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
 
   useEffect(() => {
     const req = state.aiRequest;
-    if (!req || consumedRef.current === req.nonce) return;
+    if (!req || consumedRef.current === req.nonce || !ai) return;
     consumedRef.current = req.nonce;
     dispatch({ type: 'consumeAiRequest' });
+
+    if (!state.ai.enabled) {
+      onToast('AI is disabled — enable it to run this action.', 'warning');
+      return;
+    }
+    if (busy) {
+      onToast('AI is busy — wait for the current reply or click Stop.', 'warning');
+      return;
+    }
 
     if (req.kind === 'diagnose') {
       const diagnostics = (req.payload.diagnostics as Array<Record<string, unknown>>) ?? [];
@@ -452,7 +588,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     // The handlers close over current state by design: the effect runs after
     // render, so `busy` and `state.ai` are the values this request should see.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state.aiRequest]);
+  }, [state.aiRequest, ai]);
 
   // ---------------------------------------------------------------- render
 
@@ -488,10 +624,36 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'rejected' } : m)));
   };
 
+  const retryMessage = (retry: NonNullable<ChatMessage['retry']>) => {
+    if (busy) return;
+    if (retry.kind === 'chat') sendChat(retry.prompt);
+    else if (retry.kind === 'explain') runExplain(retry.prompt);
+    else if (retry.kind === 'diagnose' && retry.diagnostics) runDiagnose(retry.diagnostics, retry.path, retry.text);
+    else if (retry.kind === 'generate' || retry.kind === 'refactor') runCodeTask(retry.kind, retry.prompt);
+  };
+
+  const stopGeneration = () => {
+    cancelRef.current?.();
+    setMessages((prev) => {
+      const next = [...prev];
+      const last = next[next.length - 1];
+      if (last?.role === 'assistant') {
+        const partial = last.content.trim();
+        next[next.length - 1] = {
+          ...last,
+          streaming: false,
+          content: partial ? `${last.content.trimEnd()}\n\n[stopped]` : 'Cancelled.',
+        };
+      }
+      return next;
+    });
+    settle();
+  };
+
   const chatModel = models.find((m) => m.task === 'chat');
   const codeModel = models.find((m) => m.task === 'completion');
   /** The file currently open, so a reply about it uses Apply rather than Create. */
-  const activePath = onGetTarget()?.path ?? null;
+  const activePath = state.activePath;
   const phaseLabel =
     state.ai.phase === 'ready'
       ? `ready — ${state.ai.modelId ?? chatModel?.id ?? ''}`
@@ -505,7 +667,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
     <div className="aipane">
       <div className="aipane__header">
         <span className={`status-dot status-dot--${state.ai.phase === 'ready' ? 'ready' : state.ai.phase === 'error' ? 'error' : 'connecting'}`} />
-        <span style={{ color: 'var(--fg-tertiary)' }}>{phaseLabel}</span>
+        <span className="aipane__phase">{phaseLabel}</span>
         {(chatModel && !chatModel.present) || (codeModel && !codeModel.present) ? (
           <button className="mini" style={{ color: 'var(--warning)' }} onClick={onOpenSetup} title="Open the model manager">
             model weights missing — set up
@@ -520,6 +682,14 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
         >
           Project context
         </button>
+        <button
+          className="mini"
+          disabled={busy || messages.length === 0}
+          onClick={() => setMessages([])}
+          title="Clear chat history"
+        >
+          Clear
+        </button>
         <button className="mini" onClick={() => dispatch({ type: 'toggleAi' })}>
           {state.ai.enabled ? 'Disable AI' : 'Enable AI'}
         </button>
@@ -529,7 +699,15 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
 
       {state.ai.enabled && (
         <>
-          <div className="aipane__list" ref={listRef}>
+          <div
+            className="aipane__list"
+            ref={listRef}
+            onScroll={() => {
+              const el = listRef.current;
+              if (!el) return;
+              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            }}
+          >
             {messages.length === 0 && (
               <div className="empty">
                 Local assistant — nothing leaves this machine.
@@ -543,7 +721,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
               // a *different* .matrix file means "create", not "splice into
               // whatever buffer happens to be open".
               const promptText = i > 0 && messages[i - 1]?.role === 'user' ? messages[i - 1].content : '';
-              const named = code ? suggestNewFile(promptText, m.content) : null;
+              const named = code ? suggestNewFile(promptText, m.content, activePath) : null;
               const asNewFile = Boolean(named && named !== activePath);
               return (
               <div key={i} className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}>
@@ -559,16 +737,38 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                     <DiffView
                       proposal={m.proposal}
                       status={m.proposalStatus ?? 'pending'}
+                      isNewFile={Boolean(m.newFile)}
                       onApprove={(p) => applyProposal(i, p)}
                       onReject={() => rejectProposal(i)}
                     />
                   </>
+                ) : m.role === 'assistant' ? (
+                  <div className="aipane__msg-text">
+                    {m.content ? (
+                      <FormattedReply
+                        content={m.content}
+                        streaming={Boolean(m.streaming)}
+                        error={Boolean(m.error)}
+                        onInsertCode={onInsertCode}
+                        onToast={onToast}
+                      />
+                    ) : m.streaming ? (
+                      '…'
+                    ) : (
+                      ''
+                    )}
+                  </div>
                 ) : (
-                  <div className="aipane__msg-text">{m.content || (m.streaming ? '…' : '')}</div>
+                  <div className="aipane__msg-text">{m.content}</div>
                 )}
                 {m.role === 'assistant' && !m.streaming && m.content && !m.proposal && (
                   <div className="aipane__msg-actions">
-                    {code && asNewFile && (
+                    {m.error && m.retry && (
+                      <button className="mini" disabled={busy} onClick={() => retryMessage(m.retry!)}>
+                        Retry
+                      </button>
+                    )}
+                    {!m.error && code && asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
@@ -578,7 +778,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                         {proposing === i ? 'Checking…' : `Create ${named}`}
                       </button>
                     )}
-                    {code && !asNewFile && (
+                    {!m.error && code && !asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
@@ -588,12 +788,26 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
                         {proposing === i ? 'Diffing…' : 'Apply as diff'}
                       </button>
                     )}
-                    <button className="mini" onClick={() => void navigator.clipboard.writeText(code ?? m.content)}>
-                      Copy
+                    <button
+                      className="mini"
+                      onClick={() => {
+                        void copyText(code ?? m.content).then((ok) => {
+                          if (!ok) {
+                            onToast('Clipboard access was denied.', 'warning');
+                            return;
+                          }
+                          setCopiedIdx(i);
+                          setTimeout(() => setCopiedIdx((cur) => (cur === i ? null : cur)), 1500);
+                        });
+                      }}
+                    >
+                      {copiedIdx === i ? 'Copied' : 'Copy'}
                     </button>
-                    <button className="mini" onClick={() => insert(m.content)} title="Insert the code block at the cursor">
-                      Insert at cursor
-                    </button>
+                    {!m.error && (
+                      <button className="mini" onClick={() => insert(m.content)} title="Insert the code block at the cursor">
+                        Insert at cursor
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -618,7 +832,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
             >
               Refactor
             </button>
-            <button className="mini" disabled={busy} onClick={() => runExplain()} title="Explain the selected code">
+            <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
               Explain
             </button>
             <button
@@ -630,14 +844,7 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
               Fix problems{problemCount ? ` (${problemCount})` : ''}
             </button>
             {busy && (
-              <button
-                className="mini"
-                onClick={() => {
-                  cancelRef.current?.();
-                  finishMessage({ content: 'Cancelled.' });
-                  settle();
-                }}
-              >
+              <button className="mini" onClick={stopGeneration}>
                 Stop
               </button>
             )}
@@ -654,16 +861,118 @@ export function AIPane({ ai, onGetSelection, onInsertCode, onGetTarget, onApplyP
               disabled={busy}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
                   sendChat(input);
                 }
               }}
               rows={2}
             />
+            {busy ? (
+              <button className="aipane__send aipane__send--stop" onClick={stopGeneration} title="Stop generation">
+                <IconStop size={12} />
+              </button>
+            ) : (
+              <button
+                className="aipane__send"
+                disabled={!input.trim()}
+                onClick={() => sendChat(input)}
+                title="Send message (Enter)"
+              >
+                <IconSend size={13} />
+              </button>
+            )}
           </div>
         </>
       )}
     </div>
+  );
+}
+
+function FormattedReply({
+  content,
+  streaming,
+  error,
+  onInsertCode,
+  onToast,
+}: {
+  content: string;
+  streaming: boolean;
+  error: boolean;
+  onInsertCode: (text: string) => void;
+  onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
+}) {
+  const [copiedBlock, setCopiedBlock] = useState<number | null>(null);
+  const segments = parseChatSegments(content);
+
+  if (segments.length === 0) return <>{content}</>;
+
+  return (
+    <>
+      {segments.map((seg, idx) => {
+        if (seg.kind === 'text') {
+          const runs = parseInlineRuns(seg.text);
+          return (
+            <div key={idx} className="aipane__prose">
+              {runs.map((run, rIdx) => {
+                if (run.kind === 'code') {
+                  return (
+                    <code key={rIdx} className="aipane__inline-code">
+                      {run.text}
+                    </code>
+                  );
+                }
+                if (run.kind === 'bold') {
+                  return <strong key={rIdx}>{run.text}</strong>;
+                }
+                return <span key={rIdx}>{run.text}</span>;
+              })}
+            </div>
+          );
+        }
+
+        const tokens = tokenizeCode(seg.code);
+        return (
+          <div key={idx} className="aipane__codeblock" data-lang={seg.lang || 'code'}>
+            <div className="aipane__codeblock-head">
+              <span className="aipane__codeblock-lang">{seg.lang || 'spid3r'}</span>
+              <div className="aipane__codeblock-actions">
+                <button
+                  className="mini"
+                  onClick={() => {
+                    void copyText(seg.code).then((ok) => {
+                      if (!ok) {
+                        onToast('Clipboard access was denied.', 'warning');
+                        return;
+                      }
+                      setCopiedBlock(idx);
+                      setTimeout(() => setCopiedBlock((cur) => (cur === idx ? null : cur)), 1500);
+                    });
+                  }}
+                >
+                  {copiedBlock === idx ? 'Copied' : 'Copy'}
+                </button>
+                {!streaming && !error && seg.code.trim().length > 0 && (
+                  <button
+                    className="mini"
+                    onClick={() => onInsertCode(seg.code)}
+                    title="Insert this code block at the cursor"
+                  >
+                    Insert
+                  </button>
+                )}
+              </div>
+            </div>
+            <pre className="aipane__codeblock-body">
+              <code>
+                {tokens.map((tok, ti) =>
+                  tok.kind === 'plain' ? tok.text : <span key={ti} className={`tok-${tok.kind}`}>{tok.text}</span>
+                )}
+              </code>
+            </pre>
+          </div>
+        );
+      })}
+    </>
   );
 }

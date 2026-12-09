@@ -17,11 +17,12 @@ export type ProposalStatus = 'pending' | 'applied' | 'rejected';
 interface Props {
   proposal: Proposal;
   status: ProposalStatus;
+  isNewFile?: boolean;
   onApprove: (proposal: Proposal) => void;
   onReject: () => void;
 }
 
-export function DiffView({ proposal, status, onApprove, onReject }: Props) {
+export function DiffView({ proposal, status, isNewFile = false, onApprove, onReject }: Props) {
   const lines = useMemo(() => parseDiff(proposal.diff), [proposal.diff]);
   const hasCode = proposal.proposed.trim().length > 0;
   const canApply = status === 'pending' && proposal.valid && hasCode;
@@ -67,20 +68,37 @@ export function DiffView({ proposal, status, onApprove, onReject }: Props) {
       <div className="diff__foot">
         {status === 'pending' ? (
           <>
-            <button className="mini mini--primary" disabled={!canApply} onClick={() => onApprove(proposal)} title={canApply ? 'Apply this region to the editor buffer (undoable)' : 'A proposal that fails the compiler check cannot be applied'}>
+            <button
+              className="mini mini--primary"
+              disabled={!canApply}
+              onClick={() => onApprove(proposal)}
+              title={
+                canApply
+                  ? isNewFile
+                    ? `Create ${proposal.path} on disk and open it`
+                    : 'Apply this region to the editor buffer (undoable)'
+                  : 'A proposal that fails the compiler check cannot be applied'
+              }
+            >
               Apply
             </button>
             <button className="mini" onClick={onReject}>
               Reject
             </button>
             <span className="diff__note">
-              Applies to the editor buffer only — nothing is written to disk until you save.
+              {isNewFile
+                ? `Creates ${proposal.path} on disk and opens it in the editor.`
+                : 'Applies to the editor buffer only — nothing is written to disk until you save.'}
             </span>
           </>
         ) : status === 'applied' ? (
-          <span className="diff__note diff__note--ok">Applied to the buffer — Ctrl+S to save.</span>
+          <span className="diff__note diff__note--ok">
+            {isNewFile ? `Created ${proposal.path} and opened in the editor.` : 'Applied to the buffer — Ctrl+S to save.'}
+          </span>
         ) : (
-          <span className="diff__note">Rejected — the buffer is unchanged.</span>
+          <span className="diff__note">
+            {isNewFile ? `Rejected — ${proposal.path} was not created.` : 'Rejected — the buffer is unchanged.'}
+          </span>
         )}
       </div>
     </div>

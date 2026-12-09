@@ -77,6 +77,17 @@ export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuic
 
     editorRef.current = editor;
 
+    let minimapEnabled = true;
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? 800;
+      const next = w >= 640;
+      if (next !== minimapEnabled) {
+        minimapEnabled = next;
+        editor.updateOptions({ minimap: { enabled: next } });
+      }
+    });
+    ro.observe(hostRef.current);
+
     const sub = editor.onDidChangeCursorSelection((e) => {
       const model = editor.getModel();
       if (!model) return;
@@ -111,6 +122,7 @@ export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuic
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => cbRef.current.onQuickOpen());
 
     return () => {
+      ro.disconnect();
       sub.dispose();
       editor.dispose();
       modelsRef.current.forEach((m) => m.dispose());

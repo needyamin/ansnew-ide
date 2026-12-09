@@ -124,6 +124,7 @@ export type Action =
   | { type: 'setJit'; jit: JitMode }
   | { type: 'setSidebarView'; view: SidebarView }
   | { type: 'toggleSidebar' }
+  | { type: 'setSidebarVisible'; visible: boolean }
   | { type: 'setPanelTab'; tab: PanelTab }
   | { type: 'togglePanel' }
   | { type: 'setPanelVisible'; visible: boolean }
@@ -228,6 +229,9 @@ export function reducer(state: IdeState, action: Action): IdeState {
 
     case 'toggleSidebar':
       return { ...state, sidebarVisible: !state.sidebarVisible };
+
+    case 'setSidebarVisible':
+      return { ...state, sidebarVisible: action.visible };
 
     case 'setPanelTab':
       return { ...state, panelTab: action.tab, panelVisible: true };

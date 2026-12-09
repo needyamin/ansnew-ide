@@ -83,6 +83,7 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
         setProgress(null);
         cancelRef.current = null;
         setModels(result.models.length ? result.models : models);
+        window.dispatchEvent(new Event('spid3r:ai-models-changed'));
         onToast(`${model.id} installed and verified (${mb(result.bytes)}).`, 'success');
         refresh();
       },

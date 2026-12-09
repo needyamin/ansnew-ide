@@ -51,17 +51,17 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
         {cursor.selected > 0 && ` (${cursor.selected} selected)`}
       </span>
 
-      <span className="status-item" title="Indentation">
+      <span className="status-item status-item--hide-md" title="Indentation">
         Spaces: 4
       </span>
-      <span className="status-item" title="Encoding and line endings">
+      <span className="status-item status-item--hide-md" title="Encoding and line endings">
         UTF-8 · CRLF
       </span>
 
       <div className="statusbar__spacer" />
 
       {coverage && (
-        <span className="status-item" title="File-level coverage from the last run">
+        <span className="status-item status-item--hide-sm" title="File-level coverage from the last run">
           <span
             style={{
               width: 34,
@@ -100,7 +100,7 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
       </button>
 
       <button
-        className="status-item status-item--clickable"
+        className="status-item status-item--clickable status-item--hide-sm"
         onClick={state.lspStatus === 'ready' ? onShowOutput : onRestartLsp}
         title={
           state.lspStatus === 'ready'
@@ -113,7 +113,7 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
       </button>
 
       <button
-        className="status-item status-item--clickable"
+        className="status-item status-item--clickable status-item--truncate"
         onClick={() => dispatch({ type: 'setPanelTab', tab: 'ai' })}
         title="Local AI assistant — click to open chat"
       >
@@ -129,11 +129,11 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
                   : 'var(--warning)',
           }}
         />
-        {aiLabel}
+        <span className="status-item__text">{aiLabel}</span>
       </button>
 
       <button
-        className="status-item status-item--clickable"
+        className="status-item status-item--clickable status-item--hide-sm"
         onClick={() => dispatch({ type: 'setPanelTab', tab: 'bytecode' })}
         title="Execution engine — click to view bytecode"
       >
@@ -143,7 +143,7 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
         {state.engine}
       </button>
 
-      <span className="status-item" title={state.spid3rAvailable ? 'Spid3r toolchain' : 'Toolchain not found'}>
+      <span className="status-item status-item--hide-sm" title={state.spid3rAvailable ? 'Spid3r toolchain' : 'Toolchain not found'}>
         <span
           className="status-dot"
           style={{ background: state.spid3rAvailable ? 'var(--success)' : 'var(--error)' }}
