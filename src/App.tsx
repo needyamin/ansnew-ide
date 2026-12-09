@@ -217,29 +217,56 @@ export function App() {
       ai.connect();
       aiRef.current = ai;
       setAiClient(ai);
-      // Reflect the AI runtime's phase in the status bar (plan §11).
-      AiClient.fetchStatus()
-        .then(({ status, models }) => {
-          dispatch({
-            type: 'setAiStatus',
-            phase: status.phase,
-            modelId: status.model?.id ?? null,
-            preferredChatModelId: status.preferredChatModelId ?? null,
-            lastError: status.lastError ?? null,
-          });
-          // First run (plan §14 Phase 8): no weights on disk means the
-          // assistant cannot work at all — offer the download instead of
-          // letting every action fail with "model not found".
-          if (!cancelled && !models.some((m) => m.present)) setSetupOpen(true);
-        })
-        .catch((err) =>
+      // Reflect the AI runtime's phase in the status bar (plan §11) — and
+      // keep probing until it answers. A bridge that is not up YET (user is
+      // about to run start.bat) must not leave a dead "Retry" screen: the
+      // probe self-heals the moment the bridge appears, so the chip flips to
+      // ready without any user action. Cheap: one short REST/WS round trip
+      // every few seconds while offline.
+      const probeStatus = async (): Promise<{ status: any; models: any[] } | null> => {
+        try {
+          return await AiClient.fetchStatus({ retries: 0 });
+        } catch {
+          return null;
+        }
+      };
+      (async () => {
+        let attempts = 0;
+        for (;;) {
+          const result = await probeStatus();
+          if (cancelled) return;
+          if (result) {
+            const { status, models } = result;
+            dispatch({
+              type: 'setAiStatus',
+              phase: status.phase,
+              modelId: status.model?.id ?? null,
+              preferredChatModelId: status.preferredChatModelId ?? null,
+              lastError: status.lastError ?? null,
+            });
+            // First run (plan §14 Phase 8): no weights on disk means the
+            // assistant cannot work at all — offer the download instead of
+            // letting every action fail with "model not found".
+            if (!models.some((m) => m.present)) setSetupOpen(true);
+            // Belt and braces: the socket's own reconnect + status push is the
+            // fast path, but a slow REST poll keeps the chip honest even if a
+            // reconnect frame is ever lost. 15 s costs one ~3 ms request.
+            await new Promise((r) => setTimeout(r, 15000));
+            continue;
+          }
+          attempts++;
           dispatch({
             type: 'setAiStatus',
             phase: 'error',
             modelId: null,
-            lastError: (err as Error)?.message || 'AI bridge unreachable',
-          })
-        );
+            lastError:
+              attempts === 1
+                ? 'the bridge is not running — start Spid3r Studio (start.bat); this panel reconnects by itself'
+                : `reconnecting… (${attempts} probes)`,
+          });
+          await new Promise((r) => setTimeout(r, 4000));
+        }
+      })();
       if (!cancelled) setBooted(true);
     })();
 

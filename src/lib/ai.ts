@@ -457,45 +457,85 @@ export class AiClient {
     return { cancel: () => this.cancel(id) };
   }
 
-  /** Fetches status + model inventory. One-shot: opens, asks, closes. */
-  static fetchStatus(): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
+  /**
+   * Fetches status + model inventory. Designed so "bridge blip" never becomes
+   * "user must press Retry":
+   *
+   *   1. WebSocket fast path (the same transport the pane uses, 8 s cap)
+   *   2. HTTP fallback — GET /api/ai/status answers over plain REST, immune to
+   *      half-open WebSocket state (measured all night at ~3 ms)
+   *   3. Bounded retry rounds with backoff, covering a bridge that is being
+   *      (re)started while the page probes
+   *
+   * `retries: 0` gives explicit user-triggered commands the fast-fail behaviour.
+   */
+  static fetchStatus(opts: { retries?: number } = {}): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
+    const rounds = 1 + (opts.retries ?? 3);
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    const attempt = async (): Promise<{ status: AiStatus; models: AiModelInfo[] }> => {
+      try {
+        return await AiClient.wsStatusOnce(8000);
+      } catch {
+        // WebSocket path failed (dead port, rejected upgrade, half-open
+        // socket). The REST endpoint shares nothing with it but the process.
+        return await AiClient.restStatus(5000);
+      }
+    };
+    return (async () => {
+      let lastError: unknown = null;
+      for (let round = 0; round < rounds; round++) {
+        if (round > 0) await sleep(round === 1 ? 600 : 1500);
+        try {
+          return await attempt();
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      throw new Error(
+        `AI status unavailable after ${rounds} attempts — the bridge is not running. ` +
+          `Start Spid3r Studio (start.bat); the IDE reconnects by itself once it is up. (${String(lastError).slice(0, 80)})`
+      );
+    })();
+  }
+
+  /** One WebSocket status attempt: open → ask → answer, bounded. */
+  private static wsStatusOnce(timeoutMs: number): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
     return new Promise((resolve, reject) => {
       let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
-      const timeout = setTimeout(() => {
+      const done = (fn: () => void) => {
         if (settled) return;
         settled = true;
-        ws.close();
-        reject(new Error('AI status request timed out — the bridge is not answering. (Re)start Spid3r Studio (start.bat), then press Retry.'));
-      }, 10000);
+        clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch {
+          /* already gone */
+        }
+        fn();
+      };
+      const timeout = setTimeout(() => done(() => reject(new Error('websocket status timed out'))), timeoutMs);
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'status') {
-          settled = true;
-          clearTimeout(timeout);
-          resolve({ status: msg.status, models: msg.models });
-          ws.close();
+          done(() => resolve({ status: msg.status, models: msg.models }));
         } else if (msg.type === 'error') {
-          settled = true;
-          clearTimeout(timeout);
-          reject(new Error(msg.message));
-          ws.close();
+          done(() => reject(new Error(msg.message)));
         }
       };
-      ws.onerror = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        reject(new Error('cannot reach the AI bridge'));
-      };
-      ws.onclose = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timeout);
-        reject(new Error('AI status connection closed'));
-      };
+      ws.onerror = () => done(() => reject(new Error('cannot reach the AI bridge')));
+      ws.onclose = () => done(() => reject(new Error('AI status connection closed')));
       ws.onopen = () => ws.send(JSON.stringify({ type: 'status' }));
     });
+  }
+
+  /** REST fallback for the status probe — no WebSocket state involved. */
+  private static async restStatus(timeoutMs: number): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
+    const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(timeoutMs) });
+    if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
+    const body = await res.json();
+    if (!body?.ok || !body?.status) throw new Error('REST status payload malformed');
+    return { status: body.status, models: body.models ?? [] };
   }
 
   /** One-shot workspace index — the real file list the model is grounded in. */
