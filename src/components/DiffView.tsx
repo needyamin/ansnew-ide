@@ -18,6 +18,8 @@ interface Props {
   proposal: Proposal;
   status: ProposalStatus;
   isNewFile?: boolean;
+  /** True when approving writes the file, not just the open buffer. */
+  writesToDisk?: boolean;
   onApprove: (proposal: Proposal) => void;
   onReject: () => void;
   /** One-click repair for a compiler-rejected proposal: routes the diagnostic
@@ -26,11 +28,23 @@ interface Props {
   onFix?: (proposal: Proposal) => void;
 }
 
-export function DiffView({ proposal, status, isNewFile = false, onApprove, onReject, onFix }: Props) {
+export function DiffView({
+  proposal,
+  status,
+  isNewFile = false,
+  writesToDisk = false,
+  onApprove,
+  onReject,
+  onFix,
+}: Props) {
   const lines = useMemo(() => parseDiff(proposal.diff), [proposal.diff]);
   const hasCode = proposal.proposed.trim().length > 0;
   const canApply = status === 'pending' && proposal.valid && hasCode;
-  const canFix = status === 'pending' && !proposal.valid && hasCode && Boolean(onFix);
+  // A card the compiler rejected is fixable — and so is one that parses but
+  // still carries a semantic diagnostic (E1302 and friends). Without this, a
+  // "Parses, but the compiler still reports E1302" card had a warning and no
+  // way to act on it: the Apply button worked, Fix did not exist.
+  const canFix = status === 'pending' && hasCode && Boolean(onFix) && (!proposal.valid || Boolean(proposal.semantic));
 
   return (
     <div className="diff" data-testid="ai-diff">
@@ -52,6 +66,18 @@ export function DiffView({ proposal, status, isNewFile = false, onApprove, onRej
               : `check failed${proposal.invalidReason ? `: ${proposal.invalidReason}` : ''}`}
         </span>
       </div>
+
+      {proposal.strategy === 'compiler-fix' && proposal.reason && (
+        <div className="diff__source">
+          Found by the compiler, not the model — {proposal.reason}
+        </div>
+      )}
+
+      {proposal.semantic && proposal.valid && (
+        <div className="perm-card__warn">
+          Parses, but the compiler still reports {proposal.semantic.code ?? 'an error'}: {proposal.semantic.message}
+        </div>
+      )}
 
       {lines.length > 0 ? (
         <div className="diff__body">
@@ -102,12 +128,18 @@ export function DiffView({ proposal, status, isNewFile = false, onApprove, onRej
             <span className="diff__note">
               {isNewFile
                 ? `Creates ${proposal.path} on disk and opens it in the editor.`
-                : 'Applies to the editor buffer only — nothing is written to disk until you save.'}
+                : writesToDisk
+                  ? `Writes ${proposal.path} and runs the compiler check.`
+                  : 'Applies to the editor buffer only — nothing is written to disk until you save.'}
             </span>
           </>
         ) : status === 'applied' ? (
           <span className="diff__note diff__note--ok">
-            {isNewFile ? `Created ${proposal.path} and opened in the editor.` : 'Applied to the buffer — Ctrl+S to save.'}
+            {isNewFile
+              ? `Created ${proposal.path} and opened in the editor.`
+              : writesToDisk
+                ? `Written — ${proposal.path} is saved.`
+                : 'Applied to the buffer — Ctrl+S to save.'}
           </span>
         ) : (
           <span className="diff__note">

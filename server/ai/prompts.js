@@ -55,10 +55,20 @@ export function chatSystemPreamble() {
     'You help the user with their code, explain things, and answer ordinary questions.',
     'Answer in prose, briefly and directly. Do not wrap ordinary answers in a code block.',
     'Write code only when the user asks for code.',
-    'You cannot directly modify disk or execute commands without permission — the IDE asks the user to Allow or Deny every proposed change or command.',
-    'Never claim a file was already created/updated or a command already ran; briefly state what you propose to do and ask for permission.',
-    'When showing Spid3r code to create or update a file, output a standard multi-line ```matrix code block (always put a newline after ```matrix, never put code on the opening fence line).',
+    'You cannot modify disk or execute commands yourself — the IDE turns a code block or a `spid3r ...` command into an Allow/Deny card that the user clicks.',
+    // The old wording told the model to "state what you propose and ask for
+    // permission", and a small model obeyed literally: it asked "Do you allow
+    // me?" in prose, emitted no code, and the card never appeared. The card is
+    // the question; asking again in text just produced a loop.
+    'Never ask for permission in prose and never write "do you allow me" — show the change and let the card be the question.',
+    'Never claim a file was already created/updated or a command already ran.',
+    'To create or update a file, output a standard multi-line ```matrix code block (always put a newline after ```matrix, never put code on the opening fence line).',
     'If naming a file for the code block, put `// file: filename.matrix` as the first line inside the block.',
+    'When you change one function, return that whole function — not a diff, and not the whole file.',
+    // Module rule, verified against the compiler: an imported symbol must be
+    // declared `public` in its own file, or the import fails with E1300.
+    'To use code from another file, import it: `import { name } from "file";` — and that file must declare it `public fn name(...)`. A private `fn` cannot be imported.',
+    'Do not invent module names or standard-library functions; if you cannot see the declaration, say so.',
     'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.matrix`).',
     'When you do write code, use real Spid3r syntax; console output is println(value);',
     'String literals use double quotes, open and close on the SAME line — `"Hello, world!"` is valid; `\'Hello\'` (single quotes) and a quote left open across lines are lexer errors.',
@@ -89,9 +99,13 @@ function clipMiddle(text, head, tail) {
  * Budgets are deliberately small: on this CPU every 1K prompt tokens costs
  * ~1–3 s before the first token, and chat is meant to feel interactive.
  */
-export function chatContextBlock({ path, text, selection, project } = {}) {
+export function chatContextBlock({ path, text, selection, project, modules } = {}) {
   const parts = [];
   if (project) parts.push(`PROJECT FILES (real, on disk):\n${project}`);
+  // What the open file imports, and whether those symbols are actually
+  // exported. Without this a question like "why can't main call add?" was
+  // answered by guessing, because the model could not see lib.matrix at all.
+  if (modules) parts.push(modules);
   const selected = String(selection ?? '').trim();
   const buffer = String(text ?? '').trim();
   if (selected) {
@@ -121,19 +135,58 @@ export function chatContextBlock({ path, text, selection, project } = {}) {
 // The grounding primer is prepended to every system message (plan §5B). It is
 // byte-stable so it also serves as the KV prefix (§9).
 
+/**
+ * The edit protocol.
+ *
+ * Asking a 2–3 B model to "return the complete replacement for the region" is
+ * what made same-file edits fail: it returns eight lines for a 7,000-line file,
+ * or a function with different indentation, and the caller has no way to tell
+ * "replace this function" from "replace the file". SEARCH/REPLACE removes the
+ * ambiguity — the model states the exact bytes it is replacing, so the region
+ * is whatever it quoted, not whatever the client guessed.
+ *
+ * The example is deliberately tiny. Measured on ternary-bonsai and Gemma 3n,
+ * one worked example is followed far more reliably than a paragraph describing
+ * the format.
+ */
+export const EDIT_PROTOCOL = [
+  'How to return a change. Use SEARCH/REPLACE blocks, one per edit:',
+  '',
+  '```',
+  '<<<<<<< SEARCH',
+  '    return match(self.score) {',
+  '        92 => "gold",',
+  '=======',
+  '    return match(self.score) {',
+  '        92 => "gold",',
+  '        74 => "silver",',
+  '>>>>>>> REPLACE',
+  '```',
+  '',
+  'Rules for the blocks:',
+  '- The SEARCH text must be copied exactly from the file you were shown, including indentation.',
+  '- Quote the smallest block that is still unambiguous — a whole function when the change is inside it.',
+  '- Include 2–3 unchanged lines around the edit so it cannot match the wrong place.',
+  '- Output one or more blocks and nothing else: no prose, no line numbers, no `// file:` header.',
+].join('\n');
+
 /** System preamble for code-producing tasks. `primer` is grounding.languagePrimer(). */
-export function codeSystemPreamble(primer) {
-  return [
+export function codeSystemPreamble(primer, { protocol = 'edits' } = {}) {
+  const lines = [
     'You are a Spid3r programming assistant embedded in an IDE.',
     'Spid3r source files use the .matrix extension.',
-    'Reply with exactly ONE fenced code block containing the complete replacement for the region.',
-    'No explanation, no diff, no line numbers, no markdown outside the block.',
-    'The replacement must be valid Spid3r on its own and must keep the surrounding code compiling.',
-    'String literals use double quotes, open and close on the SAME line — single quotes or a quote left open across lines are lexer errors.',
-    primer ? `\n${primer}` : '',
-  ]
-    .filter(Boolean)
-    .join('\n');
+  ];
+  if (protocol === 'edits') {
+    lines.push(EDIT_PROTOCOL);
+    lines.push('Every SEARCH block must appear verbatim in the file. If you cannot see the exact text to quote, say so instead of guessing.');
+  } else {
+    lines.push('Reply with exactly ONE fenced code block containing the complete replacement for the region.');
+    lines.push('No explanation, no diff, no line numbers, no markdown outside the block.');
+    lines.push('The replacement must be valid Spid3r on its own and must keep the surrounding code compiling.');
+  }
+  lines.push('String literals use double quotes, open and close on the SAME line — single quotes or a quote left open across lines are lexer errors.');
+  if (primer) lines.push(primer);
+  return lines.filter(Boolean).join('\n');
 }
 
 /** System preamble for explanation/diagnosis tasks. */
@@ -141,7 +194,9 @@ export function explainSystemPreamble(primer) {
   return [
     'You are a Spid3r programming assistant embedded in an IDE.',
     'Spid3r source files use the .matrix extension.',
-    'Answer concisely — a short paragraph, then at most one fenced code block.',
+    'Answer concisely but completely: a one-paragraph overview, then short bullet points for each distinct part.',
+    'When an OUTLINE is given, it lists every top-level declaration in the file — trust it for structure, and use the source excerpt only for detail.',
+    'Never stop mid-sentence or mid-list — a finished short answer beats a longer unfinished one.',
     'Never invent standard-library functions or syntax you cannot see in the reference.',
     primer ? `\n${primer}` : '',
   ]
@@ -149,36 +204,126 @@ export function explainSystemPreamble(primer) {
     .join('\n');
 }
 
+/**
+ * Sent as the follow-up turn when a reply was cut off by the output limit.
+ *
+ * It has to fight two failure modes at once: a model that restarts the answer
+ * from the top, and a model that reopens a ``` fence and produces a second
+ * block instead of finishing the first. `mergeContinuation` in runtime.js
+ * repairs both if they happen anyway, but saying it plainly costs one message.
+ */
+export const CONTINUE_INSTRUCTION = [
+  'Your previous message was cut off by the output limit.',
+  'Continue from the exact character where it stopped.',
+  'Do not repeat anything already written. Do not restart the answer. Do not apologise or explain.',
+  'If you were inside a code block, keep writing the code without opening a new ``` fence.',
+  'Output only the remaining characters.',
+].join(' ');
+
+/**
+ * Lines in the file that look relevant to the instruction.
+ *
+ * Measured need, not theory: asked to change the line printing `"fib sum:"`, the
+ * 1.5 B code model returned a SEARCH block quoting a *different* line verbatim.
+ * It had the format right and the target wrong — a 62-line file is enough
+ * haystack for a small model to lose the needle in. Showing the candidate lines
+ * (as bare text, so they can be copied byte for byte) fixed the targeting
+ * without adding a second inference round.
+ *
+ * Deliberately lexical: quoted fragments from the instruction score highest,
+ * then identifier-ish words. No embeddings, no dependency, and the output is
+ * deterministic so the KV prefix cache still helps.
+ */
+const FOCUS_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'change', 'make', 'add', 'line', 'file',
+  'code', 'function', 'please', 'should', 'instead', 'only', 'nothing', 'else', 'where', 'when', 'what',
+  'which', 'there', 'then', 'than', 'them', 'they', 'have', 'has', 'are', 'was', 'were', 'will', 'would',
+  'can', 'could', 'not', 'but', 'you', 'your', 'its', 'itself', 'to', 'of', 'in', 'on', 'at', 'by', 'as',
+  'or', 'if', 'so', 'do', 'does', 'use', 'using', 'new', 'old', 'same', 'now', 'just', 'also',
+]);
+
+export function focusLines(text, instruction, limit = 8) {
+  const words = [...new Set(String(instruction ?? '').toLowerCase().match(/[a-z_][a-z0-9_]{2,}/g) ?? [])].filter(
+    (w) => !FOCUS_STOPWORDS.has(w)
+  );
+  const quoted = [...String(instruction ?? '').matchAll(/["'`]([^"'`\n]{3,})["'`]/g)].map((m) => m[1].toLowerCase());
+  if (!words.length && !quoted.length) return [];
+
+  const scored = [];
+  String(text ?? '')
+    .split('\n')
+    .forEach((line, i) => {
+      const low = line.toLowerCase();
+      if (!low.trim()) return;
+      let score = 0;
+      for (const w of words) if (low.includes(w)) score += 1;
+      for (const q of quoted) if (low.includes(q)) score += 4;
+      if (score > 0) scored.push({ i, line, score });
+    });
+
+  return scored
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .slice(0, limit)
+    .sort((a, b) => a.i - b.i);
+}
+
 /** Shared user-message scaffolding for region-based code tasks. */
-function regionUserMessage({ instruction, path, code, project, extra }) {
+function regionUserMessage({ instruction, path, code, project, extra, protocol = 'edits' }) {
   const parts = [];
   if (path) parts.push(`FILE: ${path}`);
-  parts.push(`TASK: ${instruction}`);
   if (project) parts.push(`PROJECT FILES (real, compiling):\n${project}`);
   if (extra) parts.push(extra);
   if (!String(code ?? '').trim()) {
     parts.push('CREATE CODE FOR THIS EMPTY REGION/FILE (return the complete Spid3r code):');
+    parts.push(`TASK: ${instruction}`);
+    return parts.join('\n\n');
+  }
+
+  if (protocol === 'edits') {
+    // The focus block and the file come first; the task comes LAST.
+    //
+    // Order was measured, not assumed. With the task at the top, the 1.5 B code
+    // model answered a one-line request by rewriting the bottom third of the
+    // file — it followed the file, not the instruction. With the task after the
+    // file it emits the SEARCH block the protocol asks for. Recency wins at this
+    // parameter count, and the reminder sentence after the task makes the format
+    // the last thing read.
+    const focus = focusLines(code, instruction);
+    if (focus.length) {
+      parts.push(
+        `LINES THAT LOOK RELEVANT TO THE TASK (copy the SEARCH text from here, character for character):\n${focus
+          .map((f) => f.line)
+          .join('\n')}`
+      );
+    }
+    parts.push(`THE FILE:\n\`\`\`\n${code}\n\`\`\``);
+    parts.push(`TASK: ${instruction}`);
+    parts.push(
+      'Reply with SEARCH/REPLACE blocks only. The SEARCH text must be copied exactly from THE FILE above, ' +
+        'and the change must be limited to what the task asks for.'
+    );
   } else {
+    parts.push(`TASK: ${instruction}`);
     parts.push(`REPLACE THIS REGION (return the whole region, not just the changed lines):\n\`\`\`\n${code}\n\`\`\``);
   }
   return parts.join('\n\n');
 }
 
 /** Feature B — natural language to Spid3r. */
-export function buildGenerateMessages({ instruction, path, code, project, primer }) {
+export function buildGenerateMessages({ instruction, path, code, project, primer, protocol = 'edits' }) {
   return [
-    { role: 'system', content: codeSystemPreamble(primer) },
-    { role: 'user', content: regionUserMessage({ instruction, path, code, project }) },
+    { role: 'system', content: codeSystemPreamble(primer, { protocol }) },
+    { role: 'user', content: regionUserMessage({ instruction, path, code, project, protocol }) },
   ];
 }
 
 /** Feature E — refactor with the behaviour preserved. */
-export function buildRefactorMessages({ instruction, path, code, project, primer }) {
+export function buildRefactorMessages({ instruction, path, code, project, primer, protocol = 'edits' }) {
   const task = instruction?.trim()
     ? instruction.trim()
     : 'Refactor this region for clarity without changing what it does.';
   return [
-    { role: 'system', content: codeSystemPreamble(primer) },
+    { role: 'system', content: codeSystemPreamble(primer, { protocol }) },
     {
       role: 'user',
       content: regionUserMessage({
@@ -186,18 +331,140 @@ export function buildRefactorMessages({ instruction, path, code, project, primer
         path,
         code,
         project,
+        protocol,
       }),
     },
   ];
 }
 
+/**
+ * Repair turn — the accuracy loop.
+ *
+ * The first reply is generated without knowing whether it compiles. Feeding the
+ * compiler's own diagnostic back, plus the exact code that failed, turns "the
+ * card is disabled, press Fix with AI yourself" into one automatic correction.
+ * The instruction is narrow on purpose: a model asked to "fix everything" at
+ * this size rewrites the file.
+ */
+export function buildRepairMessages({ path, rejected, diagnostic, instruction }) {
+  const parts = [];
+  if (path) parts.push(`FILE: ${path}`);
+  if (instruction) parts.push(`ORIGINAL TASK: ${instruction}`);
+  parts.push(`THIS FILE DOES NOT COMPILE:\n\`\`\`\n${rejected}\n\`\`\``);
+  const diag = diagnostic
+    ? `${diagnostic.code ?? ''} ${diagnostic.message ?? ''}`.trim() +
+      (diagnostic.line ? ` (line ${diagnostic.line}, col ${diagnostic.col ?? 1})` : '')
+    : 'it does not compile';
+  parts.push(`COMPILER ERROR: ${diag}`);
+  if (String(diagnostic?.code ?? '') === 'E1027') {
+    // Verified against the compiler: "after expression, found keyword X" is
+    // reported on the line AFTER the mistake. Without this line a model
+    // repairs the named line, the error survives, and the repair is wasted.
+    parts.push(
+      'For a missing semicolon the compiler often names the line AFTER the mistake. ' +
+        'Check the end of the line above the reported one as well.'
+    );
+  }
+  parts.push(
+    'Fix ONLY that error. Keep every other line identical. ' +
+      'Return SEARCH/REPLACE blocks quoting the exact lines you change, and nothing else.'
+  );
+  return [
+    {
+      role: 'system',
+      content: [
+        'You are repairing Spid3r code that a compiler rejected.',
+        'Make the smallest change that removes the reported error.',
+        'Do not restructure, rename, or add features.',
+        'String literals use double quotes, closed on the same line.',
+        EDIT_PROTOCOL,
+      ].join('\n\n'),
+    },
+    { role: 'user', content: parts.join('\n\n') },
+  ];
+}
+
+/**
+ * Agent turn — one instruction, several files.
+ *
+ * A JSON tool protocol was considered and rejected: a 2–3 B model asked for
+ * `{"tool":"read","path":...}` produces malformed JSON far more often than it
+ * produces a correct SEARCH block. So the "agent" is a multi-file edit pass
+ * with an explicit section format, and the server does the reading, the
+ * patching and the compiling. What makes it agentic is that one instruction
+ * can change several files, and every change is verified before it is offered.
+ */
+export function buildAgentMessages({ instruction, openPath, openText, project, modules, primer }) {
+  const parts = [];
+  // Context first, task second-last, format last. Same recency finding as the
+  // single-region path: a small model follows the instruction that comes after
+  // the code, and the format reminder after that.
+  if (project) parts.push(`PROJECT FILES (real, on disk):\n${project}`);
+  if (openPath) {
+    const focus = focusLines(openText, instruction);
+    if (focus.length) {
+      parts.push(`LINES IN ${openPath} THAT LOOK RELEVANT (copy the SEARCH text from here):\n${focus.map((f) => f.line).join('\n')}`);
+    }
+    parts.push(
+      `OPEN FILE — ${openPath}:\n\`\`\`\n${String(openText ?? '').slice(0, 12000)}\n\`\`\``
+    );
+  }
+  // Modules sit immediately before the task. Measured: with the module source
+  // higher up, the model edited the importer it had just read instead of the
+  // module the task named — recency again.
+  if (modules) parts.push(modules);
+  parts.push(`TASK: ${instruction}`);
+  parts.push(
+    [
+      'Return one section per file you change, in exactly this format:',
+      '',
+      '=== FILE: relative/path.matrix',
+      '```',
+      '<<<<<<< SEARCH',
+      'exact existing text',
+      '=======',
+      'replacement text',
+      '>>>>>>> REPLACE',
+      '```',
+      '',
+      'Rules:',
+      '- Use the paths from PROJECT FILES. Do not invent a path.',
+      '- SEARCH text must be copied exactly from the file you were shown.',
+      '- If a file needs a new `public` declaration for an import to work, include that edit too.',
+      // Without this line the model answered NOCHANGE to "make this import
+      // compile": it could see both files and still not connect "not exported"
+      // to "the declaration is missing the word public".
+      '- A declaration marked (private) in PROJECT FILES cannot be imported. If an import fails, the fix is usually to add `public` to that declaration in its own file.',
+      '- Edit the file the task names. If it says "change the module", do not edit the importer — a missing export is fixed where the function is declared.',
+      '- If the task needs no change, reply with the single word: NOCHANGE',
+      '- No prose outside the sections.',
+    ].join('\n')
+  );
+  return [
+    { role: 'system', content: codeSystemPreamble(primer, { protocol: 'edits' }) },
+    { role: 'user', content: parts.join('\n\n') },
+  ];
+}
+
 /** Feature C — explanation of a selection. */
-export function buildExplainMessages({ question, path, code, project, primer }) {
+export function buildExplainMessages({ question, path, code, project, primer, truncated, totalChars, outline }) {
   const parts = [];
   if (path) parts.push(`FILE: ${path}`);
   parts.push(`QUESTION: ${question || 'What does this code do?'}`);
   if (project) parts.push(`PROJECT FILES (real, compiling):\n${project}`);
-  parts.push(`CODE:\n\`\`\`\n${code}\n\`\`\``);
+  // The outline is the whole file's shape in a few hundred characters, so an
+  // oversized file is answered from complete information about its structure
+  // plus real source for detail — instead of from the first 6 KB alone.
+  if (truncated && outline) parts.push(outline);
+  parts.push(`CODE${truncated ? ' (FIRST PART ONLY)' : ''}:\n\`\`\`\n${code}\n\`\`\``);
+  if (truncated) {
+    parts.push(
+      `NOTE: this file is ${totalChars} characters. The OUTLINE above covers every top-level ` +
+        'declaration in it; the CODE block is only the beginning of the source. ' +
+        'Answer about the whole file using the outline, and use the code for detail. ' +
+        'Do not claim to have read source that is not shown.'
+    );
+  }
   return [
     { role: 'system', content: explainSystemPreamble(primer) },
     { role: 'user', content: parts.join('\n\n') },
@@ -236,6 +503,70 @@ export function extractCodeBlock(text) {
   const inline = /```([\s\S]*?)```/.exec(body);
   if (inline) return inline[1].replace(/\s+$/, '');
   return null;
+}
+
+/**
+ * Pulls the edit text out of a reply.
+ *
+ * `extractCodeBlock` returns only the FIRST fence, which silently truncated
+ * every multi-block SEARCH/REPLACE answer to its first edit — the model did the
+ * work, and half of it was dropped on the floor. This keeps every fenced block
+ * that contains an edit marker, and falls back to the old behaviour for a
+ * single-region reply.
+ */
+export function extractEditText(text) {
+  const body = String(text ?? '').replace(/\r\n/g, '\n');
+  const fences = [...body.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((m) => m[1]);
+  const withMarkers = fences.filter((b) => /^[ \t]*(?:<{5,9}|-{5,9})/m.test(b));
+  if (withMarkers.length) return withMarkers.join('\n\n').replace(/\s+$/, '');
+  if (fences.length) return fences[0].replace(/\s+$/, '');
+
+  // Unfenced markers: keep from the first marker to the last closing marker so
+  // a model that ignored the fence still produces something applicable.
+  const open = body.search(/^[ \t]*(?:<{5,9}|-{5,9})/m);
+  if (open !== -1) {
+    const closes = [...body.matchAll(/^[ \t]*(?:>{5,9}|-{5,9})[ \t]*(?:REPLACE)?[ \t]*$/gm)];
+    const last = closes.length ? closes[closes.length - 1].index + closes[closes.length - 1][0].length : body.length;
+    return body.slice(open, last).replace(/\s+$/, '');
+  }
+  return null;
+}
+
+/** Normalises a path a model wrote into a workspace-relative one. */
+function cleanSectionPath(raw) {
+  return String(raw ?? '')
+    .trim()
+    .replace(/^["'`]|["'`]$/g, '')
+    .replace(/^\.\//, '')
+    .replace(/\\/g, '/');
+}
+
+/**
+ * Splits an agent reply into one section per file.
+ * @returns {Array<{path: string, code: string}>}
+ */
+export function parseFileSections(text) {
+  const body = String(text ?? '');
+  if (/\bNOCHANGE\b/.test(body)) return [];
+  // `FILE:` is optional: the model reliably writes `=== path.matrix` even when
+  // told to write `=== FILE: path.matrix`, and refusing that lost the whole
+  // answer. The extension is required, which is what keeps a `------- SEARCH`
+  // fence from being read as a section named "SEARCH".
+  const re = /^[ \t]*(?:={3,}|-{3,})[ \t]*(?:FILE:[ \t]*)?([\w./\\-]+\.(?:matrix|mt))[ \t]*$/gim;
+  const hits = [];
+  let m;
+  while ((m = re.exec(body)) !== null) {
+    hits.push({ path: cleanSectionPath(m[1]), at: m.index, end: re.lastIndex });
+  }
+  if (!hits.length) return [];
+  return hits
+    .map((hit, i) => {
+      const next = i + 1 < hits.length ? hits[i + 1].at : body.length;
+      const chunk = body.slice(hit.end, next);
+      const code = extractEditText(chunk) ?? extractCodeBlock(chunk) ?? '';
+      return { path: hit.path, code: code.trim() };
+    })
+    .filter((s) => s.path && s.code);
 }
 
 /** Strips FIM end markers and trailing chat template artefacts from a completion. */

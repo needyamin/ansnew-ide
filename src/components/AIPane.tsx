@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AiClient, type AiModelInfo, type Proposal } from '../lib/ai';
+import { AiClient, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
-import { extractProposedActions, isSafeWorkspacePath, parseSpid3rCommand, type ProposedAction } from '../lib/chat-actions';
+import {
+  extractProposedActions,
+  isSafeWorkspacePath,
+  normalizeWorkspacePath,
+  parseSpid3rCommand,
+  type ProposedAction,
+} from '../lib/chat-actions';
 import { parseDiff } from '../lib/diff';
 import { useIde, type FileNode } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
-import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff } from './icons';
+import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff, IconUser } from './icons';
 
 /**
  * AI assistant pane — plan.md §11 (Features B–F) / Phase 6.
@@ -55,8 +61,8 @@ interface Props {
     jit?: string;
     displayCommand: string;
   }) => Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }>;
-  /** Opens the first-run model manager (Phase 8). */
-  onOpenSetup: () => void;
+  /** Opens the first-run model manager (Phase 8). `modelId` names a model the manager should download immediately. */
+  onOpenSetup: (modelId?: string) => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
@@ -66,6 +72,10 @@ interface PermissionItem {
   editablePath?: string;
   proposal?: Proposal | null;
   proposeError?: string;
+  /** The compiler diagnostic behind an invalid proposal, used for auto-repair. */
+  diagnostic?: Record<string, unknown> | null;
+  /** True once the bridge has tried to repair this card, so it only tries once. */
+  repaired?: boolean;
   status: 'pending' | 'running' | 'allowed' | 'denied' | 'failed';
   result?: { ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string };
 }
@@ -80,6 +90,9 @@ interface ChatMessage {
   proposalStatus?: ProposalStatus;
   /** True when approving this proposal creates a file instead of editing one. */
   newFile?: boolean;
+  /** One instruction, several files (the agent turn). */
+  agentProposals?: AgentProposal[];
+  agentStatus?: Record<string, ProposalStatus>;
   /** Permission-gated actions (create/update file, run Spid3r command). */
   permissions?: PermissionItem[];
   /** Small caption: which action produced this, and how long it took. */
@@ -268,7 +281,8 @@ export function AIPane({
   const grownRef = useRef(false);
   useEffect(() => {
     if (grownRef.current) return;
-    if (!messages.some((m) => m.proposal || (m.permissions && m.permissions.length > 0))) return;
+    if (!messages.some((m) => m.proposal || m.agentProposals?.length || (m.permissions && m.permissions.length > 0)))
+      return;
     grownRef.current = true;
     window.dispatchEvent(new CustomEvent('spid3r:panelheight', { detail: { height: 430 } }));
   }, [messages]);
@@ -291,7 +305,7 @@ export function AIPane({
       return next;
     });
 
-  const begin = (label: string, meta: string) => {
+  const begin = (label: string, meta?: string) => {
     idRef.current += 1;
     stickToBottomRef.current = true;
     setMessages((prev) => [
@@ -338,10 +352,56 @@ export function AIPane({
     );
   };
 
-  /** Computes a read-only preview diff + compiler verdict for a file permission card. */
+  /**
+   * One repair round for a card the compiler rejected.
+   *
+   * Runs at most once per card: a model that cannot fix its own error in one
+   * attempt will not fix it in five, and each attempt is a full CPU generation.
+   * The result replaces the card's proposal, so approval still means "apply
+   * these bytes", not "trust the model twice".
+   */
+  const autoRepairPermission = (
+    msgIdx: number,
+    permId: string,
+    targetPath: string,
+    baseline: string,
+    proposal: Proposal,
+    diagnostic: Record<string, unknown> | null
+  ) => {
+    if (!ai || !state.ai.enabled) return;
+    updatePermission(msgIdx, permId, (cur) => (cur.repaired ? cur : { ...cur, repaired: true }));
+    const candidate = baseline.slice(0, proposal.regionStart) + proposal.proposed + baseline.slice(proposal.regionEnd);
+    ai.repair(
+      { text: baseline, path: targetPath, code: proposal.proposed, candidate, diagnostic },
+      {
+        onDone: (res) => {
+          if (!res.proposal) return;
+          updatePermission(msgIdx, permId, (cur) => ({
+            ...cur,
+            proposal: res.proposal ?? null,
+            diagnostic: null,
+            proposeError: undefined,
+          }));
+          onToast('The AI repaired its own change so it compiles.', 'info');
+        },
+        onError: () => {
+          /* the original card keeps its diagnostic — nothing is hidden */
+        },
+      }
+    );
+  };
+
+  /**
+   * Computes a read-only preview diff + compiler verdict for a file card.
+   *
+   * The region is resolved by the bridge (`locate: true`), not here. The pane
+   * cannot know which function a fragment belongs to, and its old guess —
+   * "anchor on a declaration, else replace the whole file" — is exactly what
+   * made a same-file edit either destructive or impossible.
+   */
   const previewPermissionDiff = async (msgIdx: number, item: PermissionItem) => {
     if (!ai || item.action.kind === 'run_command') return;
-    const targetPath = (item.editablePath ?? item.action.path).trim();
+    const targetPath = normalizeWorkspacePath(item.editablePath ?? item.action.path);
     if (!targetPath || !isSafeWorkspacePath(targetPath)) return;
 
     let baseline = '';
@@ -359,10 +419,18 @@ export function AIPane({
     }
 
     ai.propose(
-      { text: baseline, path: targetPath, regionStart: 0, regionEnd: baseline.length, proposed: item.action.content },
+      { text: baseline, path: targetPath, proposed: item.action.content, locate: true },
       {
         onDone: (res) => {
-          updatePermission(msgIdx, item.id, (cur) => ({ ...cur, proposal: res.proposal ?? null, proposeError: undefined }));
+          updatePermission(msgIdx, item.id, (cur) => ({
+            ...cur,
+            proposal: res.proposal ?? null,
+            proposeError: res.proposal ? undefined : 'the bridge could not place this code in the file',
+            diagnostic: res.diagnostic ?? null,
+          }));
+          if (res.proposal && !res.proposal.valid) {
+            void autoRepairPermission(msgIdx, item.id, targetPath, baseline, res.proposal, res.diagnostic ?? null);
+          }
         },
         onError: (message) => {
           updatePermission(msgIdx, item.id, (cur) => ({ ...cur, proposeError: message }));
@@ -375,7 +443,7 @@ export function AIPane({
   const approvePermission = async (msgIdx: number, item: PermissionItem) => {
     updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'running' }));
     if (item.action.kind === 'write_file') {
-      const targetPath = (item.editablePath ?? item.action.path).trim();
+      const targetPath = normalizeWorkspacePath(item.editablePath ?? item.action.path);
       if (!isSafeWorkspacePath(targetPath)) {
         onToast(`Unsafe file path: ${targetPath}`, 'error');
         updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'failed' }));
@@ -387,13 +455,25 @@ export function AIPane({
     }
 
     if (item.action.kind === 'edit_file') {
-      const targetPath = (item.editablePath ?? item.action.path).trim();
+      const targetPath = normalizeWorkspacePath(item.editablePath ?? item.action.path);
       if (!isSafeWorkspacePath(targetPath)) {
         onToast(`Unsafe file path: ${targetPath}`, 'error');
         updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'failed' }));
         return;
       }
-      const ok = await onUpdateFile(targetPath, item.action.content, item.proposal ?? undefined);
+      // The last line of defence moved to the bridge: it is the only side that
+      // knows where the fragment belongs. If it could not place the code, there
+      // is no safe region to write, so nothing is written.
+      if (!item.proposal) {
+        onToast(
+          item.proposeError ??
+            'This change could not be placed in the file — ask the AI to name the function or class it edits.',
+          'error'
+        );
+        updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: 'failed' }));
+        return;
+      }
+      const ok = await onUpdateFile(targetPath, item.proposal.proposed, item.proposal);
       updatePermission(msgIdx, item.id, (cur) => ({ ...cur, status: ok ? 'allowed' : 'failed' }));
       return;
     }
@@ -442,6 +522,7 @@ export function AIPane({
         !a.error &&
         !a.streaming &&
         !a.proposal &&
+        !a.agentProposals?.length &&
         a.content.trim() &&
         a.content.trim() !== 'Cancelled.' &&
         !a.content.endsWith('[stopped]')
@@ -457,7 +538,7 @@ export function AIPane({
       state.tabs.map((t) => t.path)
     );
     const targetMsgIdx = messages.length + 1;
-    begin(text, 'chat');
+    begin(text);
     // Ground the question in what the user is looking at: the selection when
     // there is one, otherwise the open buffer, plus the project index when the
     // toggle is on. Without this the chat answered from thin air while the
@@ -472,7 +553,7 @@ export function AIPane({
         text: selection.trim() ? undefined : target?.text,
         selection: selection.trim() ? selection : undefined,
         project: state.ai.projectContext,
-        maxTokens: 512,
+        maxTokens: 1024,
       },
       {
         onToken: appendToken,
@@ -488,6 +569,11 @@ export function AIPane({
           finishMessage({
             content: replyText,
             permissions: permissions.length > 0 ? permissions : undefined,
+            // Say so when the answer only exists because the bridge resumed a
+            // cut-off reply — a silently stitched answer reads as one pass.
+            // A plain chat reply carries no tag at all: the role row already
+            // says who is speaking, and VS Code does not label its replies.
+            meta: result.continuations ? `chat · continued ${result.continuations}×` : undefined,
           });
           for (const item of permissions) {
             if (item.action.kind === 'write_file' || item.action.kind === 'edit_file') {
@@ -539,7 +625,11 @@ export function AIPane({
     }
     setProposing(index);
     ai.propose(
-      { text: target.text, path: target.path, regionStart: start, regionEnd: end, proposed },
+      // With no selection the fragment is located by the bridge: if it quotes an
+      // existing function it replaces that function, and if it is new code it
+      // inserts at the cursor. Sending a bare cursor offset as the region is
+      // what made "change this function" insert a duplicate instead.
+      { text: target.text, path: target.path, regionStart: start, regionEnd: end, proposed, locate: !hasSelection },
       {
         onDone: (result) => {
           setProposing(null);
@@ -631,7 +721,9 @@ export function AIPane({
           content: result.text.trim() || '(empty response)',
           proposal: result.proposal ?? undefined,
           proposalStatus: result.proposal ? 'pending' : undefined,
-          meta: `${kind} · ${result.totalMs ?? '?'} ms${result.proposal ? (result.proposal.valid ? '' : ' · check failed') : ''}`,
+          meta: `${kind} · ${result.totalMs ?? '?'} ms${result.proposal ? (result.proposal.valid ? '' : ' · check failed') : ''}${
+            result.continuations ? ` · continued ${result.continuations}×` : ''
+          }`,
         });
         settle();
       },
@@ -657,6 +749,74 @@ export function AIPane({
     cancelRef.current = handle.cancel;
   };
 
+  // ------------------------------------------------------------ agent
+  /**
+   * One instruction, several files.
+   *
+   * This is the multi-file path: the bridge reads each baseline, applies the
+   * model's edits with the patch engine, and compiles every candidate. Each
+   * file arrives as its own approval card, so "agentic" still means the user
+   * approves each write — it just no longer means "one file at a time".
+   */
+  const runAgent = (instruction: string) => {
+    if (!ai || !state.ai.enabled || busy) return;
+    const text = instruction.trim();
+    if (!text) {
+      onToast('Describe the change you want across files.', 'warning');
+      return;
+    }
+    setInput('');
+    const target = onGetTarget();
+    begin(text, 'agent · multi-file');
+    cancelRef.current = ai.agent(
+      { instruction: text, text: target?.text, path: target?.path },
+      {
+        onToken: appendToken,
+        onDone: (result) => {
+          const all = result.proposals ?? [];
+          const usable = all.filter((p) => !p.error);
+          const failed = all.filter((p) => p.error);
+          finishMessage({
+            content: result.text.trim(),
+            agentProposals: all.length ? all : undefined,
+            agentStatus: Object.fromEntries(usable.map((p) => [p.path, 'pending' as ProposalStatus])),
+            meta: `agent · ${usable.length} file${usable.length === 1 ? '' : 's'}${
+              failed.length ? ` · ${failed.length} skipped` : ''
+            }`,
+          });
+          settle();
+        },
+        onError: (message) => {
+          finishMessage({ content: message, error: true });
+          settle();
+        },
+        onCancelled: () => {
+          finishMessage({ content: 'Cancelled.' });
+          settle();
+        },
+      }
+    ).cancel;
+  };
+
+  const applyAgentProposal = (index: number, p: AgentProposal) => {
+    void onUpdateFile(p.path, p.text ?? p.proposed, p).then((ok) => {
+      setMessages((prev) =>
+        prev.map((m, i) =>
+          i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: ok ? 'applied' : 'rejected' } } : m
+        )
+      );
+      onToast(ok ? `Updated ${p.path}` : `Could not update ${p.path}`, ok ? 'success' : 'error');
+    });
+  };
+
+  const rejectAgentProposal = (index: number, p: AgentProposal) => {
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: 'rejected' } } : m
+      )
+    );
+  };
+
   // ------------------------------------------------------ explain / diagnose
 
   const runExplain = (question?: string) => {
@@ -673,7 +833,10 @@ export function AIPane({
     cancelRef.current = ai.explain(
       {
         question,
-        selection: code.slice(0, 6000),
+        // Sent whole: the bridge owns the context budget and is the only side
+        // that can tell the model "you are seeing 6 KB of a 125 KB file".
+        // Slicing here made that invisible and the answer silently partial.
+        selection: code,
         path: target?.path,
         text: target?.text,
         project: state.ai.projectContext,
@@ -681,7 +844,10 @@ export function AIPane({
       {
         onToken: appendToken,
         onDone: (result) => {
-          finishMessage({ content: result.text.trim() || '(empty response)' });
+          finishMessage({
+            content: result.text.trim() || '(empty response)',
+            meta: result.continuations ? `explain · continued ${result.continuations}×` : 'explain',
+          });
           settle();
         },
         onError: (message) => {
@@ -868,6 +1034,19 @@ export function AIPane({
    */
   const chatCandidates = models.filter((m) => (m.tasks ?? [m.task]).includes('chat'));
   const preferred = state.ai.preferredChatModelId ?? chatCandidates.find((m) => m.usable !== false && m.present)?.id ?? null;
+  /**
+   * Entries the picker lists but cannot select — weights absent, or a colibri
+   * import not yet run. Each one needs a one-click path to the model manager:
+   * a disabled <option> is a dead end otherwise, because the only other route
+   * (the "AI: Model Setup" palette entry) is undiscoverable from a grayed row.
+   */
+  const missingModelIds = Array.from(
+    new Set([
+      ...(chatModel && !chatModel.present ? [chatModel.id] : []),
+      ...(codeModel && !codeModel.present ? [codeModel.id] : []),
+      ...chatCandidates.filter((m) => !(m.usable !== false && m.present)).map((m) => m.id),
+    ])
+  );
   const switching = switchingModel !== null;
   const switchModel = (modelId: string) => {
     if (!ai || switching || modelId === state.ai.preferredChatModelId) return;
@@ -912,9 +1091,16 @@ export function AIPane({
             Start AI
           </button>
         )}
-        {(chatModel && !chatModel.present) || (codeModel && !codeModel.present) ? (
-          <button className="mini" style={{ color: 'var(--warning)' }} onClick={onOpenSetup} title="Open the model manager">
-            model weights missing — set up
+        {missingModelIds.length > 0 ? (
+          <button
+            className="mini"
+            style={{ color: 'var(--warning)' }}
+            // Naming the model makes the manager start its download on open —
+            // the click is the whole setup, not a detour into a list.
+            onClick={() => onOpenSetup(missingModelIds[0])}
+            title="Open the model manager and start the download (resumable, SHA-256 verified)"
+          >
+            {missingModelIds.length === 1 ? `${missingModelIds[0]} — download` : 'model weights missing — set up'}
           </button>
         ) : null}
         <div style={{ flex: 1 }} />
@@ -973,7 +1159,21 @@ export function AIPane({
               const asNewFile = Boolean(named && named !== activePath);
               return (
               <div key={i} className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}>
-                {m.meta && <div className="aipane__msg-meta">{m.meta}</div>}
+                {/* VS Code Copilot Chat anatomy: an avatar + role row above each
+                    message, "You" and "Copilot" alike. The stream status lives
+                    in this row too — "Thinking…" below wasted a whole line. */}
+                <div className="aipane__msg-head">
+                  <span className="aipane__msg-avatar" aria-hidden>
+                    {m.role === 'user' ? <IconUser size={13} /> : <IconSparkle size={13} />}
+                  </span>
+                  <span className="aipane__msg-role">{m.role === 'user' ? 'You' : 'Spid3r'}</span>
+                  {m.streaming && m.role === 'assistant' && !m.content && (
+                    <span className="aipane__msg-status">
+                      {state.ai.phase === 'starting' ? 'starting engine…' : 'thinking…'}
+                    </span>
+                  )}
+                  {m.meta && <span className="aipane__msg-meta">{m.meta}</span>}
+                </div>
                 {m.proposal ? (
                   <>
                     {m.content && (
@@ -988,12 +1188,18 @@ export function AIPane({
                       isNewFile={Boolean(m.newFile)}
                       onApprove={(p) => applyProposal(i, p)}
                       onReject={() => rejectProposal(i)}
-                      onFix={(p) =>
+                      onFix={(p) => {
+                        // The card can be here for two reasons: a structural
+                        // rejection (invalidReason) or a semantic warning
+                        // (semantic). Quoting the wrong one sends the model a
+                        // message that names no diagnostic at all.
+                        const why = p.semantic
+                          ? `still reports ${p.semantic.code ?? 'an error'}: ${p.semantic.message}`
+                          : `rejected this code with: ${p.invalidReason ?? 'it does not compile'}`;
                         sendChat(
-                          `The Spid3r compiler rejected this code with: ${p.invalidReason ?? 'it does not compile'}. ` +
-                            `Return the corrected code as one matrix code block, and nothing else.\n\n\`\`\`matrix\n${p.proposed}\n\`\`\``
-                        )
-                      }
+                          `The Spid3r compiler ${why}. Return the corrected code as one matrix code block, and nothing else.\n\n\`\`\`matrix\n${p.proposed}\n\`\`\``
+                        );
+                      }}
                     />
                   </>
                 ) : m.role === 'assistant' ? (
@@ -1006,14 +1212,34 @@ export function AIPane({
                         onInsertCode={onInsertCode}
                         onToast={onToast}
                       />
-                    ) : m.streaming ? (
-                      state.ai.phase === 'starting' ? 'Loading AI model…' : 'Thinking…'
-                    ) : (
-                      ''
-                    )}
+                    ) : null}
                   </div>
                 ) : (
                   <div className="aipane__msg-text">{m.content}</div>
+                )}
+                {m.agentProposals && m.agentProposals.length > 0 && (
+                  <div className="aipane__perms">
+                    {m.agentProposals.map((p, k) =>
+                      p.error ? (
+                        <div key={`${p.path}-err-${k}`} className="perm-card">
+                          <div className="perm-card__head">
+                            <span className="perm-card__badge perm-card__badge--edit">SKIPPED</span>
+                            <span className="perm-card__summary">{p.path}</span>
+                          </div>
+                          <div className="perm-card__warn">{p.error}</div>
+                        </div>
+                      ) : (
+                        <DiffView
+                          key={`${p.path}-${p.strategy ?? 'edit'}-${k}`}
+                          proposal={p}
+                          status={m.agentStatus?.[p.path] ?? 'pending'}
+                          writesToDisk
+                          onApprove={() => applyAgentProposal(i, p)}
+                          onReject={() => rejectAgentProposal(i, p)}
+                        />
+                      )
+                    )}
+                  </div>
                 )}
                 {m.permissions && m.permissions.length > 0 && (
                   <div className="aipane__perms">
@@ -1175,6 +1401,14 @@ export function AIPane({
               >
                 Refactor
               </button>
+              <button
+                className="mini"
+                disabled={busy}
+                onClick={() => runAgent(input)}
+                title="Change several files from one instruction — each file arrives as its own diff, compiler-checked"
+              >
+                Multi-file
+              </button>
               <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
                 Explain
               </button>
@@ -1217,11 +1451,16 @@ function PermissionCard({
 }) {
   const { action } = item;
   const isFile = action.kind === 'write_file' || action.kind === 'edit_file';
-  const effectivePath = isFile ? (item.editablePath ?? action.path) : '';
+  const effectivePath = isFile ? normalizeWorkspacePath(item.editablePath ?? action.path) : '';
   const isMatrix = isFile && /\.(matrix|mt)$/i.test(effectivePath.trim());
   const parseBlocked = Boolean(isMatrix && item.proposal && !item.proposal.valid);
   const cmdInvalid = action.kind === 'run_command' && !action.parsed.valid;
-  const allowDisabled = item.status !== 'pending' || parseBlocked || cmdInvalid;
+  // An edit with no located region has nothing safe to write. The bridge says
+  // why in `proposeError`; until it answers, the card is "locating…" and Allow
+  // stays disabled rather than falling back to a whole-file overwrite.
+  const cannotLocate = action.kind === 'edit_file' && !item.proposal;
+  const locating = cannotLocate && !item.proposeError;
+  const allowDisabled = item.status !== 'pending' || parseBlocked || cmdInvalid || cannotLocate;
 
   const badgeLabel =
     action.kind === 'write_file'
@@ -1242,11 +1481,16 @@ function PermissionCard({
         {isMatrix && item.proposal && (
           <span className={`diff__badge diff__badge--${item.proposal.valid ? 'ok' : 'bad'}`}>
             {item.proposal.valid
-              ? 'parses'
+              ? item.proposal.repaired
+                ? 'parses · repaired'
+                : `parses${item.proposal.strategy ? ` · ${item.proposal.strategy}` : ''}`
               : `check failed${item.proposal.invalidReason ? `: ${item.proposal.invalidReason}` : ''}`}
           </span>
         )}
       </div>
+
+      {locating && <div className="perm-card__warn">Locating the region this code belongs to…</div>}
+      {item.proposeError && <div className="perm-card__warn">{item.proposeError}</div>}
 
       {action.kind === 'write_file' && item.status === 'pending' && (
         <div className="perm-card__path-row">

@@ -16,6 +16,11 @@
  *   { type: 'explain',  id, question?, text?, selection?, path?, project? }
  *   { type: 'diagnose', id, diagnostics, text?, path?, output?, project? }
  *
+ * Phase 11 (editing that actually lands):
+ *   { type: 'propose', id, text, path, proposed, regionStart?, regionEnd?, locate? }
+ *   { type: 'repair',  id, text, path, code, candidate?, diagnostic?, instruction? }
+ *   { type: 'agent',   id, instruction, text?, path?, maxTokens? }
+ *
  * Phase 8 (first-run model manager):
  *   { type: 'models' }                           inventory + weights directory
  *   { type: 'download', id, modelId }            resumable, SHA-256 verified
@@ -47,29 +52,63 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { listModels, modelForTask, downloadModel, verifyModel, MODELS_DIR } from './models.js';
+import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, MODELS_DIR } from './models.js';
 import { hardwareInfo } from './hardware.js';
 import {
+  buildAgentMessages,
   buildDiagnoseMessages,
   buildExplainMessages,
   buildFimPrompt,
   buildGenerateMessages,
   buildRefactorMessages,
+  buildRepairMessages,
   chatContextBlock,
   chatSystemPreamble,
   cleanCompletion,
   extractCodeBlock,
+  extractEditText,
+  parseFileSections,
 } from './prompts.js';
 import { buildContext } from './context.js';
+import { buildOutline } from './outline.js';
 import { getConfig, setConfigOverride } from './config.js';
 import { unifiedDiff } from './diff.js';
-import { languagePrimer, projectContext, projectIndex } from './grounding.js';
+import { applyPatch, duplicatesIntroduced, minimalSpan, trustRegion } from './patch.js';
+import { diagnosticTargets, exportDecl, exportedDecls } from './language.js';
+import { returnTypeFixes, semicolonFixes } from './repairs.js';
+import { languagePrimer, moduleContext, moduleSources, projectContext, projectIndex } from './grounding.js';
 
 /**
  * A model asked to rewrite more than this will not return it intact on CPU at
- * these parameter counts. Refusing with a clear message beats a corrupt diff.
+ * these parameter counts. Exceeding it no longer refuses the request — it
+ * switches the prompt to SEARCH/REPLACE over an outline, which is how a large
+ * file becomes editable instead of "select a block under 6000 chars".
  */
 const MAX_REGION_CHARS = 6000;
+/**
+ * How much of a large file is shown when the whole thing will not fit.
+ * The outline covers every declaration; the excerpt is for detail.
+ */
+const LARGE_FILE_EXCERPT_CHARS = 6000;
+/** One agent turn may touch this many files. */
+const MAX_AGENT_FILES = 4;
+/** A reply larger than this is not a patch, it is a rewrite attempt. */
+const MAX_EDIT_REPLY_CHARS = 24000;
+/**
+ * How much real source an explanation gets. Larger than MAX_REGION_CHARS
+ * because the 16 K context can hold it, and because an explanation is read
+ * rather than written back — there is no region to return intact.
+ */
+const EXPLAIN_SOURCE_CHARS = 12000;
+/**
+ * How much source an explanation gets when the file is mostly repetition.
+ *
+ * Twelve kilobytes of the same function repeated 43 times overpowers a
+ * three-hundred-character outline that says "900 copies": the model counts what
+ * it can see and ignores the summary. When the outline proves the file is
+ * repetitive, the excerpt shrinks to a sample so the outline carries the answer.
+ */
+const EXPLAIN_EXCERPT_CHARS = 2500;
 
 /**
  * The compiler's own phase names. `spid3r check --json` emits `lexer`,
@@ -92,7 +131,20 @@ const STRUCTURAL_PHASES = new Set(['lexer', 'parser']);
  * provable, and the client can rebuild the socket and resend instead of
  * reporting a timeout 150 s later.
  */
-const ACKED_TYPES = new Set(['complete', 'chat', 'generate', 'refactor', 'explain', 'diagnose', 'propose', 'download', 'verify', 'selectModel']);
+const ACKED_TYPES = new Set([
+  'complete',
+  'chat',
+  'generate',
+  'refactor',
+  'explain',
+  'diagnose',
+  'propose',
+  'repair',
+  'agent',
+  'download',
+  'verify',
+  'selectModel',
+]);
 
 let validateCounter = 0;
 
@@ -107,6 +159,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
   };
   /** downloadId → AbortController. Cancelling frees the socket, not the file. */
   const downloads = new Map();
+  /** modelIds with a transfer in flight — a delete must not race a download. */
+  const downloadingModels = new Set();
   /**
    * Request ids started by THIS socket. Closing a socket may only cancel its
    * own work: the renderer opens one-shot sockets for `status` / `project` /
@@ -178,7 +232,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
    * Semantic warnings are acceptable — they don't make a suggestion wrong.
    */
   function validateParse(candidateText) {
-    if (!spid3rBin) return Promise.resolve({ ok: true, skipped: true });
+    if (!spid3rBin) return Promise.resolve({ ok: true, skipped: true, semantic: null });
     // Unique name: two sockets validating concurrently must not race on one file.
     const tmp = path.join(workspaceRoot, `_ai_validate_${process.pid}_${++validateCounter}.matrix`);
     fs.writeFileSync(tmp, candidateText, 'utf8');
@@ -191,7 +245,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       child.stdout.on('data', (d) => (out += d.toString()));
       child.on('close', () => {
         fs.rmSync(tmp, { force: true });
-        const parseErrors = out
+        const errors = out
           .split('\n')
           .filter((l) => l.trim().startsWith('{'))
           .map((l) => {
@@ -201,10 +255,22 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
               return null;
             }
           })
-          .filter((d) => d && d.severity === 'error' && STRUCTURAL_PHASES.has(String(d.phase)));
-        resolve({ ok: parseErrors.length === 0, diagnostic: parseErrors[0] || null });
+          .filter((d) => d && d.severity === 'error');
+        const structural = errors.filter((d) => STRUCTURAL_PHASES.has(String(d.phase)));
+        // A semantic error does not block (a type mismatch can be the change
+        // the user wants), but it must not be hidden either: a card that says
+        // "parses" for code whose import does not resolve is a lie the user
+        // only discovers by running it.
+        const semantic = errors.find((d) => !STRUCTURAL_PHASES.has(String(d.phase))) ?? null;
+        resolve({
+          ok: structural.length === 0,
+          diagnostic: structural[0] || null,
+          semantic,
+          errors,
+          errorCount: errors.length,
+        });
       });
-      child.on('error', () => resolve({ ok: true, skipped: true }));
+      child.on('error', () => resolve({ ok: true, skipped: true, semantic: null }));
     });
   }
 
@@ -242,33 +308,265 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     return { start: s, end: e, original: text.slice(s, e) };
   }
 
+  /** The non-blocking compiler finding attached to a proposal, if any. */
+  const semanticOf = (check) =>
+    check?.semantic
+      ? { code: check.semantic.code ?? null, message: String(check.semantic.message ?? '').slice(0, 200) }
+      : null;
+
   /**
    * Builds the approval payload from the model's reply.
-   * `fallbackToRaw` is only used for generate/refactor, where a missing fence
-   * usually means the model ignored the format — the compiler then decides.
+   *
+   * The region is resolved by `patch.js`, not by slicing the buffer with the
+   * offsets the client happened to send. That is the whole fix for "same file
+   * edit not working": a reply that quotes one function is anchored to that
+   * function, a reply that quotes exact lines is applied to those lines, and a
+   * reply that matches nothing is refused with a reason instead of replacing
+   * the file with a fragment.
    */
-  function makeProposal({ path: label, text, start, end, original, reply }) {
-    const block = extractCodeBlock(reply);
-    const proposed = block != null ? block : String(reply ?? '').trim();
-    if (!proposed.trim()) return { proposal: null, reason: 'model returned no code' };
-    const candidate = text.slice(0, start) + proposed + text.slice(end);
-    const diff = unifiedDiff(original, proposed, { label: label || 'region' });
+  function makeProposal({ label, text, reply, hintStart, hintEnd, mode = 'locate' }) {
+    // `propose` is called with code the client already pulled out of a chat
+    // reply, so it usually has no fence. `extractEditText` handles fenced and
+    // SEARCH/REPLACE replies; the raw text is the fallback, not a failure.
+    const raw = extractEditText(reply) ?? String(reply ?? '').trim();
+    if (!raw || !raw.trim()) return { proposal: null, reason: 'model returned no code' };
+    if (raw.length > MAX_EDIT_REPLY_CHARS) {
+      return { proposal: null, reason: `the reply was ${raw.length} characters — too large to be a patch` };
+    }
+    const patched = applyPatch(text, raw, { hintStart, hintEnd, mode });
+    if (!patched.ok) return { proposal: null, reason: patched.error };
+    // A change that creates a second copy of a top-level declaration is an
+    // insert that should have been a replace. It compiles, so the compiler
+    // gate cannot catch it — this is the guard that can.
+    const dupes = duplicatesIntroduced(text, patched.text);
+    if (dupes.length) {
+      return {
+        proposal: null,
+        reason: `this change would create a second ${dupes[0]} — the edit was inserted instead of replacing the original. Select the code to replace, or ask the AI to quote it exactly.`,
+      };
+    }
+    const diff = unifiedDiff(patched.original, patched.replacement, { label: label || 'region' });
     return {
       proposal: {
         path: label || '',
-        regionStart: start,
-        regionEnd: end,
-        original,
-        proposed,
+        regionStart: patched.start,
+        regionEnd: patched.end,
+        original: patched.original,
+        proposed: patched.replacement,
         diff: diff.diff,
         added: diff.added,
         removed: diff.removed,
+        /** Which strategy placed the edit — reported so a bad anchor is visible. */
+        strategy: patched.strategy,
         /** Filled by the caller after validation. */
         valid: true,
         invalidReason: null,
       },
-      candidate,
-      fenced: block != null,
+      candidate: patched.text,
+      fenced: true,
+    };
+  }
+
+  /**
+   * One automatic repair round.
+   *
+   * The first reply is generated blind: the model cannot know whether it
+   * compiles. Rather than hand the user a disabled card and a "Fix with AI"
+   * button, feed the compiler's own diagnostic back once. The repair is applied
+   * against the *candidate* file (not the original), so a SEARCH block quoted
+   * from the broken candidate still matches, and the final proposal is the
+   * combined baseline→fixed span — one diff, not two.
+   */
+  async function repairCandidate({ requestId, label, baseline, candidate, diagnostic, instruction }) {
+    const cfg = getConfig();
+    const messages = buildRepairMessages({ path: label, rejected: candidate, diagnostic, instruction });
+    const result = await generateOwned({
+      requestId: `${requestId}-repair`,
+      messages,
+      maxTokens: Number(cfg.maxTokensCode),
+      temperature: 0,
+      continueOnLength: true,
+      maxContinuations: 2,
+      continuationBudgetChars: Number(cfg.continuationBudgetChars),
+    });
+    const fixed = applyPatch(candidate, extractEditText(result.text) ?? '', { mode: 'locate' });
+    if (!fixed.ok) return { proposal: null, reason: fixed.error };
+    const span = minimalSpan(baseline, fixed.text);
+    if (!span.changed) return { proposal: null, reason: 'the repair produced no change' };
+    const check = await validateParse(fixed.text);
+    if (!check.ok) return { proposal: null, reason: 'the repaired code still does not compile' };
+    const diff = unifiedDiff(span.original, span.replacement, { label: label || 'region' });
+    return {
+      proposal: {
+        path: label || '',
+        regionStart: span.start,
+        regionEnd: span.end,
+        original: span.original,
+        proposed: span.replacement,
+        diff: diff.diff,
+        added: diff.added,
+        removed: diff.removed,
+        strategy: 'repair',
+        valid: true,
+        invalidReason: null,
+        semantic: semanticOf(check),
+        repaired: true,
+      },
+      candidate: fixed.text,
+    };
+  }
+
+  /**
+   * Deterministic proposals derived from compiler diagnostics.
+   *
+   * Used when the model's own answer did not resolve the error the compiler
+   * reported. For E1300 the fix is not a judgement call — the compiler names
+   * the symbol, the declaring file and the keyword to add — so making a 1.5 B
+   * model rediscover that is both slower and less reliable than doing it here.
+   * Measured: asked to fix a private import, the code model edits the importer
+   * and leaves the error in place; the deterministic path cannot.
+   *
+   * Nothing is written to disk and nothing is applied: each result is a normal
+   * proposal, compiler-checked, and still requires approval.
+   */
+  async function compilerFixProposals({ diagnostics, exclude }) {
+    const targets = diagnosticTargets(diagnostics);
+    const out = [];
+    const touched = new Set(exclude ?? []);
+    for (const target of targets.slice(0, 4)) {
+      if (touched.has(target.file)) continue;
+      let baseline;
+      try {
+        baseline = fs.readFileSync(resolveWorkspaceFile(target.file), 'utf8');
+      } catch {
+        continue;
+      }
+      const fixed = exportDecl(baseline, target.symbol, target.kind);
+      if (!fixed.ok) continue;
+      // Post-condition, not a hope: the symbol must now be exported.
+      if (!exportedDecls(fixed.text).some((d) => d.name === target.symbol)) continue;
+      const check = await validateParse(fixed.text);
+      if (!check.ok) continue;
+      const diff = unifiedDiff(fixed.original, fixed.replacement, { label: target.file });
+      out.push({
+        path: target.file,
+        regionStart: fixed.start,
+        regionEnd: fixed.end,
+        original: fixed.original,
+        proposed: fixed.replacement,
+        diff: diff.diff,
+        added: diff.added,
+        removed: diff.removed,
+        strategy: 'compiler-fix',
+        valid: true,
+        invalidReason: null,
+        semantic: semanticOf(check),
+        reason: `${target.code}: ${target.message}`,
+      });
+      touched.add(target.file);
+    }
+    return out;
+  }
+
+  /**
+   * Deterministic fix for an error the compiler locates well enough to repair
+   * without a model round-trip.
+   *
+   * Runs BEFORE the model repair everywhere a proposal can fail to compile.
+   * Each round appends what E1027 asks for and re-compiles, so several missing
+   * semicolons are handled in one pass and a wrong guess costs one compiler
+   * run, not a broken file. Returns null whenever the compiler is not
+   * satisfied — the caller then falls through to the model repair unchanged.
+   */
+  async function deterministicFix({ label, baseline, candidate }) {
+    if (!spid3rBin) return null;
+    let current = candidate;
+    let applied = 0;
+    for (let round = 0; round < 6; round += 1) {
+      const check = await validateParse(current);
+      if (check.ok) break;
+      const diagnostic = check.diagnostic;
+      if (!diagnostic || String(diagnostic.code) !== 'E1027') break;
+      const fixed = semicolonFixes(current, diagnostic);
+      if (!fixed.ok || fixed.text === current) break;
+      current = fixed.text;
+      applied += 1;
+    }
+    if (!applied) return null;
+    const check = await validateParse(current);
+    if (!check.ok) return null;
+    const span = minimalSpan(baseline, current);
+    if (!span.changed) return null;
+    const diff = unifiedDiff(span.original, span.replacement, { label: label || 'region' });
+    return {
+      proposal: {
+        path: label || '',
+        regionStart: span.start,
+        regionEnd: span.end,
+        original: span.original,
+        proposed: span.replacement,
+        diff: diff.diff,
+        added: diff.added,
+        removed: diff.removed,
+        strategy: 'compiler-fix',
+        valid: true,
+        invalidReason: null,
+        semantic: semanticOf(check),
+      },
+      candidate: current,
+    };
+  }
+
+  /**
+   * Deterministic fix for E1302 — the one semantic error the compiler locates
+   * well enough to repair without a model round-trip. "Return type mismatch:
+   * expected int, got string" points at the `return` line itself and names
+   * both types, so the cast-strip/wrap pass in `repairs.js` can honour the
+   * declared contract mechanically. The loop re-compiles each round, so
+   * several mismatched returns and nested wrong casts resolve in one call;
+   * a shape the pass cannot fix mechanically falls through to the model
+   * repair unchanged.
+   *
+   * Any OTHER semantic error remaining is reported on the card, not chased:
+   * E1300/E1304 and friends can be the change the user wanted, and only the
+   * model — or the user — can judge that.
+   */
+  async function returnTypeRepair({ label, baseline, candidate }) {
+    if (!spid3rBin) return null;
+    let current = candidate;
+    let applied = 0;
+    for (let round = 0; round < 6; round += 1) {
+      const check = await validateParse(current);
+      const mismatch = check.semantic && String(check.semantic.code) === 'E1302' ? check.semantic : null;
+      if (!mismatch) break;
+      const fixed = returnTypeFixes(current, mismatch);
+      if (!fixed.ok || fixed.text === current) break;
+      current = fixed.text;
+      applied += 1;
+    }
+    if (!applied) return null;
+    const check = await validateParse(current);
+    if (!check.ok) return null;
+    const span = minimalSpan(baseline, current);
+    if (!span.changed) return null;
+    const diff = unifiedDiff(span.original, span.replacement, { label: label || 'region' });
+    return {
+      proposal: {
+        path: label || '',
+        regionStart: span.start,
+        regionEnd: span.end,
+        original: span.original,
+        proposed: span.replacement,
+        diff: diff.diff,
+        added: diff.added,
+        removed: diff.removed,
+        strategy: 'compiler-fix',
+        valid: true,
+        invalidReason: null,
+        semantic: semanticOf(check),
+        repaired: true,
+      },
+      candidate: current,
     };
   }
 
@@ -438,11 +736,13 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           // first and byte-stable so llama-server's prefix cache still hits on
           // the part that never changes; the context follows it.
           const project = msg.project ? await projectContext(workspaceRoot, { budget: 600 }) : '';
+          const modules = typeof msg.path === 'string' ? await moduleContext(workspaceRoot, msg.path) : '';
           const context = chatContextBlock({
             path: typeof msg.path === 'string' ? msg.path : undefined,
             text: typeof msg.text === 'string' ? msg.text : undefined,
             selection: typeof msg.selection === 'string' ? msg.selection : undefined,
             project,
+            modules,
           });
           // Where the grounding block rides depends on the model family.
           // Measured on ternary-bonsai (ChatML), with the pane's real context
@@ -480,6 +780,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             maxTokens: Number(msg.maxTokens ?? cfg.maxTokensChat),
             temperature: Number(msg.temperature ?? cfg.temperatureChat),
             onToken: (delta) => send({ type: 'token', id, data: delta }),
+            // A chat reply that hits the cap is resumed rather than truncated.
+            continueOnLength: true,
+            maxContinuations: Number(msg.maxContinuations ?? cfg.maxContinuations),
+            continuationBudgetChars: Number(cfg.continuationBudgetChars),
           });
           send({
             type: 'done',
@@ -487,6 +791,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             text: result.text,
             ttfbMs: result.ttfbMs,
             totalMs: result.totalMs,
+            continuations: result.continuations ?? 0,
+            finishReason: result.finishReason ?? null,
             // Engine-reported token counts and decode rate, so a benchmark can
             // be reproduced through the product instead of re-derived from
             // character counts (plan: benchmark honesty rule).
@@ -514,20 +820,21 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         const id = String(msg.id ?? '');
         try {
           const text = String(msg.text ?? '');
-          const start = clampOffset(msg.regionStart, 0, text.length);
-          const end = Math.max(start, clampOffset(msg.regionEnd, start, text.length));
           const proposed = String(msg.proposed ?? '');
           if (!proposed.trim()) throw new Error('nothing to apply — the reply contained no code');
-          if (proposed.length > MAX_REGION_CHARS) {
-            throw new Error(`the snippet is ${proposed.length} chars; apply something under ${MAX_REGION_CHARS}`);
-          }
+          // `locate: true` means "find where this belongs in the buffer". The
+          // client sends it for a chat fragment, where it has no region to
+          // offer; offsets it does send are then hints, not instructions.
+          const locate = Boolean(msg.locate) || msg.regionStart == null;
+          const start = locate ? -1 : clampOffset(msg.regionStart, 0, text.length);
+          const end = locate ? -1 : Math.max(start, clampOffset(msg.regionEnd, start, text.length));
           const built = makeProposal({
-            path: msg.path,
+            label: msg.path,
             text,
-            start,
-            end,
-            original: text.slice(start, end),
             reply: proposed,
+            hintStart: start,
+            hintEnd: end,
+            mode: locate ? 'locate' : 'region',
           });
           if (!built.proposal) throw new Error(built.reason ?? 'no proposal');
           const check = await validateParse(built.candidate);
@@ -535,6 +842,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           built.proposal.invalidReason = check.diagnostic
             ? `${check.diagnostic.code} ${check.diagnostic.message}`.slice(0, 200)
             : null;
+          built.proposal.semantic = semanticOf(check);
           send({
             type: 'done',
             id,
@@ -542,9 +850,230 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             valid: check.ok,
             invalidReason: built.proposal.invalidReason,
             proposal: built.proposal,
+            diagnostic: check.diagnostic ?? null,
           });
         } catch (err) {
           send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      /**
+       * Turns a rejected proposal into a corrected one.
+       *
+       * Kept separate from `propose` on purpose: `propose` is the trust
+       * boundary and runs no inference, so it can never rewrite the user's
+       * code behind their back. This is the explicit "the compiler said no,
+       * try once more" path, and it still ends in an approval card.
+       */
+      case 'repair': {
+        const id = String(msg.id ?? '');
+        try {
+          const cfg = getConfig();
+          const text = String(msg.text ?? '');
+          const code = String(msg.code ?? '');
+          if (!code.trim()) throw new Error('nothing to repair');
+          const candidate = String(msg.candidate ?? code);
+          // "Fix with AI" first tries the deterministic path, because for
+          // punctuation-class errors the compiler points one line past the
+          // mistake and a model round-trip spends seconds learning that.
+          // This runs BEFORE the inference engine is started: a repair that
+          // the compiler can make on its own must not boot a 3 GB model.
+          // Anything the compiler still rejects goes to the model as before.
+          const quick = await deterministicFix({ label: msg.path, baseline: text, candidate });
+          if (quick) {
+            send({
+              type: 'done',
+              id,
+              text: quick.proposal.proposed,
+              candidate: quick.candidate,
+              valid: true,
+              proposal: quick.proposal,
+              repaired: true,
+            });
+            return;
+          }
+          // E1302 has the same deterministic shape: the compiler names the
+          // `return` line and both types. Fixing it here must not boot a
+          // 3 GB model for a change the compiler can verify on its own.
+          // Anything it cannot fix mechanically goes to the model as before.
+          const typeQuick = await returnTypeRepair({ label: msg.path, baseline: text, candidate });
+          if (typeQuick) {
+            send({
+              type: 'done',
+              id,
+              text: typeQuick.proposal.proposed,
+              candidate: typeQuick.candidate,
+              valid: true,
+              proposal: typeQuick.proposal,
+              repaired: true,
+            });
+            return;
+          }
+          await ensureTaskStarted('code');
+          const fix = await repairCandidate({
+            requestId: id,
+            label: msg.path,
+            baseline: text,
+            candidate,
+            diagnostic: msg.diagnostic ?? null,
+            instruction: msg.instruction ? String(msg.instruction) : '',
+          });
+          if (!fix.proposal) throw new Error(fix.reason ?? 'the repair did not produce a usable change');
+          send({ type: 'done', id, text: fix.proposal.proposed, valid: true, proposal: fix.proposal, repaired: true });
+        } catch (err) {
+          if (err.name === 'AbortError') send({ type: 'cancelled', id });
+          else send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      /**
+       * Multi-file agent turn.
+       *
+       * One instruction in, several verified proposals out. The server reads
+       * every baseline, applies each section through the patch engine, and runs
+       * `spid3r check` on each candidate — the model never writes anything.
+       * What makes it "agentic" is the loop: read the project, decide which
+       * files matter, change them together, and prove each one compiles.
+       */
+      case 'agent': {
+        const id = String(msg.id ?? '');
+        try {
+          const cfg = getConfig();
+          const instruction = String(msg.instruction ?? '').trim();
+          if (!instruction) throw new Error('describe the change you want across the project');
+          await ensureTaskStarted('code');
+          const primer = await languagePrimer();
+          const project = await projectContext(workspaceRoot, { budget: 900 });
+          const shapes = msg.path ? await moduleContext(workspaceRoot, msg.path) : '';
+          const sources = msg.path ? await moduleSources(workspaceRoot, msg.path) : '';
+          const modules = [shapes, sources].filter(Boolean).join('\n\n');
+          const messages = buildAgentMessages({
+            instruction,
+            openPath: typeof msg.path === 'string' ? msg.path : undefined,
+            openText: typeof msg.text === 'string' ? msg.text : '',
+            project,
+            modules,
+            primer,
+          });
+          const result = await generateOwned({
+            requestId: id,
+            messages,
+            maxTokens: Number(msg.maxTokens ?? cfg.maxTokensCode),
+            temperature: 0.05,
+            onToken: (delta) => send({ type: 'token', id, data: delta }),
+            continueOnLength: true,
+            maxContinuations: Number(msg.maxContinuations ?? cfg.maxContinuations),
+            continuationBudgetChars: Number(cfg.continuationBudgetChars),
+          });
+
+          const sections = parseFileSections(result.text);
+          const proposals = [];
+          for (const section of sections.slice(0, MAX_AGENT_FILES)) {
+            let baseline = null;
+            if (section.path === msg.path && typeof msg.text === 'string') {
+              baseline = msg.text;
+            } else {
+              try {
+                baseline = fs.readFileSync(resolveWorkspaceFile(section.path), 'utf8');
+              } catch {
+                proposals.push({ path: section.path, error: `${section.path} does not exist in the workspace` });
+                continue;
+              }
+            }
+            const patched = applyPatch(baseline, section.code, { mode: 'locate' });
+            if (!patched.ok) {
+              proposals.push({ path: section.path, error: patched.error });
+              continue;
+            }
+            const check0 = await validateParse(patched.text);
+            let check = check0;
+            let proposal = null;
+            if (!check0.ok && check0.diagnostic && String(check0.diagnostic.code) === 'E1027') {
+              // A missing semicolon is repaired here rather than refused: the
+              // compiler verifies the result before it can become a card.
+              const quick = await deterministicFix({ label: section.path, baseline, candidate: patched.text });
+              if (quick) {
+                proposal = quick.proposal;
+                check = await validateParse(quick.candidate);
+              }
+            }
+            if (check.ok && check.semantic && String(check.semantic.code) === 'E1302' && cfg.autoRepair !== false) {
+              // Same deterministic repair the single-file paths get: a return
+              // type the compiler names exactly is fixed mechanically and
+              // re-verified before the card is offered.
+              const typeQuick = await returnTypeRepair({ label: section.path, baseline, candidate: patched.text });
+              if (typeQuick) {
+                proposal = typeQuick.proposal;
+                check = await validateParse(typeQuick.candidate);
+              }
+            }
+            if (!proposal) {
+              const diff = unifiedDiff(patched.original, patched.replacement, { label: section.path });
+              proposal = {
+                path: section.path,
+                regionStart: patched.start,
+                regionEnd: patched.end,
+                original: patched.original,
+                proposed: patched.replacement,
+                diff: diff.diff,
+                added: diff.added,
+                removed: diff.removed,
+                strategy: patched.strategy,
+              };
+            }
+            proposals.push({
+              ...proposal,
+              valid: check.ok,
+              invalidReason: check.diagnostic
+                ? `${check.diagnostic.code} ${check.diagnostic.message}`.slice(0, 200)
+                : null,
+              semantic: semanticOf(check),
+            });
+          }
+
+          // The compiler already knows the fix when an import is private. Ask
+          // it what is still broken in the open file, and add the
+          // deterministic repair alongside whatever the model proposed — a
+          // cross-file error should not depend on a 1.5 B model inferring
+          // which file owns the declaration.
+          const openText =
+            typeof msg.text === 'string' && msg.text.trim()
+              ? msg.text
+              : (() => {
+                  try {
+                    return fs.readFileSync(resolveWorkspaceFile(msg.path), 'utf8');
+                  } catch {
+                    return '';
+                  }
+                })();
+          if (openText.trim()) {
+            const current = await validateParse(openText);
+            const fixes = await compilerFixProposals({
+              diagnostics: current.errors ?? [],
+              exclude: proposals.filter((p) => !p.error).map((p) => p.path),
+            });
+            // First, because it is the answer the compiler asked for.
+            proposals.unshift(...fixes);
+          }
+
+          send({
+            type: 'done',
+            id,
+            text: result.text,
+            proposals,
+            files: proposals.length,
+            valid: proposals.length > 0 && proposals.every((p) => p.valid),
+            ttfbMs: result.ttfbMs,
+            totalMs: result.totalMs,
+            continuations: result.continuations ?? 0,
+            finishReason: result.finishReason ?? null,
+            grounding: { primerChars: primer.length, projectChars: project.length, moduleChars: modules.length },
+          });
+        } catch (err) {
+          if (err.name === 'AbortError') send({ type: 'cancelled', id });
+          else send({ type: 'error', id, message: err.message });
         }
         return;
       }
@@ -594,6 +1123,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           lastSent = now;
           send({ type: 'progress', id, modelId, ...p });
         };
+        downloadingModels.add(modelId);
         try {
           const result = await downloadModel(modelId, onProgress, { signal: ac.signal });
           send({ type: 'done', id, modelId, ...result, models: await listModels() });
@@ -602,12 +1132,36 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           else send({ type: 'error', id, modelId, message: err.message });
         } finally {
           downloads.delete(id);
+          downloadingModels.delete(modelId);
         }
         return;
       }
 
       case 'downloadCancel': {
         downloads.get(String(msg.id ?? ''))?.abort();
+        return;
+      }
+
+      case 'modelDelete': {
+        const id = String(msg.id ?? '');
+        const modelId = String(msg.modelId ?? '');
+        try {
+          if (!modelId) throw new Error('modelId is required');
+          if (downloadingModels.has(modelId)) {
+            throw new Error(`${modelId} is downloading — cancel the transfer before deleting it`);
+          }
+          // The resident engine holds the GGUF open; on Windows a delete under
+          // an open handle fails messily instead of cleanly, so refuse while
+          // this model is loaded and let the user switch first.
+          const status = runtime.status();
+          if (status.model?.id === modelId && (status.phase === 'ready' || status.phase === 'starting')) {
+            throw new Error(`${modelId} is currently loaded — switch to another model first, then delete`);
+          }
+          const deleted = await deleteModel(modelId);
+          send({ type: 'done', id, modelId, deleted, models: await listModels() });
+        } catch (err) {
+          send({ type: 'error', id, modelId, message: err.message });
+        }
         return;
       }
 
@@ -639,30 +1193,43 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
               throw new Error('describe what to generate, or select some code first');
             }
           }
-          if (region.original.length > MAX_REGION_CHARS) {
-            throw new Error(
-              `the target region is ${region.original.length} chars; select a block under ${MAX_REGION_CHARS} so the model can return it intact`
-            );
+
+          // A region too large to send whole is no longer refused. Sending an
+          // outline plus the head of the file lets the model quote the lines it
+          // wants to change, and the patch engine places them. This is what
+          // makes "edit this file" work on a file bigger than the prompt budget
+          // instead of answering "select a block under 6000 chars".
+          const truncated = region.original.length > MAX_REGION_CHARS;
+          let codeForPrompt = region.original;
+          if (truncated) {
+            const outline = buildOutline(region.original);
+            codeForPrompt =
+              `${outline.text}\n\n` +
+              `FIRST ${LARGE_FILE_EXCERPT_CHARS} CHARACTERS OF THE FILE (the rest is omitted; the outline above covers it):\n` +
+              region.original.slice(0, LARGE_FILE_EXCERPT_CHARS);
           }
 
           await ensureTaskStarted('code');
           const primer = await languagePrimer();
           const project = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
+          const modules = msg.path ? await moduleContext(workspaceRoot, msg.path) : '';
           const messages =
             msg.type === 'generate'
               ? buildGenerateMessages({
                   instruction: instruction || 'Implement the missing code.',
                   path: msg.path,
-                  code: region.original,
-                  project,
+                  code: codeForPrompt,
+                  project: [project, modules].filter(Boolean).join('\n\n'),
                   primer,
+                  protocol: 'edits',
                 })
               : buildRefactorMessages({
                   instruction,
                   path: msg.path,
-                  code: region.original,
-                  project,
+                  code: codeForPrompt,
+                  project: [project, modules].filter(Boolean).join('\n\n'),
                   primer,
+                  protocol: 'edits',
                 });
 
           const result = await generateOwned({
@@ -671,31 +1238,114 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             maxTokens: Number(msg.maxTokens ?? cfg.maxTokensCode),
             temperature: Number(msg.temperature ?? cfg.temperatureCode),
             onToken: (delta) => send({ type: 'token', id, data: delta }),
+            // This is the path that used to lose half a function: the reply hit
+            // 512 tokens, the stream ended normally, and parse-validation then
+            // discarded the unbalanced result. Resuming is cheaper than
+            // regenerating and keeps the code the model already committed to.
+            continueOnLength: true,
+            maxContinuations: Number(msg.maxContinuations ?? cfg.maxContinuations),
+            continuationBudgetChars: Number(cfg.continuationBudgetChars),
           });
 
-          const built = makeProposal({
-            path: msg.path,
+          // Which region may be replaced, and whether to trust it.
+          //
+          // `mode: 'region'` splices the reply over the whole span. That is
+          // right for a real selection and for a genuine whole-file rewrite —
+          // and catastrophic for anything else, because a one-line reply then
+          // replaces the entire file (measured: +1/−27 on a 62-line file that
+          // still "parses"). So the region is only trusted when the user
+          // selected it, or when the reply is large enough to plausibly be a
+          // rewrite of it. Otherwise the patch engine has to locate the edit.
+          const selection = region.start > 0 || region.end < text.length;
+          const rawReply = extractEditText(result.text) ?? '';
+          const trust = trustRegion({ selection, regionText: region.original, reply: rawReply });
+          const mode = !truncated && trust ? 'region' : 'locate';
+
+          let built = makeProposal({
+            label: msg.path,
             text,
-            start: region.start,
-            end: region.end,
-            original: region.original,
             reply: result.text,
+            hintStart: mode === 'region' ? region.start : -1,
+            hintEnd: mode === 'region' ? region.end : -1,
+            mode,
           });
 
           let valid = false;
           let invalidReason = null;
+          let diagnostic = null;
+          let repaired = false;
+
           if (built.proposal) {
             const check = await validateParse(built.candidate);
             valid = check.ok;
+            diagnostic = check.diagnostic ?? null;
             invalidReason = check.diagnostic
               ? `${check.diagnostic.code} ${check.diagnostic.message}`.slice(0, 200)
               : null;
             built.proposal.valid = valid;
             built.proposal.invalidReason = invalidReason;
-            if (!built.fenced && !valid) {
-              // No fence and it does not compile: the reply was prose, not code.
-              built.proposal.proposed = '';
-              built.proposal.diff = '';
+            built.proposal.semantic = semanticOf(check);
+
+            // E1302 is the one semantic error the compiler names precisely
+            // enough to repair without the model: the offending `return`
+            // line, the expected type and the got type. The deterministic
+            // pass is compiler-verified, so when its shape matches the card
+            // arrives already correct and labelled repaired instead of
+            // "Parses, but the compiler still reports E1302" with no way
+            // forward. Every other semantic code keeps the deliberate
+            // no-auto-repair stance: it can be the change the user wanted.
+            if (valid && check.semantic && String(check.semantic.code) === 'E1302' && cfg.autoRepair !== false) {
+              const typeQuick = await returnTypeRepair({ label: msg.path, baseline: text, candidate: built.candidate });
+              if (typeQuick) {
+                built = { proposal: typeQuick.proposal, candidate: typeQuick.candidate, fenced: true };
+                valid = true;
+                invalidReason = null;
+                diagnostic = null;
+                repaired = true;
+              }
+            }
+
+            // One automatic repair, only for a structural error the compiler is
+            // sure about. A semantic error can be the change the user wanted, so
+            // it is reported rather than "fixed".
+            const structural = check.diagnostic && STRUCTURAL_PHASES.has(String(check.diagnostic.phase));
+            if (!valid && structural) {
+              // Punctuation-class errors are repaired deterministically first:
+              // E1027 points at the line AFTER a missing semicolon, which a
+              // model reliably "fixes" wrongly. The compiler verifies anything
+              // this path produces, so it cannot make the card worse.
+              const quick = await deterministicFix({ label: msg.path, baseline: text, candidate: built.candidate });
+              if (quick) {
+                built = { proposal: quick.proposal, candidate: quick.candidate, fenced: true };
+                valid = true;
+                invalidReason = null;
+                diagnostic = null;
+                repaired = true;
+              }
+            }
+            if (!valid && structural && cfg.autoRepair !== false) {
+              try {
+                const fix = await repairCandidate({
+                  requestId: id,
+                  label: msg.path,
+                  baseline: text,
+                  candidate: built.candidate,
+                  diagnostic: check.diagnostic,
+                  instruction,
+                });
+                if (fix.proposal) {
+                  built = { proposal: fix.proposal, candidate: fix.candidate, fenced: true };
+                  valid = true;
+                  invalidReason = null;
+                  diagnostic = null;
+                  repaired = true;
+                }
+              } catch (repairErr) {
+                // A failed repair must not lose the first answer: the card is
+                // still shown with its diagnostic.
+                if (repairErr.name === 'AbortError') throw repairErr;
+                send({ type: 'note', id, message: `auto-repair failed: ${repairErr.message}` });
+              }
             }
           }
 
@@ -708,11 +1358,18 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             valid,
             invalidReason,
             proposal: built.proposal,
+            diagnostic,
+            repaired,
             note: built.reason ?? null,
+            // How many times the reply had to be resumed. Reported so "the
+            // model stopped halfway" is visible in the UI instead of being a
+            // guess the user has to make from a broken diff.
+            continuations: result.continuations ?? 0,
+            finishReason: result.finishReason ?? null,
             // What grounding actually went into the prompt. Reported so the
             // claim "the model sees your project" is checkable rather than
             // asserted (plan §5F: project context only when permitted).
-            grounding: { primerChars: primer.length, projectChars: project.length },
+            grounding: { primerChars: primer.length, projectChars: project.length, moduleChars: modules.length },
           });
         } catch (err) {
           if (err.name === 'AbortError') send({ type: 'cancelled', id });
@@ -735,19 +1392,36 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             }
           }
           const primer = await languagePrimer();
-          const project = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
+          const projectFiles = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
+          // An explanation of a file that imports things is wrong without the
+          // imports' shape — "add is undefined" is answered by seeing whether
+          // lib.matrix exports it.
+          const modules = msg.path ? await moduleContext(workspaceRoot, msg.path) : '';
+          const project = [projectFiles, modules].filter(Boolean).join('\n\n');
 
           let messages;
           let maxTokens;
           if (msg.type === 'explain') {
-            const code = String(msg.selection ?? '') || text;
-            if (!code.trim()) throw new Error('nothing to explain — select code or open a file');
+            const raw = String(msg.selection ?? '') || text;
+            if (!raw.trim()) throw new Error('nothing to explain — select code or open a file');
+            const truncated = raw.length > EXPLAIN_SOURCE_CHARS;
+            const outline = truncated ? buildOutline(raw) : null;
+            // A file whose declarations are mostly duplicates is described by
+            // its outline; showing a long excerpt of it only misleads.
+            const repetitive =
+              outline && outline.decls > 0 && outline.collapsed / outline.decls > 0.5;
+            const code = raw.slice(0, truncated ? (repetitive ? EXPLAIN_EXCERPT_CHARS : EXPLAIN_SOURCE_CHARS) : raw.length);
             messages = buildExplainMessages({
               question: msg.question ? String(msg.question) : '',
               path: msg.path,
-              code: code.slice(0, MAX_REGION_CHARS),
+              code,
               project,
               primer,
+              truncated,
+              totalChars: raw.length,
+              // For a file too large to send, the outline is the only way the
+              // answer can be about the whole file rather than its first page.
+              outline: outline?.text ?? null,
             });
             maxTokens = Number(msg.maxTokens ?? cfg.maxTokensExplain);
           } else {
@@ -779,6 +1453,12 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             maxTokens,
             temperature: cfg.temperatureChat,
             onToken: (delta) => send({ type: 'token', id, data: delta }),
+            // Explanations were the last path still cutting off mid-sentence:
+            // prose hits its cap just as easily as code, and unlike code it has
+            // no parse check to reveal the loss.
+            continueOnLength: true,
+            maxContinuations: Number(msg.maxContinuations ?? cfg.maxContinuations),
+            continuationBudgetChars: Number(cfg.continuationBudgetChars),
           });
           send({
             type: 'done',
@@ -786,6 +1466,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             text: result.text,
             ttfbMs: result.ttfbMs,
             totalMs: result.totalMs,
+            continuations: result.continuations ?? 0,
+            finishReason: result.finishReason ?? null,
             // Engine-reported token counts and decode rate, so a benchmark can
             // be reproduced through the product instead of re-derived from
             // character counts (plan: benchmark honesty rule).
@@ -834,7 +1516,7 @@ export function sanitizeChatMessages(supplied) {
 
 /** Convenience for the REST surface. */
 export async function aiSummary() {
-  return { models: await listModels(), hardware: hardwareInfo() };
+  return { models: await listModels(), dir: MODELS_DIR, hardware: hardwareInfo() };
 }
 
 // modelForTask is used indirectly through runtime.ensureStarted; keeping the

@@ -10,7 +10,10 @@
     "dev:bridge": "node server/bridge.js",
     "build": "vite build",
     "start": "node server/bridge.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:ai": "node scripts/phase10/continuation.mjs && node scripts/phase10/continuation-live.mjs && node scripts/phase10/outline.mjs",
+    "test:editing": "node scripts/phase11/run.mjs",
+    "test": "node scripts/phase11/run.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "^0.10.0",

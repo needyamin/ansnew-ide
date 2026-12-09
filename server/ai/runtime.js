@@ -24,6 +24,8 @@ import { randomBytes } from 'node:crypto';
 import { modelForTask, pathForModel, importDirFor, isColibriBackend } from './models.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
+import { CONTINUE_INSTRUCTION } from './prompts.js';
+import { CONTINUATION_TAIL_CHARS, OVERLAP_CHARS, tailOf, mergeContinuation, sealFence } from './continuation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -190,11 +192,18 @@ export class AiRuntime {
         await this.#killChild(`switching to ${entry.id}`);
       }
 
-      const memory = canLoadModel(entry.bytes);
+      const memory = canLoadModel(entry.bytes, entry.ramBytes ?? null);
       if (!memory.ok) {
+        // Two bases: llama entries gate on file size + KV margin; colibri MoE
+        // entries (when the manifest carries ramBytes) gate on the backend's
+        // published RAM profile — its experts are memory-mapped, so the file
+        // size is not the RAM need.
+        const need = memory.ramOverride
+          ? `the backend RAM profile ${Math.round(memory.requiredBytes / 1e9)} GB (experts are memory-mapped)`
+          : `including a ${Math.round(KV_MARGIN * 100)}% KV margin`;
         throw new Error(
           `not enough free memory to load ${entry.id} (need ~${Math.round(memory.requiredBytes / 1e6)} MB ` +
-            `including a ${Math.round(KV_MARGIN * 100)}% KV margin, free ${Math.round(memory.freeBytes / 1e6)} MB)`
+            `${need}, free ${Math.round(memory.freeBytes / 1e6)} MB)`
         );
       }
       return await this.#start(entry);
@@ -276,13 +285,17 @@ export class AiRuntime {
       // server (Python launcher + the C qwen36 engine as its child). It takes
       // an imported model directory, not the GGUF. Threads go through
       // OMP_NUM_THREADS — the engine reads it at startup.
+      //
+      // No `--ctx`: colibri sizes its own context, and pinning it from here
+      // overrode the engine's choice for no reason. The 8 K→16 K change we made
+      // for llama-server was a workaround for our own prompt budget, not a
+      // property of the model. Same for the output cap — see `generate`.
       const args = [
         'serve',
         '--model', importDirFor(entry),
         '--host', HOST,
         '--port', String(port),
         '--api-key', apiKey,
-        '--ctx', String(ctxTokens),
         '--no-think',
         '--model-id', entry.gatewayModelId || entry.id,
       ];
@@ -410,11 +423,17 @@ export class AiRuntime {
           this.lastUsed = Date.now();
           this.startedAt = Date.now();
           this.threads = threads;
-          this.ctxTokens = ctxTokens;
+          // colibri picks its own context size, so reporting a number here
+          // would be a lie the status bar repeats back to the user.
+          this.ctxTokens = colibri ? null : ctxTokens;
           // Weights + the documented KV margin — the same arithmetic the
           // memory check uses, so the reported figure and the gate agree.
           this.residentBytes = Math.round(entry.bytes * (1 + KV_MARGIN));
-          this.onLog(`[ai] ready: ${entry.id} on :${port} in ${Date.now() - startedAt} ms (${threads} threads, ctx ${ctxTokens})`);
+          this.onLog(
+            `[ai] ready: ${entry.id} on :${port} in ${Date.now() - startedAt} ms (${threads} threads, ctx ${
+              colibri ? 'colibri default' : ctxTokens
+            })`
+          );
           return this.status();
         }
       } catch {
@@ -495,8 +514,29 @@ export class AiRuntime {
    * same file cancels the older in-flight one, because its answer would only
    * describe code the user has already changed. The preempted request's
    * caller observes an AbortError.
+   *
+   * `continueOnLength` closes the truncation hole. llama-server reports
+   * `finish_reason: "length"` when it hits `max_tokens`; without reading that
+   * field a half-written function was indistinguishable from a finished one,
+   * and the caller silently dropped it at parse-validation. With it, a reply
+   * that ran out of budget is resumed — the tail is handed back as an
+   * assistant turn and the model is asked to keep going — up to
+   * `maxContinuations` rounds or `continuationBudgetChars` total characters,
+   * whichever comes first. Only the chat path qualifies: the raw completions
+   * path is the FIM infiller, whose short output is a snippet by design.
    */
-  async generate({ requestId, prompt, messages, fileKey, maxTokens = 128, temperature = 0.0, onToken = () => {} }) {
+  async generate({
+    requestId,
+    prompt,
+    messages,
+    fileKey,
+    maxTokens = 128,
+    temperature = 0.0,
+    onToken = () => {},
+    continueOnLength = false,
+    maxContinuations = 0,
+    continuationBudgetChars = 12000,
+  }) {
     if (this.phase !== 'ready') throw new Error('inference server is not running');
     this.lastUsed = Date.now();
     if (fileKey) {
@@ -513,66 +553,139 @@ export class AiRuntime {
     let ttfb = null;
     let text = '';
     let usage = null;
+    let completionTokens = 0;
     let pieces = 0;
+    let finishReason = null;
+    let continuations = 0;
+    const canContinue = continueOnLength && isChat;
+    const maxRounds = canContinue ? Math.max(1, maxContinuations + 1) : 1;
     try {
-      // The two gateways speak the same OpenAI shapes but not the same extra
-      // fields: cache_prompt / stream_options are llama-server extensions the
-      // colibri gateway has no use for, and colibri requires the model id it
-      // was started with (`--model-id`) on every request.
-      const colibri = this.backendTag === 'colibri';
-      const body = isChat
-        ? {
-            messages,
-            max_tokens: maxTokens,
-            temperature,
-            stream: true,
-            ...(colibri
-              ? { model: this.gatewayModelId || this.modelEntry?.id }
-              : { cache_prompt: true, stream_options: { include_usage: true } }),
-          }
-        : { prompt, max_tokens: maxTokens, temperature, stream: true, cache_prompt: true };
-      const res = await fetch(`${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`, {
-        method: 'POST',
-        signal: ac.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error(`inference server HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() ?? '';
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed.startsWith('data:')) continue;
-          const payload = trimmed.slice(5).trim();
-          if (payload === '[DONE]') continue;
-          let obj;
-          try {
-            obj = JSON.parse(payload);
-          } catch {
-            continue;
-          }
-          const delta = obj.choices?.[0]?.delta?.content ?? obj.choices?.[0]?.text ?? '';
-          if (obj.usage) usage = obj.usage;
-          if (delta) {
+      for (let round = 0; round < maxRounds; round += 1) {
+        // The two gateways speak the same OpenAI shapes but not the same extra
+        // fields: cache_prompt / stream_options are llama-server extensions the
+        // colibri gateway has no use for, and colibri requires the model id it
+        // was started with (`--model-id`) on every request.
+        const colibri = this.backendTag === 'colibri';
+        // colibri's own output limit is the right one: its engine decides when
+        // to stop, and imposing `max_tokens` here cut answers that the server
+        // would have finished on its own. llama-server keeps the explicit cap —
+        // it stops when told and needs a number to stop at.
+        const outputCap = colibri ? {} : { max_tokens: maxTokens };
+        const body = isChat
+          ? {
+              messages:
+                round === 0
+                  ? messages
+                  : [
+                      ...messages,
+                      { role: 'assistant', content: tailOf(text, CONTINUATION_TAIL_CHARS) },
+                      { role: 'user', content: CONTINUE_INSTRUCTION },
+                    ],
+              ...outputCap,
+              temperature,
+              stream: true,
+              ...(colibri
+                ? { model: this.gatewayModelId || this.modelEntry?.id }
+                : { cache_prompt: true, stream_options: { include_usage: true } }),
+            }
+          : { prompt, ...outputCap, temperature, stream: true, cache_prompt: true };
+        const res = await fetch(`${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`, {
+          method: 'POST',
+          signal: ac.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) throw new Error(`inference server HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        /** The text a continuation round was asked to resume from. */
+        const carry = round === 0 ? '' : text.slice(-OVERLAP_CHARS);
+        let roundRaw = '';
+        /** Characters this round actually contributed after the seam was cleaned. */
+        let roundAdded = 0;
+        /** Round 0 streams straight through; later rounds buffer their head. */
+        let headFlushed = round === 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() ?? '';
+          for (const line of lines) {
+            const trimmed = line.trim();
+            if (!trimmed.startsWith('data:')) continue;
+            const payload = trimmed.slice(5).trim();
+            if (payload === '[DONE]') continue;
+            let obj;
+            try {
+              obj = JSON.parse(payload);
+            } catch {
+              continue;
+            }
+            const choice = obj.choices?.[0];
+            // Why generation stopped. `length` means the token cap cut it off,
+            // which is the only signal that a continuation is owed.
+            if (choice?.finish_reason) finishReason = choice.finish_reason;
+            const delta = choice?.delta?.content ?? choice?.text ?? '';
+            if (obj.usage) {
+              usage = obj.usage;
+              completionTokens += obj.usage.completion_tokens ?? 0;
+            }
+            if (!delta) continue;
             if (ttfb === null) ttfb = performance.now() - t0;
-            pieces++;
-            text += delta;
-            onToken(delta);
+            pieces += 1;
+            if (headFlushed) {
+              text += delta;
+              roundAdded += delta.length;
+              onToken(delta);
+              continue;
+            }
+            // Hold the head of a continuation round until the repeated tail can
+            // be measured, so the repeat never reaches the screen.
+            roundRaw += delta;
+            if (roundRaw.length < OVERLAP_CHARS) continue;
+            headFlushed = true;
+            const merged = mergeContinuation(carry, roundRaw);
+            text += merged;
+            roundAdded += merged.length;
+            if (merged) onToken(merged);
           }
         }
+        // A short continuation round never reaches the overlap window; splice
+        // what it did produce rather than dropping it.
+        if (!headFlushed) {
+          const merged = mergeContinuation(carry, roundRaw);
+          text += merged;
+          roundAdded += merged.length;
+          if (merged) onToken(merged);
+        }
+
+        if (finishReason !== 'length') break;
+        // The FIM path never continues: its short output is a snippet by
+        // design, so `length` there means "the snippet is done", not "cut off".
+        if (!canContinue) break;
+        if (continuations >= maxContinuations) break;
+        if (text.length >= continuationBudgetChars) break;
+        // A round that added nothing means the model is echoing what it was
+        // given; another pass would cost a full prefill and change nothing.
+        if (round > 0 && roundAdded === 0) break;
+        continuations += 1;
+        this.onLog(
+          `[ai] generate ${requestId} hit the token cap; continuing (${continuations}/${maxContinuations})`
+        );
       }
 
+      // A reply cut off inside a fence leaves the block unparseable. Closing it
+      // keeps the partial code readable and lets the caller's parse check give
+      // an honest verdict instead of "no code found".
+      text = sealFence(text);
+
       const totalMs = Math.round(performance.now() - t0);
+      const genTokens = completionTokens || pieces;
       this.lastPerf = {
         at: Date.now(),
         task: isChat ? 'chat' : 'completion',
@@ -580,18 +693,21 @@ export class AiRuntime {
         ttfbMs: ttfb != null ? Math.round(ttfb) : null,
         totalMs,
         promptTokens: usage?.prompt_tokens ?? null,
-        genTokens: usage?.completion_tokens ?? pieces,
+        genTokens,
         genTokPerSec: null,
       };
-      this.onLog(`[ai] generate ${requestId} finished in ${totalMs} ms (${pieces} chunks, ${text.length} chars)`);
+      this.onLog(
+        `[ai] generate ${requestId} finished in ${totalMs} ms (${pieces} chunks, ${text.length} chars${
+          continuations ? `, ${continuations} continuation(s)` : ''
+        })`
+      );
       // Generation rate excludes prompt processing. Phase 1's table divided by
       // total time, which understated decode speed by 2× on long prompts —
       // fixed here, and the correction is recorded in plan §14 Phase 7.
-      const genTokens = usage?.completion_tokens ?? pieces;
       const genMs = totalMs - (ttfb ?? totalMs);
       const genTokPerSec = genMs > 0 ? Math.round((genTokens / (genMs / 1000)) * 10) / 10 : null;
       this.lastPerf = { ...this.lastPerf, genTokens, genTokPerSec };
-      return { text, ttfbMs: this.lastPerf.ttfbMs, totalMs, genTokens, genTokPerSec };
+      return { text, ttfbMs: this.lastPerf.ttfbMs, totalMs, genTokens, genTokPerSec, finishReason, continuations };
     } catch (err) {
       // Surface why a request never answered — a silent hang is the worst
       // failure mode this pane has had, and it is invisible in the log alone.

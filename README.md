@@ -25,6 +25,7 @@ For development with hot reload:
 
 ```bash
 npm run dev        # Vite on :5179, bridge on :5178, proxied
+npm test           # edit-engine regression suite, including live compiler checks
 ```
 
 ### Requirements
@@ -116,6 +117,7 @@ two at once:
 |---|---|---|---|
 | `gemma-3n-e2b-it-q4km` (default) | `vendor/llama/llama-server.exe` | ~33 tok/s decode, TTFB 1.3–2.2 s, 3.0 GB | Gemma Terms |
 | `ternary-bonsai-2-9b-q2_0` | `vendor/colibri/coli serve` (Colibrì core) | ~16.4 tok/s decode, TTFB 1.7–5.0 s, 2.8 GB | Apache-2.0 |
+| `qwen3-coder-30b-a3b-ud-q4xl` | `vendor/colibri/coli serve` (Colibrì core, qwen36 engine) | not measured here yet — colibri catalog only: ~26–27.5 tok/s CPU, 17.7 GB weights with mmap'd experts (RAM profile 8 min / 18 good GB); re-run `scripts/colibri/bench.mjs` after the first download | Apache-2.0 |
 
 Both models answer under the same rules: they cannot touch the filesystem, every
 proposed change arrives as a diff card with a real `spid3r check` verdict before
@@ -128,6 +130,131 @@ trusting any table, including this one.
 place the Colibrì distribution (containing `coli.cmd`, `qwen36.exe` and the
 gateway scripts) there to enable the second engine; the switcher reports what is
 missing otherwise.
+
+### How the assistant edits files
+
+The original edit path was one line — `text.slice(0, regionStart) + proposed +
+text.slice(regionEnd)` — and when the model failed to return a region, the span
+defaulted to the whole file. A partial reply therefore replaced the file, and
+"the edit did nothing" and "the edit destroyed the file" were the same bug seen
+from two sides. The current path is a patch engine with a compiled verdict in
+front of every write.
+
+**The model writes edits, not regions.** The prompt teaches the SEARCH/REPLACE
+format, so the model quotes what it is replacing instead of describing a
+location it cannot measure:
+
+```
+<<<<<<< SEARCH
+    println(fib sum: string(fibonacci(10)));
+=======
+    println(fibonacci sum: string(fibonacci(10)));
+>>>>>>> REPLACE
+```
+
+**The engine resolves it** (`server/ai/patch.js`). Seven strategies are tried in
+order of how much they assume, and the winner is named on the diff card so the
+guess is never invisible:
+
+| Strategy | What it means |
+|---|---|
+| `search-replace` | The model quoted the exact original text. Highest confidence. |
+| `region` | The caller supplied the span (an editor selection, or `locate`). |
+| `exact` | The reply is already the whole replacement for the hinted span. |
+| `declaration` | The reply is a whole `fn` / `class` / `interface` / `test`; the engine finds that declaration in the baseline and replaces only it. |
+| `normalized` | As `declaration`, after collapsing whitespace and trailing commas. |
+| `anchor` | First and last lines matched and the middle drifted. |
+| `insert` | Nothing matched; appended at the hinted position — never a replacement. |
+
+Two guards sit on top of the strategies:
+
+- **`trustRegion` / `coversRegion`** — a reply that is neither a selection nor a
+  genuine envelope match (first *and* last non-empty line both present in the
+  baseline) may not replace a region. It degrades to an insertion, which is
+  visible and reversible instead of silently destructive.
+- **`duplicatesIntroduced`** — if the patched text contains more top-level
+  declarations of the same name than the baseline did, the patch is refused.
+  This is what stopped the model from appending a second `fn main` and having
+  the result reported as a success.
+
+**Every proposal is compiled before it is offered.** `spid3r check` runs against
+the patched text and the card shows `parses · search-replace` or the diagnostic.
+Parse failures and *semantic* failures are reported separately, so a card can no
+longer say "parses" for code whose import does not resolve (E1300 — a private
+declaration is not importable). When the patch parses but fails semantically,
+the diagnostic is fed back to the model once and the card is relabelled
+`parses · repaired`; the repair is still a proposal, still approved by hand.
+
+**Multi-file turns.** The *Multi-file* button sends one instruction and accepts
+several sections:
+
+```
+=== lib.matrix
+<<<<<<< SEARCH … ======= … >>>>>>> REPLACE
+=== main.matrix
+<<<<<<< SEARCH … ======= … >>>>>>> REPLACE
+```
+
+Each section is patched, compiled and approved on its own card, so one
+unresolvable file does not block the rest.
+
+**Module grounding.** `server/ai/language.js` holds a contract of
+compiler-verified facts about the language — accepted import forms, the
+`public` export rule, E1300 — probed against the real binary rather than
+remembered. `server/ai/grounding.js` hands the model the exported shape of every
+imported module and, for an agent turn, the source of up to two of them. Private
+declarations are marked `(private)` in that shape, because "why can't I import
+this" is almost always "it isn't public".
+
+**The compiler also gets to propose edits.** Grounding is not enough on its own:
+asked to fix a private import, a 1.5 B model reliably edits the *importer* and
+leaves the error exactly where it was. But the compiler already knows the
+answer — `fn 'add' in module '_probe_lib.matrix' is private (add 'public' to
+export it)` names the symbol, the declaring file and the fix. `diagnosticTargets`
+reads the target out of that message and `exportDecl` inserts `public` on the
+declaration line. The result is a normal approval card labelled
+`compiler-fix`, with the compiler's own sentence quoted above the diff. It is
+still compiled, still a proposal, and still needs approval — but the
+module-connection case no longer depends on the model choosing the right file.
+
+The same applies to the compiler's least helpful message. A missing semicolon
+before a keyword is reported as E1027 **on the line after the mistake** —
+`expected ';' after expression, found keyword 'if'` points at the `if`, while
+the `;` belongs at the end of the line above. A model asked to repair that
+edits the named line, the error survives, and a repair round is spent learning
+nothing. `server/ai/repairs.js` reads the two E1027 shapes, appends the
+semicolon to the line the expression actually ends on (skipping lines that end
+in a block boundary, an operator or a comment, where appending cannot be
+right), and re-compiles. It runs before the model repair and before the
+inference engine starts, so a punctuation fix answers in ~100 ms without
+booting a 3 GB model; anything the compiler still rejects falls through to the
+model repair unchanged.
+
+E1302 gets the same treatment from the other direction. `return type mismatch:
+expected int, got string` names both types and points at the `return` line
+itself, so when the returned value is exactly a cast to the wrong type
+(`return string(t);` in a `-> int` function) the cast is stripped, and when it
+is one plain value (`return 5;` in a `-> string` function) the conversion the
+compiler's own help names is applied. A composed value — `return "big " +
+string(t);` — is deliberately left alone: what it should have been is not
+decidable from one line, and a guessed wrap compiles while still being wrong.
+Those keep the semantic warning on the card, which since this change also
+carries a **Fix with AI** button, so "Parses, but the compiler still reports
+E1302" is no longer a dead end.
+
+**Prompt order is part of the fix.** In a 1.5 B code model the instruction has
+to come *after* the file, not before it: placed first, recency pulls the model
+to the wrong line and it rewrites something adjacent but unrelated. The message
+is therefore ordered focus lines → the file → `TASK:` → format reminder.
+`focusLines` pre-selects up to eight lexically relevant lines (a quoted fragment
+scores 4×) so there is less text for the model to misread.
+
+**Tests.** `npm test` runs `scripts/phase11/run.mjs` — assertions over the patch
+engine (interface declarations, nested methods, indentation drift, CRLF
+buffers, ambiguity, `trustRegion`), prompt building and the language facts, plus
+live checks that shell out to the real `spid3r` binary. The `live-*.mjs` scripts
+in the same folder are manual probes against a running bridge and are not part
+of `npm test`.
 
 ### Chrome
 Explorer with create/rename/delete, tabs with dirty state and middle-click close,
@@ -161,6 +288,18 @@ server/                     local bridge (Node, no framework beyond Express)
   spid3r-bin.js             binary resolution + process helpers
   proxy.js                  Content-Length framing for LSP/DAP over WebSocket
   bridge.js                 REST + WebSocket surface
+  ai/
+    socket.js               the /ai protocol: propose, generate, refactor,
+                            repair, agent, chat, explain, diagnose
+    patch.js                SEARCH/REPLACE parser, seven-strategy resolver,
+                            trustRegion / coversRegion / duplicatesIntroduced
+    language.js             compiler-verified language contract, module shape,
+                            diagnosticTargets / exportDecl (compiler-directed edits)
+    repairs.js              deterministic E1027 semicolon repair
+    grounding.js            project index, module context, module sources
+    prompts.js              primers, message builders, focusLines, section parser
+    config.js               one knob set, optional config.local.json override
+    runtime.js              engine lifecycle, KV cache, continuation
 src/
   lib/lsp.ts                Monaco <-> LSP client and all provider registrations
   lib/textmate.ts           TextMate grammar -> Monaco tokenizer
@@ -183,6 +322,7 @@ privileged goes through the bridge:
 | `WS /dap` | `spid3r debug --dap`, framed and proxied |
 | `WS /exec` | streaming run/build with cancel |
 | `WS /term` | ConPTY shell |
+| `WS /ai` | assistant: `propose` / `generate` / `refactor` / `repair` / `agent` / `chat` / `explain` / `diagnose` |
 
 Filesystem paths are resolved against the workspace root and rejected if they
 escape it.
@@ -216,6 +356,17 @@ profile pane is opcode-level for the same reason.
 - Go-to-definition and find-references are **single-file**. This is a language
   server limitation, not an IDE one — cross-file navigation does not exist yet
   server-side.
+- **Multi-file file selection is the weakest link at 1.5 B parameters.** The
+  mechanism is sound — each section is resolved, patched and compiled — but the
+  code model will sometimes edit the importer when the task names the module.
+  When the open file still has a compiler diagnostic afterwards, the
+  deterministic `compiler-fix` card covers the cases the compiler can name
+  (a private export, E1300); it does not cover a task like "move this function
+  to the other file". The probe `scripts/phase11/live-agent.mjs` reports what
+  the model chose rather than asserting it, because a test that hides this would
+  be worse than one that says so. The change still arrives as a
+  compiler-checked card and still needs approval, so the failure mode is a
+  rejected diff, not a broken workspace.
 - The debug adapter (`spid3r debug --dap`) is bridged and verified, but the
   step/variables UI is not built. `Debug` currently reports adapter status only.
 - No extension system, no settings GUI (configuration is environment variables),

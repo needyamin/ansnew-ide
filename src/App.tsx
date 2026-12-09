@@ -20,6 +20,7 @@ import { setupMonaco, applyTheme } from './lib/monaco-setup';
 import { LspClient, pathToUri } from './lib/lsp';
 import { uriToPath } from './lib/uri';
 import { AiClient, type Proposal } from './lib/ai';
+import { normalizeWorkspacePath } from './lib/chat-actions';
 import { ModelSetup } from './components/ModelSetup';
 import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
 import {
@@ -48,6 +49,16 @@ export function App() {
   const [booted, setBooted] = useState(false);
   /** First-run model manager (Phase 8). */
   const [setupOpen, setSetupOpen] = useState(false);
+  /**
+   * The model the manager should download immediately on open, when the caller
+   * names one (the pane's "…— download" button). The palette and first-run
+   * auto-open pass no target: they want the plain inventory view.
+   */
+  const [setupTarget, setSetupTarget] = useState<string | null>(null);
+  const openSetup = useCallback((modelId?: string) => {
+    setSetupTarget(modelId ?? null);
+    setSetupOpen(true);
+  }, []);
   const [sidebarWidth, setSidebarWidth] = useState(248);
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
@@ -247,7 +258,7 @@ export function App() {
             // First run (plan §14 Phase 8): no weights on disk means the
             // assistant cannot work at all — offer the download instead of
             // letting every action fail with "model not found".
-            if (!models.some((m) => m.present)) setSetupOpen(true);
+            if (!models.some((m) => m.present)) openSetup();
             // Belt and braces: the socket's own reconnect + status push is the
             // fast path, but a slow REST poll keeps the chip honest even if a
             // reconnect frame is ever lost. 15 s costs one ~3 ms request.
@@ -324,19 +335,20 @@ export function App() {
    */
   const createFileFromAi = useCallback(
     async (path: string, content: string): Promise<boolean> => {
+      const target = normalizeWorkspacePath(path);
       try {
-        const exists = await api.readFile(path).then(() => true).catch(() => false);
+        const exists = await api.readFile(target).then(() => true).catch(() => false);
         if (exists) {
-          toast(`${path} already exists — open it and use "Apply as diff" instead.`, 'error');
+          toast(`${target} already exists — open it and use "Apply as diff" instead.`, 'error');
           return false;
         }
-        await api.writeFile(path, content);
-        await openFile(path, path.split('/').pop() ?? path);
+        await api.writeFile(target, content);
+        await openFile(target, target.split('/').pop() ?? target);
         window.dispatchEvent(new Event('spid3r:fs-changed'));
-        toast(`Created ${path}`, 'success');
+        toast(`Created ${target}`, 'success');
         return true;
       } catch (err) {
-        toast(`Could not create ${path}: ${(err as Error).message}`, 'error');
+        toast(`Could not create ${target}: ${(err as Error).message}`, 'error');
         return false;
       }
     },
@@ -399,28 +411,66 @@ export function App() {
     [pushOutput]
   );
 
-  /** Updates an existing workspace file from an approved AI permission card. */
+  /**
+   * Updates an existing workspace file from an approved AI card or agent turn.
+   *
+   * The rule that matters: the bytes written are derived from a baseline the
+   * client just read, never from "whatever the model said". Previously a card
+   * for a file that was not open in a tab wrote `content` — the model's
+   * fragment — straight over the file, so approving "add a method" could leave
+   * a file containing only that method. Now the baseline is read from disk and
+   * the proposal's span is applied to it; a span that no longer matches the
+   * baseline is refused instead of silently corrupting the file.
+   */
   const updateFileFromAi = useCallback(
     async (path: string, content: string, proposal?: Proposal): Promise<boolean> => {
+      const target = normalizeWorkspacePath(path);
       try {
-        const existingTab = stateRef.current.tabs.find((t) => t.path === path);
-        let nextContent = content;
+        const existingTab = stateRef.current.tabs.find((t) => t.path === target);
+        let baseline: string | null = existingTab ? existingTab.content : null;
+        if (baseline === null) {
+          baseline = await api
+            .readFile(target)
+            .then((r) => r.content)
+            .catch(() => null);
+        }
+        if (baseline === null) {
+          toast(`Could not read ${target} — nothing was written.`, 'error');
+          return false;
+        }
+
+        let nextContent: string;
+        if (proposal) {
+          const stillMatches = baseline.slice(proposal.regionStart, proposal.regionEnd) === proposal.original;
+          if (!stillMatches) {
+            toast(
+              `${target} changed since this change was proposed — ask the AI again so the diff is recomputed.`,
+              'error'
+            );
+            return false;
+          }
+          nextContent = baseline.slice(0, proposal.regionStart) + proposal.proposed + baseline.slice(proposal.regionEnd);
+        } else {
+          // No proposal means a whole-file write (create, or an agent result
+          // that carries the full candidate). It is still compared against the
+          // baseline so an accidental empty write is impossible.
+          nextContent = content;
+        }
+
         if (existingTab) {
-          const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(path));
+          const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
           if (model) {
             const editor = monaco.editor.getEditors().find((e) => e.getModel() === model);
-            const useProposal =
-              proposal &&
-              proposal.path === path &&
-              model.getValue().slice(proposal.regionStart, proposal.regionEnd) === proposal.original;
-            const range = useProposal
+            const useSpan =
+              proposal && model.getValue().slice(proposal.regionStart, proposal.regionEnd) === proposal.original;
+            const range = useSpan
               ? (() => {
-                  const s = model.getPositionAt(proposal.regionStart);
-                  const e = model.getPositionAt(proposal.regionEnd);
+                  const s = model.getPositionAt(proposal!.regionStart);
+                  const e = model.getPositionAt(proposal!.regionEnd);
                   return new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column);
                 })()
               : model.getFullModelRange();
-            const text = useProposal ? proposal.proposed : content;
+            const text = useSpan ? proposal!.proposed : nextContent;
             if (editor) {
               editor.executeEdits('spid3r-ai', [{ range, text, forceMoveMarkers: true }]);
             } else {
@@ -428,19 +478,19 @@ export function App() {
             }
             nextContent = model.getValue();
           }
-          await api.writeFile(path, nextContent);
-          dispatch({ type: 'markSaved', path, content: nextContent });
-          dispatch({ type: 'activateTab', path });
+          await api.writeFile(target, nextContent);
+          dispatch({ type: 'markSaved', path: target, content: nextContent });
+          dispatch({ type: 'activateTab', path: target });
         } else {
-          await api.writeFile(path, content);
-          await openFile(path, path.split('/').pop() ?? path);
+          await api.writeFile(target, nextContent);
+          await openFile(target, target.split('/').pop() ?? target);
           window.dispatchEvent(new Event('spid3r:fs-changed'));
         }
-        void checkFile(path);
-        toast(`Updated ${path}`, 'success');
+        void checkFile(target);
+        toast(`Updated ${target}`, 'success');
         return true;
       } catch (err) {
-        toast(`Could not update ${path}: ${(err as Error).message}`, 'error');
+        toast(`Could not update ${target}: ${(err as Error).message}`, 'error');
         return false;
       }
     },
@@ -952,7 +1002,10 @@ export function App() {
    *    code.
    */
   const applyProposal = useCallback((proposal: Proposal): boolean => {
-    const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(proposal.path));
+    // A proposal built from the active buffer may carry no path; the tab it
+    // belongs to is the one the user is looking at.
+    const target = normalizeWorkspacePath(proposal.path || stateRef.current.activePath || '');
+    const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
     if (!model) return false;
     const current = model.getValue();
     if (current.slice(proposal.regionStart, proposal.regionEnd) !== proposal.original) return false;
@@ -966,7 +1019,7 @@ export function App() {
       editor.focus();
     } else {
       model.pushEditOperations([], [{ range, text: proposal.proposed }], () => null);
-      dispatch({ type: 'activateTab', path: proposal.path });
+      dispatch({ type: 'activateTab', path: target });
     }
     return true;
   }, []);
@@ -1161,7 +1214,7 @@ export function App() {
         id: 'ai.models',
         title: 'AI: Model Setup (download, verify, licences)',
         group: 'AI',
-        run: () => setSetupOpen(true),
+        run: () => openSetup(),
       },
       { id: 'run.debug', title: 'Spid3r: Start Debug Session', group: 'Spid3r', run: debugActive },
       {
@@ -1464,7 +1517,7 @@ export function App() {
                 onCreateFile={createFileFromAi}
                 onUpdateFile={updateFileFromAi}
                 onRunCommand={runSpid3rCommand}
-                onOpenSetup={() => setSetupOpen(true)}
+                onOpenSetup={openSetup}
                 onToast={toast}
               />
             </aside>
@@ -1507,7 +1560,9 @@ export function App() {
         </div>
       )}
 
-      {setupOpen && <ModelSetup ai={aiClient} onClose={() => setSetupOpen(false)} onToast={toast} />}
+      {setupOpen && (
+        <ModelSetup ai={aiClient} autoStartId={setupTarget} onClose={() => setSetupOpen(false)} onToast={toast} />
+      )}
     </IdeContext.Provider>
   );
 }

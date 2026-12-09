@@ -62,6 +62,23 @@ export function isSafeWorkspacePath(p: string): boolean {
   return parts.every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 }
 
+/**
+ * Normalises a path into the one form the tabs and the bridge both use.
+ *
+ * Without this, `./lib.matrix` and `lib.matrix` were different keys: the
+ * proposal was built against one, the tab lookup used the other, the lookup
+ * missed, and the edit was written as a whole-file replacement of the fragment.
+ * That is a data-loss path, not a cosmetic one.
+ */
+export function normalizeWorkspacePath(p: string): string {
+  return String(p ?? '')
+    .trim()
+    .replace(/^["'`]|["'`]$/g, '')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+    .replace(/\/{2,}/g, '/');
+}
+
 function splitArgs(line: string): string[] {
   const out: string[] = [];
   const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
@@ -362,4 +379,154 @@ export function extractProposedActions(
   }
 
   return actions;
+}
+
+const DECL_KINDS = 'fn|class|interface|enum|impl|struct|trait|test|module|namespace';
+const DECL_MODIFIERS = 'public|private|protected|static|abstract|async|export|override|final';
+
+/**
+ * Declaration headers, including the two kinds the old regex dropped:
+ * `interface` and `test`. Editing an interface could never be anchored, so a
+ * perfectly good "add this method to Greetable" reply was refused.
+ */
+const DECL_RE = new RegExp(
+  `^[ \\t]*(?:(?:${DECL_MODIFIERS})[ \\t]+)*(${DECL_KINDS})[ \\t]+` +
+    `(?:"([^"\\n]*)"|'([^'\\n]*)'|([A-Za-z_][A-Za-z0-9_]*))`,
+  'gm'
+);
+
+/** Advances past a comment or string starting at `i`; returns `i` otherwise. */
+function skipNonCode(src: string, i: number): number {
+  const ch = src[i];
+  if (ch === '/' && src[i + 1] === '/') {
+    const nl = src.indexOf('\n', i);
+    return nl === -1 ? src.length : nl;
+  }
+  if (ch === '/' && src[i + 1] === '*') {
+    const close = src.indexOf('*/', i + 2);
+    return close === -1 ? src.length : close + 2;
+  }
+  if (ch === '"' || ch === "'" || ch === '`') {
+    let j = i + 1;
+    while (j < src.length) {
+      if (src[j] === '\\') {
+        j += 2;
+        continue;
+      }
+      if (src[j] === ch) return j + 1;
+      if (src[j] === '\n' && ch !== '`') return j;
+      j += 1;
+    }
+    return src.length;
+  }
+  return i;
+}
+
+/** Index just past the `}` that closes the block opened at `open`. */
+function blockEnd(src: string, open: number): number {
+  let depth = 0;
+  for (let i = open; i < src.length; ) {
+    const next = skipNonCode(src, i);
+    if (next !== i) {
+      i = next;
+      continue;
+    }
+    if (src[i] === '{') depth += 1;
+    else if (src[i] === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+interface DeclSpan {
+  kind: string;
+  name: string;
+  start: number;
+  end: number;
+  depth: number;
+}
+
+/** Every declaration with its nesting depth and span, nested methods included. */
+function declSpans(text: string): DeclSpan[] {
+  const src = String(text ?? '');
+  const out: DeclSpan[] = [];
+  const re = new RegExp(DECL_RE.source, 'gm');
+  let depth = 0;
+  let scanned = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(src)) !== null) {
+    // Depth between the previous match and this one, ignoring strings.
+    for (let i = scanned; i < m.index; ) {
+      const next = skipNonCode(src, i);
+      if (next !== i) {
+        i = next;
+        continue;
+      }
+      if (src[i] === '{') depth += 1;
+      else if (src[i] === '}') depth -= 1;
+      i += 1;
+    }
+    scanned = m.index;
+    const kind = m[1];
+    const name = m[2] ?? m[3] ?? m[4];
+    if (!name) continue;
+    const open = src.indexOf('{', m.index + m[0].length);
+    let end: number;
+    if (open === -1) {
+      const nl = src.indexOf('\n', m.index);
+      end = nl === -1 ? src.length : nl;
+    } else {
+      const closed = blockEnd(src, open);
+      end = closed === -1 ? src.length : closed;
+    }
+    out.push({ kind, name, start: m.index, end, depth });
+  }
+  return out;
+}
+
+/**
+ * Locates the declaration a proposed block is meant to replace.
+ *
+ * This is only a safety net now: the bridge resolves the region with the full
+ * patch engine and the card carries that region. The guard still matters
+ * because it is the last thing between "Allow" and a file overwritten by a
+ * fragment, and it must recognise the same declarations the server does.
+ *
+ * Returns null when the block is not exactly one declaration — a whole-file
+ * reply must keep whole-file semantics.
+ */
+export function findDeclarationSpan(
+  baseline: string,
+  proposed: string
+): { start: number; end: number } | null {
+  const decls = declSpans(proposed);
+  if (!decls.length) return null;
+  const top = Math.min(...decls.map((d) => d.depth));
+  const outermost = decls.filter((d) => d.depth === top);
+  if (outermost.length !== 1) return null;
+  const target = outermost[0];
+  // `main` is the entry point of a whole program, not a function to patch.
+  if (target.name === 'main') return null;
+
+  const candidates = declSpans(baseline).filter((d) => d.kind === target.kind && d.name === target.name);
+  if (!candidates.length) return null;
+  if (candidates.length === 1) return { start: candidates[0].start, end: candidates[0].end };
+
+  // Several same-named declarations (two `new` methods in two classes): pick the
+  // one whose text overlaps the proposal the most, and refuse a tie.
+  const key = (s: string) => new Set(s.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean));
+  const want = key(proposed);
+  const scored = candidates
+    .map((d) => {
+      const have = key(baseline.slice(d.start, d.end));
+      let shared = 0;
+      for (const k of want) if (have.has(k)) shared += 1;
+      return { d, score: shared / Math.max(1, want.size) };
+    })
+    .sort((a, b) => b.score - a.score);
+  if (scored[0].score === scored[1].score) return null;
+  return { start: scored[0].d.start, end: scored[0].d.end };
 }

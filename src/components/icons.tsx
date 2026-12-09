@@ -243,6 +243,14 @@ export const IconSend = ({ size = 13 }: Props) => (
   </svg>
 );
 
+/** Account glyph — the "You" avatar in chat, matching VS Code's person icon. */
+export const IconUser = ({ size = 13 }: Props) => (
+  <svg {...base(size)}>
+    <circle cx="8" cy="5.2" r="2.7" />
+    <path d="M2.6 13.6c.9-2.4 3-3.6 5.4-3.6s4.5 1.2 5.4 3.6" />
+  </svg>
+);
+
 export const IconBigLogo = ({ size = 68 }: Props) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <path

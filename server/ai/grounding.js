@@ -5,23 +5,33 @@
  * The plan assumes the toolchain ships `docs/GRAMMAR.md` and
  * `docs/STANDARD_LIBRARY.md`. It does not — [verified 2026-12-09] the installed
  * toolchain at `%LOCALAPPDATA%\Programs\Spid3r` contains binaries and demo
- * sources only, with no docs directory. So this module builds the primer from
- * what genuinely exists on this machine:
+ * sources only, with no docs directory.
  *
- *   - the editor's own TextMate grammar  (src/grammar/spid3r.tmLanguage.json)
- *     → the real keyword set, extracted from its match patterns
- *   - the editor's snippet catalogue     (src/grammar/snippets.json)
- *     → the real declaration forms, with their own descriptions
- *   - the user's project files           (walked at request time)
- *     → real, compiling code to imitate
+ * So the primer is assembled from two things that are checkable rather than
+ * remembered:
  *
- * Nothing here is hand-written language trivia. If a construct is not in one of
- * those three sources, the model is told not to use it. That is the honest
- * version of "grounding" available without the docs corpus.
+ *   - `language.js` — the import/visibility contract, each line established by
+ *     running `spid3r check` on a probe file (see that file's header)
+ *   - the editor's TextMate grammar — the real keyword set, extracted from its
+ *     match patterns
+ *
+ * The project index used to be a list of paths, line counts and top-level
+ * declarations. It now also carries each file's exports and imports, which is
+ * what makes a multi-file answer possible at all: asked "call the helper in
+ * lib.matrix", the model previously could not see whether the helper existed,
+ * whether it was public, or what its signature was. It guessed, and the guess
+ * failed to compile.
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  LANGUAGE_CONTRACT,
+  declarations,
+  importsOf,
+  moduleShape,
+  resolveModulePath,
+} from './language.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -44,11 +54,18 @@ const SKIP_DIRS = new Set([
 
 const SOURCE_EXT = /\.(matrix|mt)$/i;
 
-/** Budgets: small on purpose — the primer is a prefix, not a document. */
-const PRIMER_MAX_CHARS = 1400;
+/**
+ * Budgets. The primer is a prefix, so it is sized to stay cache-friendly: ~2.8 K
+ * characters is ~700 tokens, and the contract is the single highest-value thing
+ * in the prompt. The previous 1.4 K cap forced a choice between the import
+ * rules and the declaration forms, and the import rules lost.
+ */
+const PRIMER_MAX_CHARS = 2800;
 const INDEX_MAX_FILES = 40;
 const INDEX_MAX_BYTES = 48 * 1024;
 const INDEX_MAX_DEPTH = 4;
+/** How much of an imported module's shape is shown. */
+const MODULE_BUDGET_CHARS = 1200;
 
 let primerCache = null;
 let indexCache = { root: null, at: 0, value: null };
@@ -79,14 +96,13 @@ function alternativesFromMatch(match) {
 
 /**
  * The stable language primer. Cached forever: it is derived from files that
- * ship with the IDE, and it must stay byte-identical across requests so the
- * KV prefix cache keeps hitting (plan §9).
+ * ship with the IDE plus compiler-verified facts, and it must stay
+ * byte-identical across requests so the KV prefix cache keeps hitting (plan §9).
  */
 export async function languagePrimer() {
   if (primerCache !== null) return primerCache;
 
   const grammar = await readJson(path.join(GRAMMAR_DIR, 'spid3r.tmLanguage.json'));
-  const snippets = await readJson(path.join(GRAMMAR_DIR, 'snippets.json'));
 
   const keywords = new Set();
   const patterns = grammar?.repository?.keywords?.patterns ?? [];
@@ -94,30 +110,10 @@ export async function languagePrimer() {
     for (const word of alternativesFromMatch(p.match)) keywords.add(word);
   }
 
-  const constructs = [];
-  if (snippets && typeof snippets === 'object') {
-    for (const [name, def] of Object.entries(snippets)) {
-      if (!def || typeof def !== 'object') continue;
-      const prefix = typeof def.prefix === 'string' ? def.prefix : '';
-      const desc = typeof def.description === 'string' ? def.description : '';
-      if (!prefix) continue;
-      constructs.push(`${prefix} — ${name}${desc ? ` (${desc})` : ''}`);
-      if (constructs.length >= 12) break;
-    }
+  const lines = [...LANGUAGE_CONTRACT];
+  if (keywords.size) {
+    lines.push(`- Keywords this editor highlights: ${[...keywords].sort().join(', ')}.`);
   }
-
-  const lines = [
-    'Spid3r language reference (extracted from this installation, not paraphrased):',
-    `- Keywords: ${[...keywords].sort().join(', ') || 'if, else, while, for, fn, class, let, const, return'}`,
-    '- Files end in .matrix; every runnable program has `fn main() { … return 0; }`.',
-    '- Blocks use braces; statements end with `;`. `//` starts a line comment, `///` a doc comment.',
-    '- Functions: `fn name(arg: type) -> type { … }`; methods take `self` as the first parameter.',
-    '- Classes: `class Name implements Iface { public let field: type; fn new(…) { self.field = …; } }`.',
-    '- `match(value) { 1 => "a", _ => "b" }` is the pattern form; `for x in list { … }` iterates.',
-    '- Only call functions that appear in the project files below or that you have seen defined.',
-    '- If you do not know a standard-library function, use a loop instead of guessing a name.',
-  ];
-  if (constructs.length) lines.push(`- Declarations this editor knows: ${constructs.join('; ')}.`);
 
   // Trim on a line boundary, never mid-sentence: a primer that ends in
   // "(If / elif / else (I" teaches the model that broken text is acceptable.
@@ -130,17 +126,6 @@ export async function languagePrimer() {
   return primerCache;
 }
 
-/** Declaration names in a source file, in document order (capped). */
-export function declarations(text, limit = 8) {
-  const out = [];
-  const re = /^[ \t]*(?:(?:public|private|abstract|static)\s+)*(fn|class|interface|enum|test)\s+([A-Za-z_][A-Za-z0-9_]*)/gm;
-  let m;
-  while ((m = re.exec(text)) && out.length < limit) {
-    out.push(`${m[1]} ${m[2]}`);
-  }
-  return out;
-}
-
 /**
  * Walks the workspace for Spid3r sources.
  *
@@ -148,11 +133,13 @@ export function declarations(text, limit = 8) {
  * can hang on a huge tree is worse than no index at all — this runs while the
  * user waits for a suggestion.
  *
- * @returns {Promise<{ root: string, files: Array<{ path: string, lines: number, bytes: number, decls: string[] }>, truncated: boolean }>}
+ * @returns {Promise<{ root: string, files: Array<{ path: string, lines: number,
+ *   bytes: number, decls: string[], exports: string[], imports: string[] }>,
+ *   truncated: boolean }>}
  */
-export async function projectIndex(root, { maxFiles = INDEX_MAX_FILES } = {}) {
+export async function projectIndex(root, { maxFiles = INDEX_MAX_FILES, fresh = false } = {}) {
   const now = Date.now();
-  if (indexCache.root === root && now - indexCache.at < INDEX_TTL_MS && indexCache.value) {
+  if (!fresh && indexCache.root === root && now - indexCache.at < INDEX_TTL_MS && indexCache.value) {
     return indexCache.value;
   }
 
@@ -175,7 +162,7 @@ export async function projectIndex(root, { maxFiles = INDEX_MAX_FILES } = {}) {
         truncated = true;
         return;
       }
-      if (entry.name.startsWith('.') && entry.name !== '.') continue;
+      if (entry.name.startsWith('.')) continue;
       const full = path.join(dir, entry.name);
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
 
@@ -197,11 +184,14 @@ export async function projectIndex(root, { maxFiles = INDEX_MAX_FILES } = {}) {
       } catch {
         continue;
       }
+      const shape = moduleShape(text);
       files.push({
         path: rel,
         lines: text.split('\n').length,
         bytes: text.length,
         decls: declarations(text),
+        exports: shape.exports,
+        imports: shape.imports,
       });
     }
   }
@@ -214,7 +204,9 @@ export async function projectIndex(root, { maxFiles = INDEX_MAX_FILES } = {}) {
 
 /**
  * Compact project description for a prompt. One line per file:
- * `main.matrix (62 lines): fn main, class User, fn rank`
+ *
+ *   lib.matrix (14 lines) exports: public fn add, public class Box
+ *   main.matrix (62 lines) imports: lib — fn main
  *
  * Deliberately text, not JSON: the model is 1.5–3 B parameters and reads this
  * shape far better, at a fraction of the tokens.
@@ -224,8 +216,12 @@ export async function projectContext(root, { budget = 900 } = {}) {
   if (!index.files.length) return '';
 
   const lines = index.files.map((f) => {
+    const bits = [];
+    if (f.exports?.length) bits.push(`exports: ${f.exports.join(', ')}`);
+    if (f.imports?.length) bits.push(`imports: ${f.imports.join(', ')}`);
     const decl = f.decls.length ? f.decls.join(', ') : 'no top-level declarations';
-    return `${f.path} (${f.lines} lines): ${decl}`;
+    bits.push(decl);
+    return `${f.path} (${f.lines} lines) ${bits.join(' | ')}`;
   });
 
   let text = '';
@@ -237,6 +233,124 @@ export async function projectContext(root, { budget = 900 } = {}) {
     text += (text ? '\n' : '') + line;
   }
   return text;
+}
+
+/**
+ * The index a module lookup should use, plus the source of the file asking.
+ *
+ * The index is cached for ten seconds, which is right for cost and wrong for
+ * correctness: a file the user created moments ago is missing from it, and the
+ * failure is not a slow answer — it is the model stating that the module does
+ * not exist, which is a confident wrong answer. Measured in the live chat
+ * probe: the fixture was written, the request followed within the TTL, and the
+ * answer was "the import references a non-existent module".
+ *
+ * So the cache is treated as a hint. If the asking file or any of its imports
+ * cannot be found in it, the index is rebuilt once before giving up.
+ *
+ * @returns {Promise<{known: Set<string>, text: string} | null>}
+ */
+async function moduleIndex(root, filePath) {
+  if (!filePath) return null;
+  let text;
+  try {
+    text = await fs.readFile(path.join(root, filePath), 'utf8');
+  } catch {
+    return null;
+  }
+
+  let index = await projectIndex(root);
+  let known = new Set(index.files.map((f) => f.path));
+  const unresolved = () =>
+    !known.has(filePath) || importsOf(text).some((imp) => !resolveModulePath(imp.spec, filePath, known));
+  if (unresolved()) {
+    index = await projectIndex(root, { fresh: true });
+    known = new Set(index.files.map((f) => f.path));
+    if (!known.has(filePath)) return null;
+  }
+  return { known, text };
+}
+
+/**
+ * The shape of the modules one file imports.
+ *
+ * This is the difference between "the model knows the project exists" and "the
+ * model knows what it may call". One level deep, exports only, budgeted: the
+ * point is to make the import resolvable, not to inline the dependency.
+ *
+ * @param {string} root workspace root
+ * @param {string} filePath workspace-relative path of the importing file
+ * @returns {Promise<string>} empty when the file imports nothing local
+ */
+export async function moduleContext(root, filePath, { budget = MODULE_BUDGET_CHARS } = {}) {
+  const found = await moduleIndex(root, filePath);
+  if (!found) return '';
+  const { known, text } = found;
+
+  const parts = [];
+  for (const imp of importsOf(text)) {
+    const target = resolveModulePath(imp.spec, filePath, known);
+    if (!target || target === filePath) continue;
+    let source = '';
+    try {
+      source = await fs.readFile(path.join(root, target), 'utf8');
+    } catch {
+      continue;
+    }
+    const shape = moduleShape(source);
+    if (!shape.exports.length) {
+      parts.push(`${target}: no public declarations — nothing here can be imported`);
+      continue;
+    }
+    parts.push(`${target} exports: ${shape.exports.join(', ')}`);
+    if (imp.named.length) {
+      const missing = imp.named.filter((n) => !shape.exports.some((e) => e.split(' ').pop() === n));
+      if (missing.length) {
+        parts.push(`  ⚠ ${imp.spec} does not export: ${missing.join(', ')} — add \`public\` there or drop the import`);
+      }
+    }
+    if (text.length + parts.join('\n').length > budget) break;
+  }
+  if (!parts.length) return '';
+  return `IMPORTED MODULES (real, from disk):\n${parts.join('\n')}`;
+}
+
+/**
+ * Full source of the modules one file imports, budgeted.
+ *
+ * `moduleContext` answers "what may I call"; this answers "what does that file
+ * look like", which is what a multi-file edit needs. Measured: given only the
+ * export list, the code model answered NOCHANGE to "make this import compile" —
+ * it could see that `add` existed, but not the line it had to change. With the
+ * module's source in the prompt it made the edit.
+ *
+ * Bounded: two modules, 4 000 characters each. A dependency tree is not the
+ * goal; making the one import resolvable is.
+ *
+ * @param {string} root workspace root
+ * @param {string} filePath workspace-relative path of the importing file
+ */
+export async function moduleSources(root, filePath, { maxFiles = 2, perFile = 4000 } = {}) {
+  const found = await moduleIndex(root, filePath);
+  if (!found) return '';
+  const { known, text } = found;
+
+  const parts = [];
+  for (const imp of importsOf(text)) {
+    if (parts.length >= maxFiles) break;
+    const target = resolveModulePath(imp.spec, filePath, known);
+    if (!target || target === filePath) continue;
+    let source = '';
+    try {
+      source = await fs.readFile(path.join(root, target), 'utf8');
+    } catch {
+      continue;
+    }
+    const clipped = source.length > perFile ? `${source.slice(0, perFile)}\n… (truncated)` : source;
+    parts.push(`=== ${target}\n\`\`\`\n${clipped}\n\`\`\``);
+  }
+  if (!parts.length) return '';
+  return `IMPORTED MODULE SOURCE (real, from disk — you may edit these files too):\n${parts.join('\n\n')}`;
 }
 
 /** Test hook — the index is cached for 10 s. */

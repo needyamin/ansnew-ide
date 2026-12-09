@@ -58,15 +58,26 @@ export const KV_MARGIN = 0.25;
  * Deliberately conservative: require the file size plus the KV margin to fit in
  * free memory, or refuse with the numbers surfaced to the UI rather than dying
  * obscurely (plan §8).
+ *
+ * `ramBytes` overrides the size basis for backends whose RAM profile is not
+ * the file size. Colibrì memory-maps MoE expert weights (its setup catalog:
+ * Qwen3-Coder-30B-A3B UD-Q4_K_XL = resident 1.02 GB + 16.63 GB of mmap'd
+ * experts, ram_good_gb=18), so the OS pages experts on demand and a flat
+ * file×1.25 would refuse models that run fine. The override is the published
+ * total RAM need and *replaces* the KV-margin arithmetic rather than stacking
+ * on it. Sourced from colibri's catalog, not measured here yet — re-measure
+ * after the first local run (benchmark honesty rule).
  */
-export function canLoadModel(bytes) {
+export function canLoadModel(bytes, ramBytes = null) {
   const free = freeMemoryBytes();
-  const required = Math.round(bytes * (1 + KV_MARGIN));
+  const basis = Math.round(ramBytes ?? bytes);
+  const required = ramBytes == null ? Math.round(bytes * (1 + KV_MARGIN)) : basis;
   return {
     ok: required < free,
     requiredBytes: required,
-    kvMarginBytes: required - bytes,
+    kvMarginBytes: required - basis,
     freeBytes: free,
+    ramOverride: ramBytes != null,
   };
 }
 

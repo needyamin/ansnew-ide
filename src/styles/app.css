@@ -1290,39 +1290,15 @@ kbd {
   min-height: 0;
 }
 
-.aipane__msg {
-  max-width: 92%;
-  min-width: 0;
-  border-radius: 6px;
-  padding: 6px 10px;
-  font-size: 12px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
-.aipane__msg--user {
-  align-self: flex-end;
-  background: var(--bg-active);
-  color: var(--fg-primary);
-}
-
-.aipane__msg--assistant {
-  align-self: flex-start;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  color: var(--fg-secondary);
-}
-
-.aipane__msg--error {
-  border-color: var(--error);
-  color: var(--error);
-}
+/* Messages follow VS Code Copilot Chat: full-width blocks with an avatar +
+   role row ("You" / "Spid3r"), the user request on a quiet rounded surface,
+   the assistant reply plain. The polished values live in the AI chat sidebar
+   block at the end of this file. */
 
 .aipane__msg-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 4px;
   margin-top: 6px;
 }
 
@@ -1897,6 +1873,18 @@ kbd {
   color: var(--success);
 }
 
+/* Provenance line for a proposal the compiler produced, not the model. */
+.diff__source {
+  padding: 5px 8px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-app);
+  color: var(--fg-secondary);
+  font-family: var(--font-ui);
+  font-size: 10.5px;
+  line-height: 1.4;
+  white-space: normal;
+}
+
 /* Problems row — per-diagnostic AI action (Feature D) */
 
 .problem__ai {
@@ -2295,9 +2283,9 @@ kbd {
 .aipane__composer {
   flex-shrink: 0;
   margin: 8px 10px 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-primary);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-elevated);
   overflow: hidden;
 }
 
@@ -2341,8 +2329,325 @@ kbd {
   margin-right: auto;
 }
 
-/* Model picker in the composer row (VS Code Copilot placement). */
-.aipane__actions .aipane__model-select {
-  max-width: 200px;
-  margin-right: auto;
+/* ============================================================
+   AI chat — VS Code Copilot Chat polish
+   One section, so the whole look is reviewable in one place.
+   Everything scopes under .aipane / .aichat; nothing here can
+   leak into the explorer, terminal or editor chrome.
+   ============================================================ */
+
+/* --- message list ------------------------------------------- */
+
+.aipane__list {
+  gap: 2px;
+  padding: 10px 12px 4px;
+}
+
+/* Quiet, VS Code-style thin scrollbar for the transcript only. */
+.aipane__list::-webkit-scrollbar {
+  width: 10px;
+}
+.aipane__list::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-tertiary) 28%, transparent);
+  border-radius: 5px;
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+.aipane__list::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--fg-tertiary) 45%, transparent);
+  background-clip: content-box;
+}
+
+/* --- messages: avatar + role row, Copilot Chat anatomy -------- */
+
+.aipane__msg {
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 4px;
+  border-radius: var(--radius-lg);
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.aipane__msg-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--fg-primary);
+  user-select: none;
+}
+
+.aipane__msg-avatar {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--bg-active);
+  color: var(--fg-secondary);
+}
+
+.aipane__msg--assistant .aipane__msg-avatar,
+.aipane__msg--error .aipane__msg-avatar {
+  background: var(--accent-muted);
+  color: var(--accent);
+}
+
+.aipane__msg--error .aipane__msg-avatar {
+  background: var(--error-bg);
+  color: var(--error);
+}
+
+.aipane__msg-status {
+  font-weight: 400;
+  color: var(--fg-tertiary);
+  animation: aipane-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes aipane-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* The meta line ("continued 2×", "parses · repaired") rides the role row,
+   right-aligned, instead of hanging a whole line above the reply. */
+.aipane__msg .aipane__msg-meta {
+  margin: 0 0 0 auto;
+}
+
+/* The user request: VS Code's quiet rounded request surface. */
+.aipane__msg--user {
+  align-self: stretch;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+  color: var(--fg-primary);
+}
+
+/* The assistant reply: plain, full width — the code blocks and cards carry
+   the structure, the reply text itself sits directly on the panel. */
+.aipane__msg--assistant {
+  align-self: stretch;
+  background: none;
+  border: none;
+  padding: 6px 4px;
+  color: var(--fg-primary);
+}
+
+.aipane__msg--error {
+  border: 1px solid var(--error);
+  background: var(--error-bg);
+  padding: 8px 10px;
+  color: var(--error);
+}
+
+.aipane__msg--error .aipane__msg-text {
+  color: var(--error);
+}
+
+/* Reply action row (Copy / Insert / Apply as diff): align under the reply
+   text, past the avatar, as quiet toolbar buttons. */
+.aipane__msg-actions {
+  margin-left: 26px;
+}
+
+.aipane__msg-text {
+  min-width: 0;
+}
+
+.aipane__prose {
+  color: var(--fg-primary);
+}
+
+.aipane__prose + .aipane__prose {
+  margin-top: 8px;
+}
+
+/* Inline code: VS Code renders it without a border, just a tinted chip. */
+.aipane__inline-code {
+  font-size: 11.5px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-active);
+  border: none;
+  color: var(--syn-function);
+}
+
+/* --- code blocks: VS Code fenced-block look ------------------- */
+
+.aipane__codeblock {
+  margin: 8px 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+}
+
+.aipane__codeblock-head {
+  padding: 3px 6px 3px 10px;
+  background: var(--bg-elevated);
+}
+
+.aipane__codeblock-body {
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* Toolbar buttons across the chat — borderless, hover-filled, exactly how
+   VS Code renders copy/insert/apply buttons. The accent-filled primary
+   (Apply) keeps its fill via the existing .mini--primary rule. */
+.aipane__msg-actions .mini,
+.aipane__codeblock-actions .mini,
+.aipane__actions .mini,
+.diff__foot .mini,
+.perm-card__foot .mini {
+  background: none;
+  border: none;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.aipane__msg-actions .mini:hover:not(:disabled),
+.aipane__codeblock-actions .mini:hover:not(:disabled),
+.aipane__actions .mini:hover:not(:disabled),
+.diff__foot .mini:hover:not(:disabled),
+.perm-card__foot .mini:hover:not(:disabled) {
+  color: var(--fg-primary);
+  background: var(--bg-hover);
+  border-color: transparent;
+}
+
+.aipane__msg-actions .mini:disabled,
+.aipane__codeblock-actions .mini:disabled,
+.aipane__actions .mini:disabled,
+.diff__foot .mini:disabled,
+.perm-card__foot .mini:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.aipane__codeblock-actions .mini:hover:not(:disabled) {
+  color: var(--fg-primary);
+}
+
+/* --- cards: diffs and permission prompts ----------------------- */
+
+.diff,
+.perm-card {
+  border-radius: 6px;
+  margin-top: 6px;
+}
+
+.diff__head,
+.perm-card__head {
+  padding: 5px 10px;
+}
+
+.diff__foot,
+.perm-card__foot {
+  background: var(--bg-elevated);
+}
+
+/* +/- signs take their line colour, like the VS Code diff gutter. */
+.diff__line--add .diff__sign {
+  color: var(--success);
+}
+
+.diff__line--del .diff__sign {
+  color: var(--error);
+}
+
+/* The warning banner ("Parses, but the compiler still reports E1302") reads
+   as a callout, not as an error flood. Only inside diff cards — the same
+   class inside permission cards reports hard errors and stays error-coloured. */
+.diff__source {
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.diff .perm-card__warn {
+  margin: 0;
+  padding: 6px 10px;
+  border-top: 1px solid var(--warning);
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+
+/* --- composer: the Copilot input card -------------------------- */
+
+.aipane__composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.aipane__input {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 10px 6px 12px;
+}
+
+/* The textarea disappears into the card — the card owns the border and the
+   focus ring, like the Copilot input. */
+.aipane__input textarea {
+  background: none;
+  border: none;
+  padding: 2px 2px 4px;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.aipane__input textarea:focus {
+  outline: none;
+  border-color: transparent;
+}
+
+.aipane__send {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+}
+
+.aipane__actions {
+  padding: 6px 8px 4px;
+  gap: 2px;
+}
+
+.aipane__footnote {
+  padding: 0 12px 8px;
+  font-size: 9.5px;
+  opacity: 0.85;
+}
+
+/* --- header: Copilot colours the assistant icon ---------------- */
+
+.aipane__header > svg:first-child {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+/* --- empty state ----------------------------------------------- */
+
+.aipane__list .empty {
+  margin: auto 8px;
+  color: var(--fg-tertiary);
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.aipane__list .empty strong {
+  color: var(--fg-secondary);
+  font-weight: 600;
 }

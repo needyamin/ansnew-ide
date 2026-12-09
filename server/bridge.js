@@ -23,6 +23,7 @@ import { spawn } from 'node:child_process';
 import { resolveSpid3rBin, spid3rVersion, runSpid3rBuffered } from './spid3r-bin.js';
 import { attachJsonRpcProxy } from './proxy.js';
 import { AiRuntime } from './ai/runtime.js';
+import { reapOrphanedModelServers } from './ai/reap.js';
 import { handleAiSocket, aiSummary } from './ai/socket.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -322,6 +323,12 @@ const wss = new WebSocketServer({ noServer: true });
 
 // The AI runtime is a singleton shared by every /ai socket: one llama-server
 // child, one model per task, idle-stopped after ten minutes (see runtime.js).
+// A hard kill of a previous bridge leaves that child running (Windows does not
+// take children with the parent), so clear those before starting another.
+const reaped = await reapOrphanedModelServers();
+if (reaped.length) {
+  console.log(`  [bridge] reclaimed ${reaped.length} orphaned model server(s): ${reaped.join(', ')}`);
+}
 const aiRuntime = new AiRuntime({ onLog: (msg) => console.log(msg) });
 // Every path out of this process must take the inference server with it.
 // 'exit' covers graceful termination; SIGINT is Ctrl+C; SIGHUP/SIGBREAK are

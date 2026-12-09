@@ -1,0 +1,7 @@
+```
+<<<<<<< SEARCH
+    println("fib sum: " + string(total));
+=======
+    println("fibonacci sum: " + string(total));
+>>>>>>> REPLACE
+```

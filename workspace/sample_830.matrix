@@ -1,0 +1,4 @@
+fn sample_830(a: i32, b: i32) -> i32 {
+    println("my name yamin");
+    return a * 2 + b;
+}

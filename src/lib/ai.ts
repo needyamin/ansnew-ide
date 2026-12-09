@@ -68,9 +68,38 @@ export interface Proposal {
   diff: string;
   added: number;
   removed: number;
+  /**
+   * How the region was found: `search-replace`, `exact`, `declaration`,
+   * `normalized`, `anchor`, `region`, `insert`, `repair` or `compiler-fix`.
+   * Surfaced so a bad anchor is visible in the card instead of looking like a
+   * normal diff.
+   */
+  strategy?: string;
+  /** True when the bridge repaired the code after the compiler rejected it. */
+  repaired?: boolean;
+  /**
+   * Why this proposal exists, when it was not the model that produced it. Set
+   * for `compiler-fix`, where the compiler named the file and the change.
+   */
+  reason?: string;
+  /**
+   * A non-blocking compiler finding. The card parses (no lexer/parser error),
+   * but `check` still reports this — for example an import that resolves to
+   * nothing. Shown as a warning because applying it produces code that runs
+   * wrong, not code that fails to build.
+   */
+  semantic?: { code: string | null; message: string } | null;
   /** `spid3r check` verdict on the whole candidate file. */
   valid: boolean;
   invalidReason: string | null;
+}
+
+/** One file's worth of an agent turn. */
+export interface AgentProposal extends Proposal {
+  /** The complete candidate file, for a path that is not open in a tab. */
+  text?: string;
+  /** Set when this file could not be patched at all. */
+  error?: string;
 }
 
 export interface CompletionResult {
@@ -82,7 +111,21 @@ export interface CompletionResult {
   invalidReason?: string | null;
   /** Present on generate/refactor (§5B/§5E). */
   proposal?: Proposal | null;
+  /** The compiler diagnostic that made a proposal invalid, when there is one. */
+  diagnostic?: Record<string, unknown> | null;
+  /** True when the bridge repaired a rejected proposal automatically. */
+  repaired?: boolean;
+  /** Present on an `agent` reply — one proposal per changed file. */
+  proposals?: AgentProposal[];
+  /** How many files the agent touched. */
+  files?: number;
   note?: string | null;
+  /**
+   * How many times the reply was resumed after hitting its token cap. `0` means
+   * it finished in one pass; anything above is the bridge stitching a cut-off
+   * answer back together.
+   */
+  continuations?: number;
   /** Present on a `verify` reply — the manifest hash verdict. */
   verify?: VerifyResult;
   /** Refreshed inventory, present on download/verify replies. */
@@ -114,7 +157,7 @@ export interface DownloadProgress {
 
 export interface DownloadHandlers {
   onProgress?: (progress: DownloadProgress) => void;
-  onDone?: (result: { bytes: number; models: AiModelInfo[] }) => void;
+  onDone?: (result: { bytes: number; models: AiModelInfo[]; deleted?: { freedBytes: number } | null }) => void;
   onError?: (message: string) => void;
   onCancelled?: () => void;
 }
@@ -262,7 +305,7 @@ export class AiClient {
         const dl = this.downloads.get(String(msg.id));
         if (dl && msg.type === 'done') {
           this.downloads.delete(String(msg.id));
-          dl.onDone?.({ bytes: msg.bytes ?? 0, models: msg.models ?? [] });
+          dl.onDone?.({ bytes: msg.bytes ?? 0, models: msg.models ?? [], deleted: msg.deleted ?? null });
           return;
         }
         if (dl && msg.type === 'error') {
@@ -289,7 +332,12 @@ export class AiClient {
             valid: typeof msg.valid === 'boolean' ? msg.valid : undefined,
             invalidReason: msg.invalidReason ?? null,
             proposal: msg.proposal ?? null,
+            diagnostic: msg.diagnostic ?? null,
+            repaired: Boolean(msg.repaired),
+            proposals: msg.proposals ?? undefined,
+            files: typeof msg.files === 'number' ? msg.files : undefined,
             note: msg.note ?? null,
+            continuations: typeof msg.continuations === 'number' ? msg.continuations : 0,
             // Phase 8: the verify and download replies share this frame but
             // carry different payloads — dropping them would make every
             // Verify button report "no verdict returned".
@@ -585,6 +633,19 @@ export class AiClient {
     };
   }
 
+  /**
+   * Phase 8b — deletes a model's on-disk weights: the GGUF, any stale `.part`
+   * from an interrupted download, and for colibri backends the imported model
+   * directory. One-shot; the bridge refuses while the model is resident or
+   * transferring, and onDone carries the refreshed inventory plus the bytes
+   * freed (for the toast that says what the delete bought).
+   */
+  deleteModel(modelId: string, handlers: DownloadHandlers): void {
+    const id = `rm-${this.nextId++}`;
+    this.downloads.set(id, handlers);
+    this.send({ type: 'modelDelete', id, modelId });
+  }
+
   /** Hash-checks an installed weight file against the manifest. */
   verifyModel(modelId: string): Promise<VerifyResult> {
     const id = `vf-${this.nextId++}`;
@@ -600,30 +661,53 @@ export class AiClient {
     });
   }
 
-  /** Fetches the model inventory + weights directory. One-shot. */
-  static fetchModels(): Promise<{ models: AiModelInfo[]; dir: string }> {
+  /**
+   * Fetches the model inventory + weights directory.
+   *
+   * WebSocket first, REST fallback — the same doctrine as fetchStatus: a
+   * half-open or stalled /ai socket must not leave the model manager staring
+   * at an empty list ("No models in the manifest" was exactly that failure
+   * mode, measured in the field on 2026-12-10).
+   */
+  static async fetchModels(): Promise<{ models: AiModelInfo[]; dir: string }> {
+    try {
+      return await AiClient.wsModelsOnce(8000);
+    } catch {
+      // The REST endpoint shares nothing with the WebSocket but the process.
+      const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(5000) });
+      if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
+      const body = await res.json();
+      if (!body?.ok || !Array.isArray(body?.models)) throw new Error('REST status payload malformed');
+      return { models: body.models as AiModelInfo[], dir: body.dir ?? '' };
+    }
+  }
+
+  /** One WebSocket models attempt: open → ask → answer, bounded. */
+  private static wsModelsOnce(timeoutMs: number): Promise<{ models: AiModelInfo[]; dir: string }> {
     return new Promise((resolve, reject) => {
+      let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
       const timeout = setTimeout(() => {
         ws.close();
         reject(new Error('model inventory request timed out'));
-      }, 10000);
+      }, timeoutMs);
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch {
+          /* already closing */
+        }
+        fn();
+      };
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'models') {
-          clearTimeout(timeout);
-          resolve({ models: msg.models ?? [], dir: msg.dir ?? '' });
-          ws.close();
-        } else if (msg.type === 'error') {
-          clearTimeout(timeout);
-          reject(new Error(msg.message));
-          ws.close();
-        }
+        if (msg.type === 'models') done(() => resolve({ models: msg.models ?? [], dir: msg.dir ?? '' }));
+        else if (msg.type === 'error') done(() => reject(new Error(msg.message)));
       };
-      ws.onerror = () => {
-        clearTimeout(timeout);
-        reject(new Error('cannot reach the AI bridge'));
-      };
+      ws.onerror = () => done(() => reject(new Error('cannot reach the AI bridge')));
       ws.onopen = () => ws.send(JSON.stringify({ type: 'models' }));
     });
   }
@@ -678,12 +762,57 @@ export class AiClient {
    * proposal. No inference: the bridge diffs the bytes against the live buffer
    * and runs `spidr check` on the candidate file, so a chat snippet gets the
    * same gate as Generate instead of a blind insert.
+   *
+   * `locate: true` asks the bridge to find where the code belongs, using its
+   * patch engine, instead of trusting the offsets this side sends. The renderer
+   * cannot see indentation drift or which function a fragment belongs to, and
+   * guessing there is what produced "replace the whole file with 8 lines".
    */
   propose(
-    request: { text: string; path?: string; regionStart: number; regionEnd: number; proposed: string },
+    request: {
+      text: string;
+      path?: string;
+      regionStart?: number;
+      regionEnd?: number;
+      proposed: string;
+      locate?: boolean;
+    },
     handlers: CompleteHandlers
   ): { cancel: () => void } {
     return this.request('propose', request, handlers);
+  }
+
+  /**
+   * Asks the bridge to repair a proposal the compiler rejected.
+   *
+   * One explicit round, not a loop: the reply still arrives as a proposal, so
+   * the user approves the repaired code exactly as they would approve any other
+   * change. `candidate` is the whole file that failed to compile, which is what
+   * the model needs to quote a SEARCH block from.
+   */
+  repair(
+    request: {
+      text: string;
+      path?: string;
+      code: string;
+      candidate?: string;
+      diagnostic?: Record<string, unknown> | null;
+      instruction?: string;
+    },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('repair', request, handlers);
+  }
+
+  /**
+   * Multi-file edit. One instruction, several approval cards.
+   * The bridge reads each baseline, patches it, and compiles the result.
+   */
+  agent(
+    request: { instruction: string; text?: string; path?: string; maxTokens?: number },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('agent', request, handlers);
   }
 
   /** Feature E — refactor a region, returned as an approval proposal. */  refactor(

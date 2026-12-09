@@ -279,6 +279,57 @@ export async function downloadModel(id, onProgress, { signal } = {}) {
   return { file: dest, bytes: finalSize, verified: true };
 }
 
+/** Total bytes of every regular file under `dir` (0 when the dir is absent). */
+async function treeSize(dir) {
+  let entries;
+  try {
+    entries = await fs.readdir(dir, { withFileTypes: true, recursive: true });
+  } catch {
+    return 0;
+  }
+  let total = 0;
+  for (const e of entries) {
+    if (e.isDirectory()) continue;
+    try {
+      total += (await fs.stat(path.join(e.parentPath ?? e.path, e.name))).size;
+    } catch {
+      /* raced with a concurrent delete — the rm below settles the outcome */
+    }
+  }
+  return total;
+}
+
+/**
+ * Deletes everything a model owns on disk: the weight file, a stale
+ * `<file>.part` from an interrupted download, and — for colibri backends —
+ * the imported model directory `coli import` produced. Returns the bytes
+ * actually freed so the UI can say what the delete bought.
+ *
+ * `modelsDir` is overridable for tests. The resident-engine and
+ * download-in-flight guards live in the socket layer, which knows the runtime
+ * state: the engine holds the GGUF open (on Windows a delete under an open
+ * handle fails messily instead of cleanly), so it refuses while the model is
+ * loaded or transferring.
+ */
+export async function deleteModel(modelId, { modelsDir = MODELS_DIR } = {}) {
+  const manifest = await loadManifest();
+  const entry = manifest.models.find((m) => m.id === modelId);
+  if (!entry) throw new Error(`unknown model: ${modelId}`);
+
+  const weightPath = path.join(modelsDir, entry.file);
+  const targets = [weightPath, `${weightPath}.part`];
+  if (isColibriBackend(entry)) targets.push(path.join(modelsDir, entry.importDir || entry.id));
+
+  let freedBytes = 0;
+  for (const t of targets) {
+    const st = await fs.stat(t).catch(() => null);
+    if (!st) continue;
+    freedBytes += st.isDirectory() ? await treeSize(t) : st.size;
+    await fs.rm(t, { recursive: true, force: true });
+  }
+  return { freedBytes };
+}
+
 /**
  * Runs `coli import --out <dir> <gguf>` for a colibri manifest entry.
  * Resolves when the model directory is usable (gguf.json present), rejects

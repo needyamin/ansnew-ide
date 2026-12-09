@@ -19,11 +19,24 @@ import { AiClient, type AiModelInfo, type DownloadProgress } from '../lib/ai';
 
 interface Props {
   ai: AiClient | null;
+  /** When set, this model's download starts the moment the inventory arrives. */
+  autoStartId?: string | null;
   onClose: () => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
 const mb = (n?: number) => (n ? `${(n / 1e6).toFixed(0)} MB` : '—');
+const gb = (n?: number) => (n ? `${(n / 1e9).toFixed(1)} GB` : '—');
+const fmtRate = (bps: number) => `${(bps / 1e6).toFixed(1)} MB/s`;
+/** mm:ss under an hour, h mm beyond — a download ETA never needs more. */
+const fmtEta = (sec: number) => {
+  if (!Number.isFinite(sec) || sec <= 0) return '—';
+  const s = Math.round(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const ss = s % 60;
+  return h ? `${h}h ${String(m).padStart(2, '0')}m` : `${m}:${String(ss).padStart(2, '0')}`;
+};
 
 /** Licence text, verbatim from the manifest's own values. */
 function licenceNote(model: AiModelInfo): { short: string; detail: string; gated: boolean } {
@@ -41,23 +54,42 @@ function licenceNote(model: AiModelInfo): { short: string; detail: string; gated
   return { short: model.license || 'unknown', detail: 'Check the licence before redistributing.', gated: true };
 }
 
-export function ModelSetup({ ai, onClose, onToast }: Props) {
+export function ModelSetup({ ai, autoStartId, onClose, onToast }: Props) {
   const [models, setModels] = useState<AiModelInfo[]>([]);
   const [dir, setDir] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [progress, setProgress] = useState<DownloadProgress | null>(null);
   const [verdicts, setVerdicts] = useState<Record<string, string>>({});
   const cancelRef = useRef<(() => void) | null>(null);
+  /** Delete uses a two-step confirm armed in-row; it disarms itself after 5 s. */
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const deleteTimer = useRef<number | null>(null);
+  /** Smoothed transfer rate (bytes/s) from successive progress frames. */
+  const rateRef = useRef<{ t: number; b: number; rate: number } | null>(null);
+  const [rateBps, setRateBps] = useState(0);
+  /** One silent retry: a half-open WS at open time must not read as "no models". */
+  const retriedRef = useRef(false);
+  /** The named-model auto-download fires once per mount, whatever the outcome. */
+  const autoStartedRef = useRef(false);
 
   const refresh = useCallback(() => {
+    setLoading(true);
     AiClient.fetchModels()
       .then((res) => {
         setModels(res.models);
         setDir(res.dir);
         setError(null);
       })
-      .catch((err) => setError((err as Error).message));
+      .catch((err) => {
+        setError((err as Error).message);
+        if (!retriedRef.current) {
+          retriedRef.current = true;
+          setTimeout(() => void refresh(), 1500);
+        }
+      })
+      .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
@@ -74,13 +106,34 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
 
   const startDownload = (model: AiModelInfo) => {
     if (!ai || busyId) return;
+    setConfirmDeleteId(null);
     setBusyId(model.id);
+    rateRef.current = null;
+    setRateBps(0);
     setProgress({ phase: 'downloading', receivedBytes: 0, totalBytes: model.manifestBytes });
     const handle = ai.download(model.id, {
-      onProgress: (p) => setProgress(p),
+      onProgress: (p) => {
+        setProgress(p);
+        // Speed + ETA: EMA over successive frames (the bridge emits ~4/s), so
+        // a single slow or bursty chunk cannot whipsaw the number shown.
+        if (p.phase === 'downloading' && p.receivedBytes != null) {
+          const now = Date.now();
+          const prev = rateRef.current;
+          if (prev && now - prev.t >= 200 && p.receivedBytes >= prev.b) {
+            const inst = (p.receivedBytes - prev.b) / ((now - prev.t) / 1000);
+            const rate = prev.rate > 0 ? prev.rate * 0.6 + inst * 0.4 : inst;
+            rateRef.current = { t: now, b: p.receivedBytes, rate };
+            setRateBps(rate);
+          } else if (!prev) {
+            rateRef.current = { t: now, b: p.receivedBytes, rate: 0 };
+          }
+        }
+      },
       onDone: (result) => {
         setBusyId(null);
         setProgress(null);
+        rateRef.current = null;
+        setRateBps(0);
         cancelRef.current = null;
         setModels(result.models.length ? result.models : models);
         window.dispatchEvent(new Event('spid3r:ai-models-changed'));
@@ -90,6 +143,8 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
       onError: (message) => {
         setBusyId(null);
         setProgress(null);
+        rateRef.current = null;
+        setRateBps(0);
         cancelRef.current = null;
         onToast(`Download failed: ${message}`, 'error');
         refresh();
@@ -97,12 +152,56 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
       onCancelled: () => {
         setBusyId(null);
         setProgress(null);
+        rateRef.current = null;
+        setRateBps(0);
         cancelRef.current = null;
         onToast('Download cancelled — the partial file is kept and will resume.', 'info');
       },
     });
     cancelRef.current = handle.cancel;
   };
+
+  const beginConfirmDelete = (id: string) => {
+    setConfirmDeleteId(id);
+    if (deleteTimer.current) window.clearTimeout(deleteTimer.current);
+    deleteTimer.current = window.setTimeout(() => setConfirmDeleteId(null), 5000);
+  };
+
+  const removeModel = (model: AiModelInfo) => {
+    if (!ai || busyId) return;
+    setConfirmDeleteId(null);
+    if (deleteTimer.current) window.clearTimeout(deleteTimer.current);
+    setBusyId(model.id);
+    ai.deleteModel(model.id, {
+      onDone: (result) => {
+        setBusyId(null);
+        setModels(result.models.length ? result.models : models);
+        window.dispatchEvent(new Event('spid3r:ai-models-changed'));
+        onToast(`${model.id} deleted — freed ${gb(result.deleted?.freedBytes ?? model.manifestBytes)}.`, 'success');
+        refresh();
+      },
+      onError: (message) => {
+        setBusyId(null);
+        onToast(`Delete failed: ${message}`, 'error');
+        refresh();
+      },
+      onCancelled: () => setBusyId(null),
+    });
+  };
+
+  // One-click flow: the caller named a model (the pane's "…— download" button),
+  // so opening this manager IS the setup — the download starts itself instead
+  // of waiting for a second click on the right row.
+  useEffect(() => {
+    if (!autoStartId || autoStartedRef.current || !models.length) return;
+    const target = models.find((m) => m.id === autoStartId);
+    if (!target || target.present || !ai) return;
+    autoStartedRef.current = true;
+    startDownload(target);
+    // startDownload is stable enough for a once-guarded effect; the ref makes
+    // re-runs no-ops by design.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [models, autoStartId, ai]);
 
   const verify = async (model: AiModelInfo) => {
     if (!ai) return;
@@ -120,9 +219,12 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
     }
   };
 
-  const pct =
-    progress?.totalBytes && progress.receivedBytes
-      ? Math.min(100, Math.round((progress.receivedBytes / progress.totalBytes) * 100))
+  const pct = progress?.totalBytes
+    ? Math.min(100, Math.round(((progress.receivedBytes ?? 0) / progress.totalBytes) * 100))
+    : null;
+  const etaSec =
+    rateBps > 0 && progress?.totalBytes && progress.receivedBytes != null
+      ? (progress.totalBytes - progress.receivedBytes) / rateBps
       : null;
 
   const anyPresent = models.some((m) => m.present);
@@ -143,7 +245,11 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
         </div>
 
         <div className="modal__body">
-          {error && <div className="modal__error">{error}</div>}
+          {error && (
+            <div className="modal__error">
+              {error} <button className="mini" onClick={() => refresh()}>Retry</button>
+            </div>
+          )}
 
           {models.map((m) => {
             const licence = licenceNote(m);
@@ -168,7 +274,8 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
                       <span className="progress__label">
                         {progress.phase === 'verifying'
                           ? 'verifying SHA-256…'
-                          : `${pct != null ? `${pct}%` : mb(progress.receivedBytes)} of ${mb(progress.totalBytes)}`}
+                          : `${pct != null ? `${pct}%` : mb(progress.receivedBytes)} of ${mb(progress.totalBytes)}` +
+                            (rateBps > 0 && etaSec != null ? ` · ${fmtRate(rateBps)} · ${fmtEta(etaSec)} left` : '')}
                       </span>
                     </div>
                   )}
@@ -179,6 +286,25 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
                       <button className="mini" onClick={() => void verify(m)} disabled={Boolean(busyId)}>
                         Verify
                       </button>
+                      {confirmDeleteId === m.id ? (
+                        <button
+                          className="mini"
+                          style={{ color: 'var(--error)' }}
+                          onClick={() => removeModel(m)}
+                          title="Second click deletes the weights permanently (also frees any .part and the colibri import directory)"
+                        >
+                          confirm delete
+                        </button>
+                      ) : (
+                        <button
+                          className="mini"
+                          onClick={() => beginConfirmDelete(m.id)}
+                          disabled={Boolean(busyId)}
+                          title={`Delete the weights and free ~${gb(m.manifestBytes ?? m.sizeBytes)} of disk`}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </>
                   ) : isBusy ? (
                     <button className="mini" onClick={() => cancelRef.current?.()}>
@@ -194,7 +320,9 @@ export function ModelSetup({ ai, onClose, onToast }: Props) {
             );
           })}
 
-          {!models.length && !error && <div className="empty">No models in the manifest.</div>}
+          {!models.length && !error && (
+            <div className="empty">{loading ? 'loading the model manifest…' : 'No models in the manifest — is the bridge running?'}</div>
+          )}
         </div>
 
         <div className="modal__foot">

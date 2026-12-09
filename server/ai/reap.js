@@ -1,0 +1,71 @@
+/**
+ * Orphan reaper — closes the model-server leak on Windows.
+ *
+ * The bridge stops its inference server on every graceful path (exit, SIGINT,
+ * SIGHUP, SIGBREAK). What it cannot survive is `TerminateProcess`: Task Manager,
+ * `Stop-Process -Force`, or a crashed console window. Windows does not kill a
+ * child when its parent dies, so the model server keeps running, keeps its port,
+ * and keeps its ~3 GB resident. Restart the IDE five times that way and the
+ * machine is holding five models.
+ *
+ * Measured on this machine after five such restarts: free RAM 1.8 GB, with
+ * gateways on ports 8191–8195 all serving the same weights.
+ *
+ * So the next bridge cleans up before it starts. Only processes whose *parent is
+ * gone* are touched, and only when they are this IDE's own model servers — a
+ * server with a living parent belongs to a bridge that is still using it.
+ */
+import { execFile } from 'node:child_process';
+
+/**
+ * Command lines that identify this IDE's model servers and nothing else.
+ *
+ * `coli` and not `coli serve`: the launcher quotes the binary path, so the real
+ * command line reads `...\vendor\colibri\coli" serve --model ...` and a literal
+ * "coli serve" never matches. The path half of the test is what keeps this
+ * narrow, so the loose token is safe here.
+ */
+const OWN_SERVERS = 'coli|llama-server';
+const OWN_PATHS = 'Spid3rIDE\\\\models|vendor\\\\colibri|vendor\\\\llama';
+
+/**
+ * Kills model servers left behind by dead bridges.
+ *
+ * Resolves with the PIDs it killed. Never rejects: a failed sweep must not stop
+ * the IDE from starting, it only means the leak persists for this launch.
+ */
+export function reapOrphanedModelServers({ timeoutMs = 8000 } = {}) {
+  if (process.platform !== 'win32') return Promise.resolve([]);
+
+  const script = [
+    '$alive = @{}',
+    'Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $alive[[int]$_.Id] = $true }',
+    '$orphans = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
+    `  $_.CommandLine -match '${OWN_SERVERS}' -and $_.CommandLine -match '${OWN_PATHS}' -and`,
+    '  -not $alive.ContainsKey([int]$_.ParentProcessId)',
+    '}',
+    'foreach ($p in $orphans) {',
+    '  Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue',
+    '  Write-Output $p.ProcessId',
+    '}',
+  ].join('\n');
+
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      { timeout: timeoutMs, windowsHide: true },
+      (err, stdout) => {
+        if (err) {
+          resolve([]);
+          return;
+        }
+        const pids = String(stdout)
+          .split(/\s+/)
+          .map((s) => Number(s))
+          .filter((n) => Number.isInteger(n) && n > 0);
+        resolve(pids);
+      }
+    );
+  });
+}

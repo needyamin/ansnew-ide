@@ -86,7 +86,7 @@
       "source": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-Q2_0.gguf",
       "license": "apache-2.0",
       "fimTokens": [],
-      "contextTokens": 8192,
+      "contextTokens": 16384,
       "quant": "Q2_0 (1.58-bit ternary, prism.hadamard)",
       "importDir": "bonsai-9b-q20",
       "gatewayModelId": "ternary-bonsai-2-9b",
@@ -103,6 +103,28 @@
         "spid3rSyntaxOk": true,
         "note": "Colibri published 21-23 tok/s CPU is NOT reproduced here: measured decode is ~16.4 tok/s, and Gemma's llama-server decode is ~33 tok/s on the same machine (below). Ternary stays an option, not the default."
       }
+    },
+    {
+      "id": "qwen3-coder-30b-a3b-ud-q4xl",
+      "backend": "colibri",
+      "task": "chat",
+      "tasks": [
+        "chat",
+        "code"
+      ],
+      "chatTemplate": "chatml",
+      "file": "Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf",
+      "sha256": "2841aa314d916434860cfb8990347528dcdfe5c350dbcb9d1461dbee88ff2533",
+      "bytes": 17665334432,
+      "source": "https://huggingface.co/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/resolve/main/Qwen3-Coder-30B-A3B-Instruct-UD-Q4_K_XL.gguf",
+      "license": "apache-2.0",
+      "fimTokens": [],
+      "contextTokens": 16384,
+      "quant": "UD-Q4_K_XL (unsloth dynamic)",
+      "importDir": "qwen3-coder-30b-ud-q4xl",
+      "gatewayModelId": "qwen3-coder-30b-a3b-colibri",
+      "ramBytes": 18000000000,
+      "note": "Colibri setup catalog line: 'coding model with tool calls, no thinking; unsloth's GGUF' (setup_catalog.py). Qwen3-Coder's template has no <think> block at all (openai_server.py:5731), so the runtime's uniform --no-think (coli:4451, dest=think) is a no-op here: the model simply never reflects. Served by the colibri qwen36 engine via `coli serve` (OpenAI-compatible SSE); the GGUF is imported once after download (`coli import`, link mode); --model-id follows the family-registry id qwen3-coder-30b-a3b-colibri. ramBytes is colibri's published RAM profile (ram_min_gb=8, ram_good_gb=18; resident 1.02 GB + 16.63 GB memory-mapped experts), which replaces the file-size KV-margin gate for this entry — re-measure locally after the first run (benchmark honesty rule). File bytes and sha256 verified from the unsloth LFS pointer without downloading."
     }
   ]
 }
