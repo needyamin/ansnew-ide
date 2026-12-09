@@ -161,6 +161,12 @@ export class AiClient {
    * measured total time and would abort a long stream that was working fine.
    */
   private static readonly SILENCE_MS = 90000;
+  /**
+   * How long the ONE retry may take to produce an ack. Short on purpose: the
+   * retry exists for a half-open socket, and when the bridge is actually down
+   * (start.bat closed) the user wants the answer now, not in 98 seconds.
+   */
+  private static readonly RETRY_MS = 12000;
 
   onStatus(cb: (status: AiStatus) => void): () => void {
     this.statusListeners.add(cb);
@@ -412,10 +418,14 @@ export class AiClient {
     const message = this.sent.get(id);
     if (!this.acked.has(id) && message && !this.retried.has(id)) {
       // Never delivered. A half-open socket looks OPEN to the page, so the
-      // only fix is to build a new one and put the same frame on it.
+      // only fix is to build a new one and put the same frame on it. The
+      // retry gets a short leash: if the bridge is simply DOWN, the user
+      // should hear about it in seconds, not after another 90 s of
+      // "Thinking…" (live complaint: a chat sent while start.bat was closed
+      // spun for ~100 s before saying anything).
       this.retried.add(id);
       this.dropSocket();
-      this.armWatchdog(id);
+      this.armWatchdog(id, AiClient.RETRY_MS);
       this.send(message);
       return;
     }
@@ -425,7 +435,7 @@ export class AiClient {
     handlers.onError?.(
       wasAcked
         ? 'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'
-        : 'AI request timed out — the bridge is not reachable. Is it still running? (Check the console window, then try again.)'
+        : 'AI request timed out — the bridge is not running. Start Spid3r Studio (start.bat), then press Retry.'
     );
   }
 
@@ -456,7 +466,7 @@ export class AiClient {
         if (settled) return;
         settled = true;
         ws.close();
-        reject(new Error('AI status request timed out'));
+        reject(new Error('AI status request timed out — the bridge is not answering. (Re)start Spid3r Studio (start.bat), then press Retry.'));
       }, 10000);
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
