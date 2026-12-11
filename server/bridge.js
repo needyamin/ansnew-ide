@@ -14,7 +14,7 @@
  */
 import express from 'express';
 import fs from 'node:fs/promises';
-import { realpathSync } from 'node:fs';
+import { realpathSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -342,11 +342,62 @@ function buildArgs({ action, file, engine, jit, extra = [] }) {
 
 const FILELESS_ACTIONS = new Set(['test', 'version']);
 
+/**
+ * Actions that read an existing source file. For these a missing path is an
+ * error worth explaining, not something to forward to the compiler.
+ */
+const NEEDS_EXISTING_FILE = new Set([
+  'run',
+  'run-prof',
+  'run-coverage',
+  'check',
+  'fmt',
+  'build',
+  'compile',
+  'disasm',
+  'bundle-wasm',
+]);
+
+/**
+ * Refuses to hand the compiler a path that does not exist, and names the file
+ * the user almost certainly meant.
+ *
+ * `spid3r run yamin.matrix` in a workspace that holds `yamin.mt` used to reach
+ * the compiler and come back as `usage error: '…yamin.matrix' is not a file`:
+ * true, and useless — it repeats the path that was typed instead of pointing at
+ * the one that exists. A wrong extension is the mistake in almost every one of
+ * these, so a sibling with the same stem is suggested by name.
+ */
+function assertRunnableFile(abs) {
+  let stat = null;
+  try {
+    stat = statSync(abs);
+  } catch {
+    stat = null;
+  }
+  if (stat) {
+    if (stat.isFile()) return abs;
+    throw new Error(`${path.basename(abs)} is a directory, not a file`);
+  }
+  const dir = path.dirname(abs);
+  const stem = path.basename(abs, path.extname(abs));
+  let siblings = [];
+  try {
+    siblings = readdirSync(dir).filter((name) => path.basename(name, path.extname(name)) === stem);
+  } catch {
+    /* the directory itself is gone */
+  }
+  const hint = siblings.length ? ` Did you mean ${siblings.slice(0, 3).join(' or ')}?` : '';
+  throw new Error(`${path.relative(WORKSPACE_ROOT, abs) || path.basename(abs)} does not exist.${hint}`);
+}
+
 app.post('/api/exec', async (req, res) => {
   try {
     const { action, file, engine, jit, extra } = req.body || {};
     if (!FILELESS_ACTIONS.has(action) && !file) throw new Error('file is required');
-    const args = buildArgs({ action, file: file ? safeResolve(file) : undefined, engine, jit, extra });
+    const resolved = file ? safeResolve(file) : undefined;
+    if (resolved && NEEDS_EXISTING_FILE.has(action)) assertRunnableFile(resolved);
+    const args = buildArgs({ action, file: resolved, engine, jit, extra });
     const started = Date.now();
     const result = await runSpid3rBuffered(args, { cwd: WORKSPACE_ROOT, timeout: 60000 });
     res.json({ ok: true, ...result, durationMs: Date.now() - started, argv: args });
@@ -577,16 +628,20 @@ function handleExecSocket(ws, bin) {
 
     let args;
     try {
+      const resolved = msg.file ? safeResolve(msg.file) : undefined;
+      if (resolved && NEEDS_EXISTING_FILE.has(msg.action)) assertRunnableFile(resolved);
       args = buildArgs({
         action: msg.action,
-        file: safeResolve(msg.file),
+        file: resolved,
         engine: msg.engine,
         jit: msg.jit,
         extra: msg.extra,
       });
     } catch (err) {
-      ws.send(JSON.stringify({ type: 'stderr', data: `${err.message}\n` }));
-      ws.send(JSON.stringify({ type: 'exit', code: -1 }));
+      ws.send(JSON.stringify({ type: 'stderr', data: `error: ${err.message}\n` }));
+      // 2, not -1: this is a usage error, and the pane already renders a
+      // non-zero exit the same way it renders the compiler's own exit 2.
+      ws.send(JSON.stringify({ type: 'exit', code: 2 }));
       return;
     }
 
