@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { AiClient, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
+import { AiClient, statusToAction, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
 import {
@@ -33,6 +33,70 @@ const hostOf = (url: string) => {
  * what the 32 K context can afford alongside the open buffer and the answer.
  */
 const HISTORY_MSG_CHARS = 3000;
+
+/**
+ * Where the transcript lives between reloads.
+ *
+ * A chat that vanishes when the tab refreshes is not a chat, it is a scratch
+ * pad: the whole value of a long review session is the thread. Stored in
+ * localStorage rather than on the bridge because it is renderer state — the
+ * bridge never sees the transcript, only the requests built from it.
+ *
+ * `retry.text` is stripped on save: it holds the whole buffer a request was
+ * built from, which is both large and a poor thing to leave lying around.
+ */
+const CHAT_STORE_KEY = 'spid3r.chat.v1';
+const CHAT_STORE_VERSION = 1;
+/** Enough to scroll back through a session, bounded so the quota is never hit. */
+const CHAT_STORE_MAX_MESSAGES = 80;
+const CHAT_STORE_MAX_BYTES = 400_000;
+
+interface StoredChat {
+  version: number;
+  savedAt: number;
+  draft: string;
+  messages: ChatMessage[];
+}
+
+/** Reads the persisted transcript, or null when there is nothing usable. */
+function loadStoredChat(): StoredChat | null {
+  try {
+    const raw = window.localStorage.getItem(CHAT_STORE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredChat;
+    if (!parsed || parsed.version !== CHAT_STORE_VERSION || !Array.isArray(parsed.messages)) return null;
+    // A transcript restored mid-stream would be stuck on "thinking…" forever.
+    const messages = parsed.messages
+      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+      .map((m) => ({ ...m, streaming: false }));
+    return { ...parsed, messages };
+  } catch {
+    return null;
+  }
+}
+
+/** Persists the transcript, trimming the oldest turns until it fits. */
+function saveStoredChat(messages: ChatMessage[], draft: string): void {
+  try {
+    const clean = (list: ChatMessage[]) =>
+      list.map((m) => {
+        const next: ChatMessage = { ...m, streaming: false };
+        if (next.retry) next.retry = { ...next.retry, text: undefined };
+        return next;
+      });
+    let body = clean(messages).slice(-CHAT_STORE_MAX_MESSAGES);
+    let serialized = JSON.stringify({ version: CHAT_STORE_VERSION, savedAt: Date.now(), draft, messages: body });
+    // Drop the oldest pair at a time; the tail is what the user is reading.
+    while (serialized.length > CHAT_STORE_MAX_BYTES && body.length > 2) {
+      body = body.slice(2);
+      serialized = JSON.stringify({ version: CHAT_STORE_VERSION, savedAt: Date.now(), draft, messages: body });
+    }
+    window.localStorage.setItem(CHAT_STORE_KEY, serialized);
+  } catch {
+    /* a full or disabled store must never break the pane */
+  }
+}
+
 
 /**
  * AI assistant pane — plan.md §11 (Features B–F) / Phase 6.
@@ -69,6 +133,12 @@ interface Props {
   onGetTarget: () => { path: string; text: string; start: number; end: number; cursor: number; selectionText: string } | null;
   /** Applies an approved proposal to the buffer. Returns false when it could not. */
   onApplyProposal: (proposal: Proposal) => boolean;
+  /** Takes back the last AI change to a file (restores the pre-change text). */
+  onUndoChange: (path: string) => Promise<boolean>;
+  /** Re-applies an AI change that was undone. */
+  onRedoChange: (path: string) => Promise<boolean>;
+  /** Restores a file to the state it had before the assistant first changed it. */
+  onRevertChange: (path: string) => Promise<boolean>;
   /** Writes an approved new file (chat "Create <name>") and opens it. */
   onCreateFile: (path: string, content: string) => Promise<boolean>;
   /** Updates an existing file after user permission. */
@@ -119,9 +189,14 @@ interface ChatMessage {
   permissions?: PermissionItem[];
   /** Small caption: which action produced this, and how long it took. */
   meta?: string;
-  /** Structured retry payload for failed requests. */
+  /**
+   * What produced this turn. Set on every assistant message, not just failed
+   * ones: Regenerate and Edit-prompt replay it, and without it the only way to
+   * ask again was to retype the question. `text` is the buffer the request was
+   * built from — never persisted (it can be a whole file).
+   */
   retry?: {
-    kind: 'chat' | 'generate' | 'refactor' | 'explain' | 'diagnose';
+    kind: 'chat' | 'generate' | 'refactor' | 'explain' | 'diagnose' | 'agent';
     prompt: string;
     diagnostics?: Array<Record<string, unknown>>;
     path?: string;
@@ -213,6 +288,9 @@ export function AIPane({
   onInsertCode,
   onGetTarget,
   onApplyProposal,
+  onUndoChange,
+  onRedoChange,
+  onRevertChange,
   onCreateFile,
   onUpdateFile,
   onRunCommand,
@@ -243,6 +321,17 @@ export function AIPane({
    */
   const [composerFloor, setComposerFloor] = useState<number | null>(null);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
+  /**
+   * When set, the user is editing an earlier message: the composer holds its
+   * text, and sending replaces that turn and everything after it. VS Code calls
+   * this "edit prompt"; the effect is the same — a wrong question is corrected
+   * in place instead of being answered again underneath.
+   */
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  /** Latest stop implementation, for the window-level Esc binding. */
+  const stopRef = useRef<() => void>(() => {});
+  /** True while the transcript is pinned to the newest message. */
+  const [pinned, setPinned] = useState(true);
 
   /** Ceiling for the box: a dragged height must never eat the transcript. */
   const composerCeiling = () => Math.max(120, Math.round(window.innerHeight * 0.42));
@@ -307,18 +396,15 @@ export function AIPane({
     AiClient.fetchStatus()
       .then(({ status, models: list }) => {
         setModels(list);
-        dispatch({
-          type: 'setAiStatus',
-          phase: status.phase,
-          modelId: status.model?.id ?? null,
-          lastError: status.lastError ?? null,
-        });
+        dispatch(statusToAction(status));
       })
       .catch((err) => {
         dispatch({
           type: 'setAiStatus',
           phase: 'error',
           modelId: null,
+          errorKind: 'bridge',
+          hint: 'start Spid3r Studio (start.bat) — this panel reconnects by itself',
           lastError: (err as Error)?.message || 'AI bridge unreachable',
         });
       });
@@ -330,6 +416,43 @@ export function AIPane({
     window.addEventListener('spid3r:ai-models-changed', onModelsChanged);
     return () => window.removeEventListener('spid3r:ai-models-changed', onModelsChanged);
   }, [refreshStatus, state.ai.enabled]);
+
+  // ---------------------------------------------------- transcript persistence
+  /**
+   * Restore once, before anything else writes. `restoredRef` guards both
+   * effects: without it the first save (of an empty transcript) would run
+   * before the restore and wipe the stored history on every reload.
+   */
+  const restoredRef = useRef(false);
+  useEffect(() => {
+    if (restoredRef.current) return;
+    restoredRef.current = true;
+    const stored = loadStoredChat();
+    if (!stored) return;
+    if (stored.messages.length) setMessages(stored.messages);
+    if (stored.draft) setInput(stored.draft);
+  }, []);
+
+  /** Latest values, so the unmount flush does not capture a stale render. */
+  const latestRef = useRef({ messages, input });
+  latestRef.current = { messages, input };
+
+  useEffect(() => {
+    if (!restoredRef.current) return;
+    // Debounced: a streaming reply updates `messages` per token, and serialising
+    // the whole transcript on every token would cost more than the reply.
+    const timer = setTimeout(() => saveStoredChat(messages, input), 700);
+    return () => clearTimeout(timer);
+  }, [messages, input]);
+
+  // Toggling the pane unmounts it; without this flush, a reply sent less than
+  // one debounce ago would be gone on remount.
+  useEffect(
+    () => () => {
+      if (restoredRef.current) saveStoredChat(latestRef.current.messages, latestRef.current.input);
+    },
+    []
+  );
 
   // Disable AI or unmount must cancel in-flight requests and clear busy state so
   // re-enabling AI never leaves the textarea permanently locked.
@@ -353,6 +476,26 @@ export function AIPane({
       cancelRef.current = null;
     };
   }, []);
+
+  /**
+   * Esc stops a reply, the way VS Code's chat does. Bound on the window while
+   * a reply is streaming: the caret is usually in the editor, not the composer,
+   * and hunting for the Stop button mid-stream is exactly the moment a user
+   * wants a key.
+   */
+  useEffect(() => {
+    if (!busy) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      const target = e.target as HTMLElement | null;
+      // Monaco owns Esc for its own widgets; only intercept plain UI.
+      if (target && target.closest('.monaco-editor')) return;
+      e.preventDefault();
+      stopRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy]);
 
   useEffect(() => {
     if (listRef.current && stickToBottomRef.current) {
@@ -402,7 +545,7 @@ export function AIPane({
     ]);
     setBusy(true);
     if (state.ai.phase !== 'ready') {
-      dispatch({ type: 'setAiStatus', phase: 'starting', modelId: state.ai.modelId });
+      dispatch({ type: 'setAiStatus', phase: 'starting', startupPhase: 'spawning', modelId: state.ai.modelId });
     }
   };
 
@@ -410,19 +553,14 @@ export function AIPane({
     setBusy(false);
     cancelRef.current = null;
     AiClient.fetchStatus()
-      .then(({ status }) =>
-        dispatch({
-          type: 'setAiStatus',
-          phase: status.phase,
-          modelId: status.model?.id ?? null,
-          lastError: status.lastError ?? null,
-        })
-      )
+      .then(({ status }) => dispatch(statusToAction(status)))
       .catch((err) =>
         dispatch({
           type: 'setAiStatus',
           phase: 'error',
           modelId: null,
+          errorKind: 'bridge',
+          hint: 'start Spid3r Studio (start.bat) — this panel reconnects by itself',
           lastError: (err as Error)?.message || 'AI bridge unreachable',
         })
       );
@@ -592,17 +730,29 @@ export function AIPane({
 
   // ---------------------------------------------------------------- chat
 
-  const sendChat = (raw: string) => {
+  const sendChat = (raw: string, baseOverride?: ChatMessage[]) => {
     if (!ai || !state.ai.enabled || busy) return;
     const text = raw.trim();
     if (!text) return;
     setInput('');
+    /**
+     * Editing an earlier message replaces that turn and everything after it.
+     * Replaying history from the *truncated* list matters: sending the old
+     * answers as context would have the model defend a reply the user has just
+     * asked it to redo.
+     */
+    const base =
+      baseOverride ?? (editingIndex === null ? messages : messages.slice(0, editingIndex));
+    if (editingIndex !== null) {
+      setMessages(base);
+      setEditingIndex(null);
+    }
     // Build strictly alternating (user, assistant) history pairs from settled
     // turns so Jinja chat templates never reject mismatched roles.
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-    for (let i = 0; i + 1 < messages.length; i++) {
-      const u = messages[i];
-      const a = messages[i + 1];
+    for (let i = 0; i + 1 < base.length; i++) {
+      const u = base[i];
+      const a = base[i + 1];
       if (
         u.role === 'user' &&
         a.role === 'assistant' &&
@@ -630,7 +780,7 @@ export function AIPane({
       state.tree,
       state.tabs.map((t) => t.path)
     );
-    const targetMsgIdx = messages.length + 1;
+    const targetMsgIdx = base.length + 1;
     begin(text);
     // Ground the question in what the user is looking at: the selection when
     // there is one, otherwise the open buffer, plus the project index when the
@@ -669,7 +819,15 @@ export function AIPane({
             // cut-off reply — a silently stitched answer reads as one pass.
             // A plain chat reply carries no tag at all: the role row already
             // says who is speaking, and VS Code does not label its replies.
-            meta: result.continuations ? `chat · continued ${result.continuations}×` : undefined,
+            meta: [
+              result.continuations ? `continued ${result.continuations}×` : '',
+              result.genTokPerSec ? `${result.genTokPerSec} tok/s` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ') || undefined,
+            // Every turn carries what produced it, so it can be regenerated or
+            // its prompt edited without retyping the question.
+            retry: { kind: 'chat', prompt: text },
           });
           for (const item of permissions) {
             if (item.action.kind === 'write_file' || item.action.kind === 'edit_file') {
@@ -820,6 +978,7 @@ export function AIPane({
           meta: `${kind} · ${result.totalMs ?? '?'} ms${result.proposal ? (result.proposal.valid ? '' : ' · check failed') : ''}${
             result.continuations ? ` · continued ${result.continuations}×` : ''
           }`,
+          retry: { kind, prompt: instruction },
         });
         settle();
       },
@@ -879,6 +1038,7 @@ export function AIPane({
             meta: `agent · ${usable.length} file${usable.length === 1 ? '' : 's'}${
               failed.length ? ` · ${failed.length} skipped` : ''
             }`,
+            retry: { kind: 'agent', prompt: text },
           });
           settle();
         },
@@ -943,6 +1103,7 @@ export function AIPane({
           finishMessage({
             content: result.text.trim() || '(empty response)',
             meta: result.continuations ? `explain · continued ${result.continuations}×` : 'explain',
+            retry: { kind: 'explain', prompt: question ?? '' },
           });
           settle();
         },
@@ -970,7 +1131,10 @@ export function AIPane({
       {
         onToken: appendToken,
         onDone: (result) => {
-          finishMessage({ content: result.text.trim() || '(empty response)' });
+          finishMessage({
+            content: result.text.trim() || '(empty response)',
+            retry: { kind: 'diagnose', prompt: '', diagnostics, path, text },
+          });
           settle();
         },
         onError: (message) => {
@@ -1077,14 +1241,142 @@ export function AIPane({
     setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'rejected' } : m)));
   };
 
+  /**
+   * Undo, redo and revert act on the *journal*, not on this message.
+   *
+   * The transcript is a record of what was asked, not a document the user
+   * edits: undoing an applied card puts the buffer back and flips the card to
+   * "undone", so the receipt stays honest. The work itself is done by App,
+   * which owns the journal and the buffer.
+   */
+  const undoProposal = async (index: number, path: string) => {
+    const ok = await onUndoChange(path || activePath || '');
+    if (ok) setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'undone' } : m)));
+  };
+
+  const redoProposal = async (index: number, path: string) => {
+    const ok = await onRedoChange(path || activePath || '');
+    if (ok) setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'applied' } : m)));
+  };
+
+  const revertProposal = async (index: number, path: string) => {
+    const ok = await onRevertChange(path || activePath || '');
+    if (ok) setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'undone' } : m)));
+  };
+
+  const undoAgentProposal = async (index: number, p: AgentProposal) => {
+    const ok = await onUndoChange(p.path);
+    if (!ok) return;
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: 'undone' as ProposalStatus } } : m
+      )
+    );
+  };
+
+  const revertAgentProposal = async (index: number, p: AgentProposal) => {
+    const ok = await onRevertChange(p.path);
+    if (!ok) return;
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: 'undone' as ProposalStatus } } : m
+      )
+    );
+  };
+
+  const redoAgentProposal = async (index: number, p: AgentProposal) => {
+    const ok = await onRedoChange(p.path);
+    if (!ok) return;
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: 'applied' as ProposalStatus } } : m
+      )
+    );
+  };
+
+  /**
+   * Applies every pending file in a multi-file turn, in order.
+   *
+   * Sequential on purpose: each write re-reads its baseline from disk, and two
+   * concurrent writes to the same project would race the compiler check that
+   * every card carries.
+   */
+  const applyAllAgent = async (index: number, list: AgentProposal[]) => {
+    for (const p of list) {
+      if (p.error) continue;
+      const status = messages[index]?.agentStatus?.[p.path];
+      if (status !== 'pending') continue;
+      // eslint-disable-next-line no-await-in-loop
+      await onUpdateFile(p.path, p.text ?? p.proposed, p).then((ok) => {
+        setMessages((prev) =>
+          prev.map((m, i) =>
+            i === index
+              ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: (ok ? 'applied' : 'rejected') as ProposalStatus } }
+              : m
+          )
+        );
+      });
+    }
+  };
+
   const retryMessage = (retry: NonNullable<ChatMessage['retry']>) => {
     if (busy) return;
     if (retry.kind === 'chat') sendChat(retry.prompt);
     else if (retry.kind === 'explain') runExplain(retry.prompt);
     else if (retry.kind === 'diagnose' && retry.diagnostics) runDiagnose(retry.diagnostics, retry.path, retry.text);
+    else if (retry.kind === 'agent') runAgent(retry.prompt);
     else if (retry.kind === 'generate' || retry.kind === 'refactor') runCodeTask(retry.kind, retry.prompt);
   };
 
+  /**
+   * Asks again for the same turn.
+   *
+   * The previous answer is dropped rather than kept beside the new one: two
+   * answers to one question is how a transcript stops being readable, and the
+   * user asked for a different answer, not a second one. The question is
+   * re-added by the replay itself, so the turn stays balanced.
+   */
+  const regenerate = (index: number) => {
+    if (busy) return;
+    const replay = messages[index]?.retry;
+    if (!replay) {
+      onToast('This turn has no stored request to replay.', 'warning');
+      return;
+    }
+    const keep = messages.slice(0, Math.max(0, index - 1));
+    setMessages(keep);
+    if (replay.kind === 'chat') sendChat(replay.prompt, keep);
+    else if (replay.kind === 'agent') runAgent(replay.prompt);
+    else if (replay.kind === 'explain') runExplain(replay.prompt);
+    else if (replay.kind === 'diagnose' && replay.diagnostics) runDiagnose(replay.diagnostics, replay.path, replay.text);
+    else if (replay.kind === 'generate' || replay.kind === 'refactor') runCodeTask(replay.kind, replay.prompt);
+  };
+
+  /**
+   * Puts an earlier question back in the composer. Sending then replaces that
+   * turn and everything after it, so a mistyped question is corrected in place
+   * instead of being answered a second time underneath.
+   */
+  const editPrompt = (index: number) => {
+    const msg = messages[index];
+    if (!msg || msg.role !== 'user' || busy) return;
+    setEditingIndex(index);
+    setInput(msg.content);
+    requestAnimationFrame(() => {
+      const ta = taRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+    });
+  };
+
+  /**
+   * Stops the reply in flight and keeps what it had already written.
+   *
+   * Discarding a half-finished answer is the wrong default: the useful part is
+   * usually in the part that already arrived. `[stopped]` marks it so the turn
+   * is not mistaken for a complete one — and so history replay skips it.
+   */
   const stopGeneration = () => {
     cancelRef.current?.();
     setMessages((prev) => {
@@ -1103,14 +1395,39 @@ export function AIPane({
     settle();
   };
 
+  stopRef.current = stopGeneration;
+
   const chatModel = models.find((m) => m.task === 'chat');
   const codeModel = models.find((m) => m.task === 'completion');
   /** The file currently open, so a reply about it uses Apply rather than Create. */
   const activePath = state.activePath;
 
   const startEngine = () => {
-    dispatch({ type: 'setAiStatus', phase: 'starting', modelId: state.ai.modelId, lastError: null });
-    ai?.start('chat');
+    if (!ai) return;
+    dispatch({
+      type: 'setAiStatus',
+      phase: 'starting',
+      startupPhase: 'spawning',
+      modelId: state.ai.modelId,
+      lastError: null,
+      errorKind: null,
+      hint: null,
+    });
+    // The outcome comes back on this request's id: a start can fail for four
+    // different reasons and each needs its own sentence, not a red dot.
+    ai.start('chat', {
+      onDone: () => {
+        void AiClient.fetchStatus()
+          .then(({ status }) => dispatch(statusToAction(status)))
+          .catch(() => {});
+      },
+      onError: (message) => {
+        onToast(message, 'error');
+        void AiClient.fetchStatus()
+          .then(({ status }) => dispatch(statusToAction(status)))
+          .catch(() => {});
+      },
+    });
   };
 
   // ------------------------------------------------------- chat model switch
@@ -1144,7 +1461,23 @@ export function AIPane({
         ? 'error'
         : state.ai.phase === 'stopped'
           ? 'off (starts on first use)'
-          : 'starting…';
+          : // Name the stage. "starting…" for twenty seconds is indistinguishable
+            // from a hang, and the three stages take very different amounts of
+            // time (spawn ≈ 50 ms, weights ≈ 1.3 s, verification ≈ 30 ms).
+            state.ai.startupPhase === 'loading'
+            ? 'loading weights…'
+            : state.ai.startupPhase === 'verifying'
+              ? 'verifying inference…'
+              : state.ai.startupPhase === 'spawning'
+                ? 'starting engine…'
+                : 'starting…';
+  /**
+   * Whether the fix for a failed engine lives in the model manager rather than
+   * in "press Retry again". A missing/corrupt weight file or an engine that
+   * cannot generate will never come back on its own.
+   */
+  const needsModelSetup =
+    state.ai.errorKind === 'model' || state.ai.errorKind === 'inference' || state.ai.errorKind === 'spawn';
   /**
    * Entries the picker lists but cannot select — weights absent. Each one needs
    * a one-click path to the model manager: a disabled <option> is a dead end
@@ -1174,7 +1507,7 @@ export function AIPane({
         setSwitchingModel(null);
         onToast(message, 'error');
         void AiClient.fetchStatus()
-          .then(({ status }) => dispatch({ type: 'setAiStatus', phase: status.phase, modelId: status.model?.id ?? null, lastError: status.lastError ?? null }))
+          .then(({ status }) => dispatch(statusToAction(status)))
           .catch(() => {});
       },
     });
@@ -1187,11 +1520,11 @@ export function AIPane({
         <span className="aipane__title">CHAT</span>
         <span className={`status-dot status-dot--${state.ai.phase === 'ready' ? 'ready' : state.ai.phase === 'error' ? 'error' : 'connecting'}`} />
         <span className="aipane__phase">{phaseLabel}</span>
-        {state.ai.phase === 'error' && state.ai.lastError && (
-          <span className="aipane__error-detail" title={state.ai.lastError}>
-            {state.ai.lastError}
+        {state.ai.phase === 'ready' && state.ai.startupMs ? (
+          <span className="aipane__startup" title="How long the engine took to load and prove it can generate">
+            {Math.round(state.ai.startupMs / 100) / 10}s
           </span>
-        )}
+        ) : null}
         {state.ai.phase === 'error' && state.ai.enabled && (
           <button className="mini" onClick={startEngine} title="Restart the AI engine">
             Retry
@@ -1241,7 +1574,16 @@ export function AIPane({
         <button
           className="iconbtn"
           disabled={busy || messages.length === 0}
-          onClick={() => setMessages([])}
+          onClick={() => {
+            setMessages([]);
+            setEditingIndex(null);
+            setInput('');
+            try {
+              window.localStorage.removeItem(CHAT_STORE_KEY);
+            } catch {
+              /* storage disabled — nothing to clear */
+            }
+          }}
           title="New chat — clear history"
         >
           <IconPlus size={14} />
@@ -1255,6 +1597,36 @@ export function AIPane({
         </button>
       </div>
 
+      {/**
+       * A failed engine, explained. The old surface put the raw message in the
+       * header where it was clipped to a few characters, and offered "Retry" for
+       * all four failure classes — including the two that Retry cannot fix
+       * (corrupt weights, a missing engine binary). This banner carries the
+       * message, the actionable hint, and the button that actually applies.
+       */}
+      {state.ai.enabled && state.ai.phase === 'error' && (state.ai.lastError || state.ai.hint) && (
+        <div className="aipane__alert" role="status" data-testid="ai-engine-error">
+          <div className="aipane__alert-body">
+            <div className="aipane__alert-title">{state.ai.lastError || 'The AI engine is not running'}</div>
+            {state.ai.hint && <div className="aipane__alert-hint">{state.ai.hint}</div>}
+          </div>
+          <div className="aipane__alert-actions">
+            {needsModelSetup && (
+              <button
+                className="mini"
+                onClick={() => onOpenSetup(missingModelIds[0] ?? undefined)}
+                title="Open the model manager to verify or re-download the weights"
+              >
+                Model setup
+              </button>
+            )}
+            <button className="mini mini--primary" onClick={startEngine} title="Try to start the engine again">
+              Retry
+            </button>
+          </div>
+        </div>
+      )}
+
       {!state.ai.enabled && <div className="empty">AI is disabled. The IDE works fine without it — enable to use the assistant.</div>}
 
       {state.ai.enabled && (
@@ -1265,7 +1637,9 @@ export function AIPane({
             onScroll={() => {
               const el = listRef.current;
               if (!el) return;
-              stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+              const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+              stickToBottomRef.current = atBottom;
+              setPinned(atBottom);
             }}
           >
             {messages.length === 0 && (
@@ -1324,6 +1698,9 @@ export function AIPane({
                       isNewFile={Boolean(m.newFile)}
                       onApprove={(p) => applyProposal(i, p)}
                       onReject={() => rejectProposal(i)}
+                      onUndo={() => void undoProposal(i, m.proposal?.path ?? activePath ?? '')}
+                      onRedo={() => void redoProposal(i, m.proposal?.path ?? activePath ?? '')}
+                      onRevert={() => void revertProposal(i, m.proposal?.path ?? activePath ?? '')}
                       onFix={(p) => {
                         // The card can be here for two reasons: a structural
                         // rejection (invalidReason) or a semantic warning
@@ -1351,10 +1728,63 @@ export function AIPane({
                     ) : null}
                   </div>
                 ) : (
-                  <div className="aipane__msg-text">{m.content}</div>
+                  <>
+                    <div className="aipane__msg-text">{m.content}</div>
+                    {/* Editing an earlier question is the difference between a
+                        conversation and a log: a typo, a missing detail or a
+                        wrong file is corrected in place. */}
+                    {m.role === 'user' && !busy && (
+                      <div className="aipane__msg-actions aipane__msg-actions--user">
+                        <button
+                          className="mini"
+                          onClick={() => editPrompt(i)}
+                          title="Edit this message and send it again — the reply below is replaced"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          className="mini"
+                          onClick={() => {
+                            void copyText(m.content).then((ok) => {
+                              if (!ok) {
+                                onToast('Clipboard access was denied.', 'warning');
+                                return;
+                              }
+                              onToast('Copied the message.', 'info');
+                            });
+                          }}
+                        >
+                          Copy
+                        </button>
+                      </div>
+                    )}
+                  </>
                 )}
                 {m.agentProposals && m.agentProposals.length > 0 && (
                   <div className="aipane__perms">
+                    {/* One instruction, several files: approving them one at a
+                        time is right, but doing it eight times by hand is not.
+                        "Apply all" still goes through the same per-file gate. */}
+                    {(() => {
+                      const usable = m.agentProposals!.filter((p) => !p.error);
+                      const pendingCount = usable.filter((p) => (m.agentStatus?.[p.path] ?? 'pending') === 'pending').length;
+                      if (pendingCount < 2) return null;
+                      return (
+                        <div className="aipane__perms-head">
+                          <span className="aipane__perms-title">
+                            {pendingCount} of {usable.length} file{usable.length === 1 ? '' : 's'} awaiting approval
+                          </span>
+                          <button
+                            className="mini mini--primary"
+                            disabled={busy}
+                            onClick={() => void applyAllAgent(i, m.agentProposals!)}
+                            title="Apply every pending file in this turn (each one is written and compiler-checked in turn)"
+                          >
+                            Apply all
+                          </button>
+                        </div>
+                      );
+                    })()}
                     {m.agentProposals.map((p, k) =>
                       p.error ? (
                         <div key={`${p.path}-err-${k}`} className="perm-card">
@@ -1372,6 +1802,9 @@ export function AIPane({
                           writesToDisk
                           onApprove={() => applyAgentProposal(i, p)}
                           onReject={() => rejectAgentProposal(i, p)}
+                          onUndo={() => void undoAgentProposal(i, p)}
+                          onRedo={() => void redoAgentProposal(i, p)}
+                          onRevert={() => void revertAgentProposal(i, p)}
                         />
                       )
                     )}
@@ -1404,14 +1837,18 @@ export function AIPane({
                     ))}
                   </div>
                 )}
-                {m.role === 'assistant' && !m.streaming && m.content && !m.proposal && (
+                {/* Turn-level actions stay available after a diff exists: a
+                    user who has just reverted a change is exactly the user who
+                    wants to ask for a different one. The code-specific buttons
+                    are suppressed then, because the card owns them. */}
+                {m.role === 'assistant' && !m.streaming && m.content && (
                   <div className="aipane__msg-actions">
                     {m.error && m.retry && (
                       <button className="mini" disabled={busy} onClick={() => retryMessage(m.retry!)}>
                         Retry
                       </button>
                     )}
-                    {!m.error && code && asNewFile && (
+                    {!m.error && !m.proposal && code && asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
@@ -1421,7 +1858,7 @@ export function AIPane({
                         {proposing === i ? 'Checking…' : `Create ${named}`}
                       </button>
                     )}
-                    {!m.error && code && !asNewFile && (
+                    {!m.error && !m.proposal && code && !asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
@@ -1446,9 +1883,19 @@ export function AIPane({
                     >
                       {copiedIdx === i ? 'Copied' : 'Copy'}
                     </button>
-                    {!m.error && (
+                    {!m.error && !m.proposal && (
                       <button className="mini" onClick={() => insert(m.content)} title="Insert the code block at the cursor">
                         Insert at cursor
+                      </button>
+                    )}
+                    {!m.error && m.retry && (
+                      <button
+                        className="mini"
+                        disabled={busy}
+                        onClick={() => regenerate(i)}
+                        title="Ask again for this turn — the current answer is replaced"
+                      >
+                        Regenerate
                       </button>
                     )}
                   </div>
@@ -1458,7 +1905,44 @@ export function AIPane({
             })}
           </div>
 
+          {/* New replies can arrive below the fold while the user is reading
+              back through the thread. This is the one-click way back, and it
+              disappears the moment the view is at the bottom again. */}
+          {!pinned && (
+            <button
+              className="aipane__jump"
+              onClick={() => {
+                const el = listRef.current;
+                if (!el) return;
+                el.scrollTop = el.scrollHeight;
+                stickToBottomRef.current = true;
+                setPinned(true);
+              }}
+              title="Jump to the newest message"
+            >
+              ↓ Latest
+            </button>
+          )}
+
           <div className="aipane__composer">
+            {/* Editing an earlier turn: say so, and make it cancellable. A send
+                here replaces the turn and everything after it. */}
+            {editingIndex !== null && (
+              <div className="aipane__editing" data-testid="ai-editing-banner">
+                <span>
+                  Editing your message — sending replaces it and everything after it.
+                </span>
+                <button
+                  className="mini"
+                  onClick={() => {
+                    setEditingIndex(null);
+                    setInput('');
+                  }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
             {/* Resize affordance on the top edge, the way IDE chat inputs do it.
                 Double-click returns the box to its content-driven height. */}
             <div
@@ -1482,6 +1966,11 @@ export function AIPane({
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     sendChat(input);
+                  }
+                  // Esc leaves the composer in edit mode without sending.
+                  if (e.key === 'Escape' && editingIndex !== null && !busy) {
+                    setEditingIndex(null);
+                    setInput('');
                   }
                 }}
                 rows={2}

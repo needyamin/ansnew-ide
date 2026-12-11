@@ -14,6 +14,8 @@
     "test:ai": "node scripts/phase10/continuation.mjs && node scripts/phase10/continuation-live.mjs && node scripts/phase10/outline.mjs",
     "test:providers": "node scripts/phase12/custom-api.test.mjs",
     "test:editing": "node scripts/phase11/run.mjs",
+    "test:engine": "node scripts/phase13/engine.mjs",
+    "test:bridge": "node scripts/run-verify.mjs scripts/phase13/bridge.mjs",
     "test": "node scripts/phase11/run.mjs"
   },
   "dependencies": {

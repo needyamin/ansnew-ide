@@ -19,7 +19,8 @@ import { IdeContext, initialState, reducer, type SidebarView } from './state/ide
 import { setupMonaco, applyTheme } from './lib/monaco-setup';
 import { LspClient, pathToUri } from './lib/lsp';
 import { uriToPath } from './lib/uri';
-import { AiClient, type Proposal } from './lib/ai';
+import { AiClient, statusToAction, type Proposal } from './lib/ai';
+import { ChangeJournal } from './lib/change-journal';
 import { normalizeWorkspacePath } from './lib/chat-actions';
 import { ModelSetup } from './components/ModelSetup';
 import { ProvidersSetup } from './components/ProvidersSetup';
@@ -72,6 +73,12 @@ export function App() {
 
   const lspRef = useRef<LspClient | null>(null);
   const aiRef = useRef<AiClient | null>(null);
+  /**
+   * Every AI change that landed in a buffer, so Undo/Redo/Revert can act on
+   * "what the assistant did" rather than "the last keystroke". See
+   * lib/change-journal.ts for why Monaco's own stack is not enough.
+   */
+  const journalRef = useRef(new ChangeJournal());
   // Mirror of aiRef for rendering — a ref alone would not trigger a re-render
   // once the client connects, and the AI panel needs the client at render time.
   const [aiClient, setAiClient] = useState<AiClient | null>(null);
@@ -219,15 +226,7 @@ export function App() {
       lspRef.current = lsp;
       const ai = new AiClient();
       ai.onStatus((status) => {
-        if (!cancelled) {
-          dispatch({
-            type: 'setAiStatus',
-            phase: status.phase,
-            modelId: status.model?.id ?? null,
-            preferredChatModelId: status.preferredChatModelId ?? null,
-            lastError: status.lastError ?? null,
-          });
-        }
+        if (!cancelled) dispatch(statusToAction(status));
       });
       ai.connect();
       aiRef.current = ai;
@@ -252,13 +251,7 @@ export function App() {
           if (cancelled) return;
           if (result) {
             const { status, models } = result;
-            dispatch({
-              type: 'setAiStatus',
-              phase: status.phase,
-              modelId: status.model?.id ?? null,
-              preferredChatModelId: status.preferredChatModelId ?? null,
-              lastError: status.lastError ?? null,
-            });
+            dispatch(statusToAction(status));
             // First run (plan §14 Phase 8): no weights on disk means the
             // assistant cannot work at all — offer the download instead of
             // letting every action fail with "model not found".
@@ -491,6 +484,9 @@ export function App() {
           window.dispatchEvent(new Event('spid3r:fs-changed'));
         }
         void checkFile(target);
+        // Journal the whole-file transition, so a chat card or an agent turn
+        // that wrote straight to disk is still undoable from the transcript.
+        journalRef.current.record(target, baseline, nextContent, proposal ? 'AI edit' : 'AI write');
         toast(`Updated ${target}`, 'success');
         return true;
       } catch (err) {
@@ -1025,8 +1021,108 @@ export function App() {
       model.pushEditOperations([], [{ range, text: proposal.proposed }], () => null);
       dispatch({ type: 'activateTab', path: target });
     }
+    // Journal the result, not the intent: `model.getValue()` is what the buffer
+    // actually holds now, and that is what Undo has to put back.
+    journalRef.current.record(
+      target,
+      current,
+      model.getValue(),
+      proposal.repaired ? 'AI apply (repaired)' : 'AI apply'
+    );
     return true;
   }, []);
+
+  /**
+   * Replaces a whole buffer through the editor, so the change lands on Monaco's
+   * undo stack and the tab is marked dirty rather than saved.
+   *
+   * A file that is not open has no buffer to edit, so the reversal goes to disk
+   * instead — the user clicked Undo on a change that was already written, and
+   * leaving the file in the assistant's state would be the wrong answer.
+   */
+  const setBufferContent = useCallback(async (path: string, text: string): Promise<boolean> => {
+    const target = normalizeWorkspacePath(path);
+    const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
+    if (model) {
+      const range = model.getFullModelRange();
+      const editor = monaco.editor.getEditors().find((e) => e.getModel() === model);
+      if (editor) editor.executeEdits('spid3r-ai-journal', [{ range, text, forceMoveMarkers: true }]);
+      else model.pushEditOperations([], [{ range, text }], () => null);
+      return true;
+    }
+    const tab = stateRef.current.tabs.find((t) => t.path === target);
+    if (tab) {
+      dispatch({ type: 'setTabContent', path: target, content: text });
+      return true;
+    }
+    try {
+      await api.writeFile(target, text);
+      dispatch({ type: 'markSaved', path: target, content: text });
+      window.dispatchEvent(new Event('spid3r:fs-changed'));
+      return true;
+    } catch (err) {
+      toast(`Could not restore ${target}: ${(err as Error).message}`, 'error');
+      return false;
+    }
+  }, [toast]);
+
+  /** Takes back the last AI change to a file. */
+  const undoAiChange = useCallback(
+    async (path: string): Promise<boolean> => {
+      const target = normalizeWorkspacePath(path);
+      const record = journalRef.current.peekUndo(target);
+      if (!record) {
+        toast(`Nothing to undo in ${target} — the assistant has no change recorded for it.`, 'info');
+        return false;
+      }
+      if (!(await setBufferContent(target, record.before))) return false;
+      journalRef.current.markUndone(target);
+      toast(`Undid the AI change to ${target} — Ctrl+S to save.`, 'success');
+      return true;
+    },
+    [setBufferContent, toast]
+  );
+
+  /** Re-applies an AI change that was undone. */
+  const redoAiChange = useCallback(
+    async (path: string): Promise<boolean> => {
+      const target = normalizeWorkspacePath(path);
+      const record = journalRef.current.peekRedo(target);
+      if (!record) {
+        toast(`Nothing to redo in ${target}.`, 'info');
+        return false;
+      }
+      if (!(await setBufferContent(target, record.after))) return false;
+      journalRef.current.markRedone(target);
+      toast(`Re-applied the AI change to ${target} — Ctrl+S to save.`, 'success');
+      return true;
+    },
+    [setBufferContent, toast]
+  );
+
+  /**
+   * Puts a file back the way it was before the assistant first touched it.
+   * Deliberately distinct from Undo: after five AI edits, "get me back to where
+   * I started" is one click, not five.
+   */
+  const revertAiChange = useCallback(
+    async (path: string): Promise<boolean> => {
+      const target = normalizeWorkspacePath(path);
+      const revert = journalRef.current.peekRevert(target);
+      if (!revert) {
+        toast(`Nothing to revert in ${target}.`, 'info');
+        return false;
+      }
+      if (!(await setBufferContent(target, revert.text))) return false;
+      journalRef.current.markReverted(target);
+      toast(
+        `Reverted ${revert.count} AI change${revert.count === 1 ? '' : 's'} to ${target} — Ctrl+S to save.`,
+        'success'
+      );
+      return true;
+    },
+    [setBufferContent, toast]
+  );
 
   /** Problems-row action (Feature D): queue a diagnosis for the AI pane. */
   const diagnoseProblem = useCallback(
@@ -1525,6 +1621,9 @@ export function App() {
                 onInsertCode={insertAtCursor}
                 onGetTarget={getAiTarget}
                 onApplyProposal={applyProposal}
+                onUndoChange={undoAiChange}
+                onRedoChange={redoAiChange}
+                onRevertChange={revertAiChange}
                 onCreateFile={createFileFromAi}
                 onUpdateFile={updateFileFromAi}
                 onRunCommand={runSpid3rCommand}

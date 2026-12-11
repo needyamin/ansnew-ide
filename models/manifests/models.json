@@ -16,7 +16,7 @@
       ],
       "file": "qwen2.5-coder-1.5b-instruct-q4_k_m.gguf",
       "sha256": "cc324af070c2ecbfd324a30884d2f951a7ff756aba85cb811a6ec436933bb046",
-      "bytes": 1117300000,
+      "bytes": 1117320768,
       "source": "https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF",
       "license": "apache-2.0",
       "fimTokens": [

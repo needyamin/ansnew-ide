@@ -79,8 +79,20 @@ export interface IdeState {
   /** AI runtime state — mirrors the bridge's /ai status (plan §11). */
   ai: {
     phase: 'stopped' | 'starting' | 'ready' | 'error';
+    /** Finer than `phase` while starting: spawning → loading → verifying. */
+    startupPhase: 'idle' | 'spawning' | 'loading' | 'verifying' | 'ready';
     modelId: string | null;
     lastError: string | null;
+    /** How long the resident engine took to load and verify, in ms. */
+    startupMs: number | null;
+    /**
+     * Why the engine is not running (`spawn`, `port`, `model`, `memory`,
+     * `inference`, `crash`, `timeout`, `config`) and one sentence the user can
+     * act on. Kept apart from `lastError` because the UI routes on the class:
+     * a bad model opens the model manager, a taken port offers Retry.
+     */
+    errorKind: string | null;
+    hint: string | null;
     enabled: boolean;
     /** Persisted chat-model preference (null = manifest default). */
     preferredChatModelId: string | null;
@@ -117,7 +129,18 @@ export const initialState: IdeState = {
   spid3rVersion: null,
   spid3rAvailable: false,
   lspStatus: 'connecting',
-  ai: { phase: 'stopped', modelId: null, lastError: null, enabled: true, preferredChatModelId: null, projectContext: false },
+  ai: {
+    phase: 'stopped',
+    startupPhase: 'idle',
+    modelId: null,
+    lastError: null,
+    startupMs: null,
+    errorKind: null,
+    hint: null,
+    enabled: true,
+    preferredChatModelId: null,
+    projectContext: false,
+  },
   aiRequest: null,
   coverage: [],
   profile: { instructions: 0, rows: [] },
@@ -149,7 +172,17 @@ export type Action =
   | { type: 'setStatus'; status: string }
   | { type: 'setInfo'; version: string | null; available: boolean; rootPath: string }
   | { type: 'setLspStatus'; status: IdeState['lspStatus'] }
-  | { type: 'setAiStatus'; phase: IdeState['ai']['phase']; modelId: string | null; lastError?: string | null; preferredChatModelId?: string | null }
+  | {
+      type: 'setAiStatus';
+      phase: IdeState['ai']['phase'];
+      modelId: string | null;
+      lastError?: string | null;
+      preferredChatModelId?: string | null;
+      startupPhase?: IdeState['ai']['startupPhase'];
+      errorKind?: string | null;
+      hint?: string | null;
+      startupMs?: number | null;
+    }
   | { type: 'toggleAi' }
   | { type: 'toggleAiProjectContext' }
   | { type: 'requestAi'; kind: AiRequestKind; payload: Record<string, unknown> }
@@ -300,9 +333,16 @@ export function reducer(state: IdeState, action: Action): IdeState {
         ai: {
           ...state.ai,
           phase: action.phase,
+          startupPhase: action.startupPhase ?? (action.phase === 'ready' ? 'ready' : action.phase === 'stopped' ? 'idle' : state.ai.startupPhase),
           modelId: action.modelId,
           preferredChatModelId: action.preferredChatModelId === undefined ? state.ai.preferredChatModelId : action.preferredChatModelId,
           lastError: action.lastError === undefined ? (action.phase === 'ready' ? null : state.ai.lastError) : action.lastError,
+          // A ready engine has no failure to explain; keeping a stale kind
+          // would leave the pane offering "open the model manager" for a model
+          // that is running fine.
+          startupMs: action.startupMs === undefined ? state.ai.startupMs : action.startupMs,
+          errorKind: action.errorKind === undefined ? (action.phase === 'ready' ? null : state.ai.errorKind) : action.errorKind,
+          hint: action.hint === undefined ? (action.phase === 'ready' ? null : state.ai.hint) : action.hint,
         },
       };
 

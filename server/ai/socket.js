@@ -156,6 +156,7 @@ const ACKED_TYPES = new Set([
   'verify',
   'selectModel',
   'providerTest',
+  'start',
 ]);
 
 let validateCounter = 0;
@@ -207,7 +208,9 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
   async function ensureTaskStarted(task) {
     const before = runtime.status();
     if (before.phase !== 'ready') {
-      send({ type: 'status', status: { ...before, phase: 'starting', lastError: null } });
+      // `startupPhase` rides along so the pane can say "loading weights" or
+      // "verifying" instead of a single ambiguous "starting…".
+      send({ type: 'status', status: { ...before, phase: 'starting', startupPhase: 'spawning', lastError: null } });
     }
     try {
       const status = await runtime.ensureStarted(task);
@@ -618,11 +621,30 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       }
 
       case 'start': {
+        /**
+         * Start/Retry from the pane. When the client sends an id it is waiting
+         * on this attempt, so the outcome must come back on that id — the old
+         * `{ type: 'error' }` carried none, which the client could only drop,
+         * and a failed start then looked like a dead bridge until the pane's
+         * status poll noticed.
+         */
+        const requestId = msg.id == null ? null : String(msg.id);
         try {
           const status = await ensureTaskStarted(msg.task || 'chat');
-          send({ type: 'ready', status });
+          if (requestId) send({ type: 'done', id: requestId, status });
+          else send({ type: 'ready', status });
         } catch (err) {
-          send({ type: 'error', message: err.message });
+          const status = runtime.status();
+          send({
+            type: 'error',
+            ...(requestId ? { id: requestId } : {}),
+            message: err.message,
+            // The class and the hint are what let the pane choose between
+            // "Retry" and "Open model manager" instead of showing one string.
+            kind: status.errorKind ?? null,
+            hint: status.hint ?? null,
+            status,
+          });
         }
         return;
       }
@@ -882,8 +904,20 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           // client sends it for a chat fragment, where it has no region to
           // offer; offsets it does send are then hints, not instructions.
           const locate = Boolean(msg.locate) || msg.regionStart == null;
-          const start = locate ? -1 : clampOffset(msg.regionStart, 0, text.length);
-          const end = locate ? -1 : Math.max(start, clampOffset(msg.regionEnd, start, text.length));
+          /**
+           * Hints travel even in locate mode, and that is deliberate.
+           *
+           * Locate mode used to drop them, which left the patch engine with no
+           * insertion point at all — so a reply that added a *new* function
+           * (nothing to match, nothing to anchor) fell through every strategy
+           * and was refused with "could not find where this code belongs",
+           * while the client had sent a perfectly good cursor. Passing the
+           * offsets through keeps locate mode's preference for a real anchor
+           * and restores the last-resort insert at the cursor.
+           */
+          const start = msg.regionStart == null ? -1 : clampOffset(msg.regionStart, 0, text.length);
+          const end =
+            msg.regionEnd == null ? start : Math.max(start, clampOffset(msg.regionEnd, start, text.length));
           const built = makeProposal({
             label: msg.path,
             text,

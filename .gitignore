@@ -48,3 +48,7 @@ Thumbs.db
 
 # ------------------------------------------------------------- scratch
 _tp.mjs
+
+# ---------------------------------------------- scratch / test fixtures
+# Throwaway configs and probes (e.g. SPID3R_AI_CONFIG=.tmp/p13-config.json).
+.tmp/

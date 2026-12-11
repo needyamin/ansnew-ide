@@ -2379,6 +2379,9 @@ kbd {
   height: 100%;
   min-height: 0;
   min-width: 0;
+  /* Anchors the "jump to latest" chip to the pane, not to the scroller — a
+     child of the scroller would scroll away with the content. */
+  position: relative;
 }
 
 /* VS Code chat headers are quiet: small caps title, thin rule, icon actions. */
@@ -2440,6 +2443,78 @@ kbd {
 
 .aipane__header .iconbtn--active {
   color: var(--accent);
+  background: var(--bg-hover);
+}
+
+/* "1.3s" — how long the engine took to load and prove it can generate. */
+.aipane__startup {
+  color: var(--fg-tertiary);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+/**
+ * Engine failure banner. VS Code puts these inline above the transcript rather
+ * than in a toast, because the transcript is useless until the engine is back
+ * and the user needs the reason to stay on screen while they act on it.
+ */
+.aipane__alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 8px 10px 0;
+  padding: 8px 10px;
+  border: 1px solid var(--error);
+  border-left-width: 3px;
+  border-radius: 6px;
+  background: var(--error-bg);
+  flex-shrink: 0;
+}
+
+.aipane__alert-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.aipane__alert-title {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--fg-primary);
+  overflow-wrap: anywhere;
+}
+
+.aipane__alert-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--fg-secondary);
+  overflow-wrap: anywhere;
+}
+
+.aipane__alert-actions {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.aipane__alert-actions .mini {
+  background: none;
+  border: 1px solid var(--border-strong);
+  color: var(--fg-primary);
+  font-size: 10px;
+  padding: 2px 8px;
+  border-radius: 3px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.aipane__alert-actions .mini--primary {
+  border-color: var(--error);
+  color: var(--fg-primary);
+}
+
+.aipane__alert-actions .mini:hover {
   background: var(--bg-hover);
 }
 
@@ -2858,4 +2933,96 @@ kbd {
 .aipane__list .empty strong {
   color: var(--fg-secondary);
   font-weight: 600;
+}
+
+/* ---------------------------------------------------------------- chat polish */
+
+/* "↓ Latest": floats over the transcript, above the composer. */
+.aipane__jump {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  /* Sits just above the composer card, clear of its 10 px bottom margin. */
+  bottom: 118px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  font-size: 10.5px;
+  font-family: inherit;
+  color: var(--fg-primary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 28%);
+  cursor: pointer;
+}
+
+.aipane__jump:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Edit-prompt banner: a thin strip at the top of the composer card. */
+.aipane__editing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 9px;
+  font-size: 10.5px;
+  color: var(--fg-secondary);
+  background: var(--accent-muted);
+  border-bottom: 1px solid var(--border);
+}
+
+.aipane__editing span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aipane__editing .mini {
+  background: none;
+  border: 1px solid var(--border-strong);
+  color: var(--fg-primary);
+  font-size: 10px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* Multi-file turn header: how many files are waiting, and one button for all. */
+.aipane__perms-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.aipane__perms-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 10.5px;
+  color: var(--fg-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* User-message actions read as metadata, not as buttons competing with the
+   reply: quiet until hovered, same as the assistant row. */
+.aipane__msg-actions--user {
+  margin-left: 26px;
+  margin-top: 2px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.aipane__msg:hover .aipane__msg-actions--user,
+.aipane__msg-actions--user:focus-within {
+  opacity: 1;
 }

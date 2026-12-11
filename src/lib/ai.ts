@@ -14,6 +14,16 @@ import { wsUrl } from './api';
 
 export interface AiStatus {
   phase: 'stopped' | 'starting' | 'ready' | 'error';
+  /**
+   * Finer-grained than `phase`, and only meaningful while starting:
+   * `spawning` → `loading` (weights being read) → `verifying` (one real
+   * generation in flight) → `ready`. Lets the pane say what is happening
+   * instead of "starting…" for twenty seconds.
+   */
+  startupPhase?: 'idle' | 'spawning' | 'loading' | 'verifying' | 'ready';
+  startupAttempts?: number;
+  /** How long the resident engine took to become ready, in ms. */
+  startupMs?: number | null;
   model: { id: string; task: string; file: string } | null;
   port: number | null;
   activeRequests: number;
@@ -31,6 +41,16 @@ export interface AiStatus {
   residentBytes?: number;
   startedAt?: number | null;
   lastError?: string | null;
+  /**
+   * Why the engine is not running: `spawn` | `port` | `model` | `memory` |
+   * `inference` | `crash` | `timeout` | `config`. The pane uses it to decide
+   * between "Retry" and "Open model manager" — one string cannot say both.
+   */
+  errorKind?: string | null;
+  /** One sentence the user can act on, alongside `lastError`. */
+  hint?: string | null;
+  /** Tail of llama-server's own output from the failed attempt. */
+  startupLogTail?: string | null;
   perf?: {
     at: number;
     task: string;
@@ -158,6 +178,12 @@ export interface CompletionResult {
    * answer back together.
    */
   continuations?: number;
+  /**
+   * Engine-reported token count and decode rate. Reported rather than derived:
+   * a speed claim the user can check is worth more than one they cannot.
+   */
+  genTokens?: number;
+  genTokPerSec?: number | null;
   /** Present on a `verify` reply — the manifest hash verdict. */
   verify?: VerifyResult;
   /** Refreshed inventory, present on download/verify replies. */
@@ -204,6 +230,31 @@ export interface VerifyResult {
   expected?: string;
   actual?: string;
   reason?: string;
+}
+
+/**
+ * Turns a status frame into the reducer action that mirrors it.
+ *
+ * One place instead of twelve: every dispatch site used to copy `phase`,
+ * `modelId` and `lastError` by hand, so a field added to the runtime (the
+ * failure class, the hint, the startup sub-phase) reached the pane at whichever
+ * call sites somebody remembered to update — and the chip then disagreed with
+ * itself depending on which path had refreshed it last.
+ */
+export function statusToAction(status: AiStatus) {
+  return {
+    type: 'setAiStatus' as const,
+    phase: status.phase,
+    modelId: status.model?.id ?? null,
+    // `undefined` means "leave the persisted preference alone" — a synthetic
+    // status built by the renderer carries no preference and must not clear it.
+    preferredChatModelId: status.preferredChatModelId,
+    lastError: status.lastError ?? null,
+    startupPhase: status.startupPhase ?? (status.phase === 'ready' ? ('ready' as const) : ('idle' as const)),
+    errorKind: status.errorKind ?? null,
+    hint: status.hint ?? null,
+    startupMs: status.startupMs ?? null,
+  };
 }
 
 export class AiClient {
@@ -375,6 +426,8 @@ export class AiClient {
             files: typeof msg.files === 'number' ? msg.files : undefined,
             note: msg.note ?? null,
             continuations: typeof msg.continuations === 'number' ? msg.continuations : 0,
+            genTokens: typeof msg.genTokens === 'number' ? msg.genTokens : undefined,
+            genTokPerSec: typeof msg.genTokPerSec === 'number' ? msg.genTokPerSec : null,
             // Phase 8: the verify and download replies share this frame but
             // carry different payloads — dropping them would make every
             // Verify button report "no verdict returned".
@@ -926,9 +979,17 @@ export class AiClient {
     });
   }
 
-  /** Explicitly starts the inference server for a task (plan §8 warm-up). */
-  start(task: 'completion' | 'code' | 'chat'): void {
-    this.send({ type: 'start', task });
+  /**
+   * Explicitly starts the inference server for a task (plan §8 warm-up), with
+   * the outcome reported back on `handlers`.
+   *
+   * The handlers matter: a start can fail for four different reasons (missing
+   * binary, unreadable weights, a held port, an engine that loads but cannot
+   * generate) and the pane must show the reason and its hint, not just flip a
+   * dot back to red. Without an id the bridge had nowhere to put that answer.
+   */
+  start(task: 'completion' | 'code' | 'chat', handlers: CompleteHandlers = {}): { cancel: () => void } {
+    return this.request('start', { task }, handlers);
   }
 
   /**

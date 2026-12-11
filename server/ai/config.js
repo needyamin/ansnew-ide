@@ -77,6 +77,26 @@ const DEFAULTS = {
   idleStopMinutes: 10,
   /** Crash-restart attempts before giving up. */
   restartLimit: 3,
+  /**
+   * How long a spawn → healthy → verified cycle may take, in ms.
+   *
+   * A ceiling, not a wait: the bundled 1.5 B model loads in ~1.3 s. The value
+   * exists for the cold case — first read of 1.1 GB off a slow disk, with an
+   * antivirus scanning every byte — where 60 s was not enough and the timeout
+   * was reported as a broken model. Raise it on a machine that needs longer;
+   * a timeout now names itself and its hint instead of looking like a crash.
+   */
+  startupTimeoutMs: 90000,
+  /**
+   * How many times a start may be attempted before the failure is reported.
+   *
+   * More than one only because a port can be stolen between the free-port scan
+   * and the spawn, and that failure *is* different on the next port. Everything
+   * else (corrupt weights, a missing DLL, a memory refusal) is not retryable
+   * and is reported on the first attempt — retrying it three times was 90 s of
+   * the same error.
+   */
+  startupAttempts: 3,
   /** Sampling temperature per task. */
   temperatureCompletion: 0.0,
   temperatureChat: 0.2,

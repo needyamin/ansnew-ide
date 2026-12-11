@@ -26,6 +26,16 @@ For development with hot reload:
 ```bash
 npm run dev        # Vite on :5179, bridge on :5178, proxied
 npm test           # edit-engine regression suite, including live compiler checks
+npm run test:engine # AI engine lifecycle: spawn failure, port conflict, crash recovery
+npm run test:bridge # the same guarantees, through the bridge's WebSocket
+```
+
+The browser suite for the chat surface needs a throwaway config file (it
+registers a fake OpenAI-compatible endpoint so the editing flow is
+deterministic, while the compiler gate underneath is the real `spid3r check`):
+
+```bash
+SPID3R_AI_CONFIG=.tmp/p13-config.json node scripts/run-verify.mjs scripts/phase13/chat-ui.mjs
 ```
 
 ### Requirements

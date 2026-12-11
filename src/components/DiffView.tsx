@@ -10,9 +10,14 @@ import type { Proposal } from '../lib/ai';
  * Three facts are always visible together, because any one alone misleads:
  * what changed (the diff), whether it compiles (the `spid3r check` verdict),
  * and that nothing has happened yet (the Apply button's state).
+ *
+ * After approval the same card keeps the receipt: the diff stays on screen and
+ * gains Undo / Revert (and Redo once undone), so a change can be taken back
+ * from the place it was made instead of from the editor's undo stack — which
+ * knows nothing about which edits were the assistant's.
  */
 
-export type ProposalStatus = 'pending' | 'applied' | 'rejected';
+export type ProposalStatus = 'pending' | 'applied' | 'rejected' | 'undone';
 
 interface Props {
   proposal: Proposal;
@@ -26,6 +31,12 @@ interface Props {
    *  and the rejected code back through the chat, where the result is checked
    *  again before anything can be applied. */
   onFix?: (proposal: Proposal) => void;
+  /** Takes back this change (the last AI change to the file). */
+  onUndo?: () => void;
+  /** Re-applies it after an undo. */
+  onRedo?: () => void;
+  /** Puts the whole file back to its state before the assistant touched it. */
+  onRevert?: () => void;
 }
 
 export function DiffView({
@@ -36,6 +47,9 @@ export function DiffView({
   onApprove,
   onReject,
   onFix,
+  onUndo,
+  onRedo,
+  onRevert,
 }: Props) {
   const lines = useMemo(() => parseDiff(proposal.diff), [proposal.diff]);
   const hasCode = proposal.proposed.trim().length > 0;
@@ -134,13 +148,46 @@ export function DiffView({
             </span>
           </>
         ) : status === 'applied' ? (
-          <span className="diff__note diff__note--ok">
-            {isNewFile
-              ? `Created ${proposal.path} and opened in the editor.`
-              : writesToDisk
-                ? `Written — ${proposal.path} is saved.`
-                : 'Applied to the buffer — Ctrl+S to save.'}
-          </span>
+          <>
+            <span className="diff__note diff__note--ok">
+              {isNewFile
+                ? `Created ${proposal.path} and opened in the editor.`
+                : writesToDisk
+                  ? `Written — ${proposal.path} is saved.`
+                  : 'Applied to the buffer — Ctrl+S to save.'}
+            </span>
+            {/* The receipt: the change can be taken back from here, after any
+                amount of further typing, and without hunting for Ctrl+Z. */}
+            {!isNewFile && onUndo && (
+              <button
+                className="mini"
+                onClick={onUndo}
+                title="Take back this AI change to the file (restores the text from before it was applied)"
+              >
+                Undo
+              </button>
+            )}
+            {!isNewFile && onRevert && (
+              <button
+                className="mini"
+                onClick={onRevert}
+                title="Restore the file to the state it had before the assistant first changed it"
+              >
+                Revert
+              </button>
+            )}
+          </>
+        ) : status === 'undone' ? (
+          <>
+            <span className="diff__note">
+              {isNewFile ? `Undone — ${proposal.path} is back to how it was.` : 'Undone — the buffer is back to its previous text.'}
+            </span>
+            {!isNewFile && onRedo && (
+              <button className="mini" onClick={onRedo} title="Apply this AI change again">
+                Redo
+              </button>
+            )}
+          </>
         ) : (
           <span className="diff__note">
             {isNewFile ? `Rejected — ${proposal.path} was not created.` : 'Rejected — the buffer is unchanged.'}
