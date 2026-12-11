@@ -74,19 +74,56 @@ export function resolveSpid3rBin() {
   return cached;
 }
 
-export function spid3rVersion() {
+/**
+ * The version is resolved at most once and cached.
+ *
+ * `/api/info` is the health endpoint: start.bat and the verification drivers
+ * poll it to decide whether a bridge is alive. It used to `await` a fresh
+ * `spid3r --version` spawn on every call — up to 8 s when antivirus scans the
+ * executable — which made a perfectly healthy bridge look dead to a 3 s health
+ * check. A health probe must never spawn anything, so the spawn happens once,
+ * in the background, and the answer is cached. `undefined` = not resolved yet;
+ * `null` = resolved and genuinely unknown (no binary).
+ */
+let versionCache;
+let versionPromise = null;
+
+function resolveVersionOnce() {
+  if (versionPromise) return versionPromise;
   const { bin } = resolveSpid3rBin();
-  if (!bin) return Promise.resolve(null);
-  return new Promise((resolve) => {
+  if (!bin) {
+    versionCache = null;
+    versionPromise = Promise.resolve(null);
+    return versionPromise;
+  }
+  versionPromise = new Promise((resolve) => {
     execFile(bin, ['--version'], { timeout: 8000, windowsHide: true }, (err, stdout, stderr) => {
       // Do not bail out on a non-zero exit: the version banner may still be on
       // stdout/stderr. Only a spawn failure (no output at all) means unknown.
       const text = `${stdout || ''}${stderr || ''}`;
       const m = text.match(/\bv?(\d+\.\d+\.\d+)\b/);
-      if (m) return resolve(m[1]);
-      resolve(null);
+      resolve(m ? m[1] : null);
     });
+  }).then((v) => {
+    versionCache = v;
+    return v;
   });
+  return versionPromise;
+}
+
+/** Resolves the toolchain version (deduped across every caller). */
+export function spid3rVersion() {
+  return resolveVersionOnce();
+}
+
+/** Kicks off version resolution without waiting — call once at startup. */
+export function primeSpid3rVersion() {
+  void resolveVersionOnce();
+}
+
+/** The resolved version, or null if it has not finished resolving yet. */
+export function spid3rVersionCached() {
+  return versionCache ?? null;
 }
 
 /**

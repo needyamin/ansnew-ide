@@ -16,7 +16,8 @@ rem  Set SPID3R_NO_BROWSER=1 to skip opening the browser
 rem  (useful for scripts and tests).
 rem ============================================================
 
-set "APP_URL=http://127.0.0.1:5178"
+set "PORT=5178"
+set "APP_URL=http://127.0.0.1:%PORT%"
 
 rem ---- 1. pick a Node runtime --------------------------------------
 set "NODE_EXE="
@@ -76,7 +77,12 @@ rem  keep an OLD build alive (one that may not know your current model
 rem  selection) and the AI pane would report "the bridge is not running"
 rem  while start.bat cheerfully says "already running". So require the real
 rem  JSON contract: ok:true plus a pid.
-powershell -NoProfile -NonInteractive -Command "try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 3; if ($r.ok -and $r.pid) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
+rem
+rem  Retried a few times: a bridge that was launched a moment ago may still be
+rem  binding, and a single 3 s probe used to miss it — after which this script
+rem  started a SECOND bridge. The bridge now refuses to be a duplicate and
+rem  exits 0, but detecting the first one here avoids the pointless launch.
+powershell -NoProfile -NonInteractive -Command "for ($i=0; $i -lt 4; $i++) { try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 2 -ErrorAction Stop; if ($r.ok -and $r.pid) { exit 0 } } catch {} ; Start-Sleep -Milliseconds 700 }; exit 1" >nul 2>nul
 if not errorlevel 1 (
     echo  [OK] Bridge already running on %APP_URL% ^(pid answered^)
     if "%SPID3R_NO_BROWSER%"=="1" exit /b 0
@@ -97,17 +103,48 @@ echo.
 if "%SPID3R_NO_BROWSER%"=="1" goto :run
 start "" /b cmd /c "timeout /t 2 /nobreak >nul & start "" %APP_URL%"
 
+rem ============================================================
+rem  Supervisor loop.
+rem
+rem  The bridge used to be a single `node server\bridge.js` call: when it
+rem  crashed, the tab stayed open and reconnected forever while nothing was
+rem  listening, and the only cure was relaunching this file by hand. Now a
+rem  non-zero exit is restarted automatically (three tries, 3 s apart), which is
+rem  what "the bridge came back by itself" means to the user.
+rem
+rem  Exit codes that are NOT crashes:
+rem    0            clean shutdown, or a healthy duplicate that stepped aside
+rem    130 / 0xC000013A  the user pressed Ctrl+C in this window
+rem ============================================================
+set "RESTARTS=0"
 :run
 "%NODE_EXE%" server\bridge.js
 set "EXIT_CODE=%errorlevel%"
 
-rem The bridge only exits when it cannot start or the window is closing.
-if not "%EXIT_CODE%"=="0" (
-    echo.
-    echo  [X] Bridge stopped with code %EXIT_CODE%.
-    echo      Common causes: port 5178 in use ^(close the other Spid3r Studio
-    echo      window^), or a firewall prompt was cancelled.
-    echo.
-    pause
-)
+if "%EXIT_CODE%"=="0" goto :done
+if "%EXIT_CODE%"=="130" goto :done
+if "%EXIT_CODE%"=="3221225786" goto :done
+if "%EXIT_CODE%"=="-1073741510" goto :done
+
+if %RESTARTS% GEQ 3 goto :failed
+set /a RESTARTS+=1
+echo.
+echo  [!] Bridge exited with code %EXIT_CODE% - restarting in 3 s ^(attempt %RESTARTS% of 3^)...
+timeout /t 3 /nobreak >nul
+goto :run
+
+:failed
+echo.
+echo  [X] Bridge stopped with code %EXIT_CODE% and could not be restarted.
+echo      Common causes: port %PORT% in use, or a firewall prompt was cancelled.
+echo.
+echo      Process holding the port right now:
+for /f "tokens=5" %%p in ('netstat -ano ^| findstr ":%PORT%" ^| findstr LISTENING') do echo        pid %%p
+echo.
+echo      Close that process, then run this file again.
+echo.
+pause
 exit /b %EXIT_CODE%
+
+:done
+exit /b 0

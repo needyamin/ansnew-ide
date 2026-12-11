@@ -163,6 +163,14 @@ export function setConfigOverride(patch) {
   }
   const next = { ...current, ...patch };
   fs.writeFileSync(LOCAL_CONFIG, JSON.stringify(next, null, 2));
+  // This file holds API keys in clear text. 0600 so another local account
+  // cannot read them; on Windows this only touches the read-only bit, hence
+  // best-effort rather than an assertion.
+  try {
+    fs.chmodSync(LOCAL_CONFIG, 0o600);
+  } catch {
+    /* a filesystem without POSIX modes */
+  }
   resetConfigCache();
   return getConfig();
 }

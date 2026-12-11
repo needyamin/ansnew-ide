@@ -1,0 +1,260 @@
+{
+  "light-1440x900": {
+    "docScroll": {
+      "w": 1440,
+      "cw": 1440
+    },
+    "bodyScroll": {
+      "w": 1440,
+      "cw": 1440
+    },
+    "pane": {
+      "w": 439,
+      "sw": 439
+    },
+    "list": {
+      "h": 640,
+      "sw": 439,
+      "cw": 439,
+      "sh": 30368
+    },
+    "composerH": 148,
+    "paneH": 842,
+    "blocks": [
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      },
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      },
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      }
+    ],
+    "widestMsg": 407,
+    "actionsWhiteSpace": "pre-wrap",
+    "actionBtnHeights": [
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21
+    ],
+    "composerStress": {
+      "taH": 378,
+      "composerH": 458,
+      "paneH": 842,
+      "listH": 284,
+      "taScrollX": 0
+    },
+    "jump": {
+      "present": true,
+      "chipTop": 736,
+      "chipBottom": 758,
+      "composerTop": 741,
+      "overlapsComposer": true
+    },
+    "pageErrors": []
+  },
+  "dark-1440x900": {
+    "docScroll": {
+      "w": 1440,
+      "cw": 1440
+    },
+    "bodyScroll": {
+      "w": 1440,
+      "cw": 1440
+    },
+    "pane": {
+      "w": 439,
+      "sw": 439
+    },
+    "list": {
+      "h": 640,
+      "sw": 439,
+      "cw": 439,
+      "sh": 30368
+    },
+    "composerH": 148,
+    "paneH": 842,
+    "blocks": [
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      },
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      },
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      }
+    ],
+    "widestMsg": 407,
+    "actionsWhiteSpace": "pre-wrap",
+    "actionBtnHeights": [
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21
+    ],
+    "composerStress": {
+      "taH": 378,
+      "composerH": 458,
+      "paneH": 842,
+      "listH": 284,
+      "taScrollX": 0
+    },
+    "jump": {
+      "present": true,
+      "chipTop": 736,
+      "chipBottom": 758,
+      "composerTop": 741,
+      "overlapsComposer": true
+    },
+    "pageErrors": []
+  },
+  "light-1100x620": {
+    "docScroll": {
+      "w": 1100,
+      "cw": 1100
+    },
+    "bodyScroll": {
+      "w": 1100,
+      "cw": 1100
+    },
+    "pane": {
+      "w": 439,
+      "sw": 439
+    },
+    "list": {
+      "h": 360,
+      "sw": 439,
+      "cw": 439,
+      "sh": 30368
+    },
+    "composerH": 148,
+    "paneH": 562,
+    "blocks": [
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      },
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      },
+      {
+        "sw": 13325,
+        "cw": 405,
+        "h": 9335,
+        "lines": 501,
+        "overflowX": "auto",
+        "maxH": "none"
+      }
+    ],
+    "widestMsg": 407,
+    "actionsWhiteSpace": "pre-wrap",
+    "actionBtnHeights": [
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21,
+      21
+    ],
+    "composerStress": {
+      "taH": 260,
+      "composerH": 340,
+      "paneH": 562,
+      "listH": 122,
+      "taScrollX": 0
+    },
+    "jump": {
+      "present": true,
+      "chipTop": 456,
+      "chipBottom": 478,
+      "composerTop": 461,
+      "overlapsComposer": true
+    },
+    "pageErrors": []
+  }
+}

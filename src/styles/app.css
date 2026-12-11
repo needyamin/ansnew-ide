@@ -1337,6 +1337,15 @@ kbd {
 }
 
 .aipane__codeblock {
+  /* The block is a flex column with a clamped height so a 500-line answer
+     cannot consume the transcript: measured before this rule, one reply with
+     three fences made the list 30,368 px tall (~47 screens), and the toolbar
+     with its Copy button scrolled ~9,000 px out of reach. The head is outside
+     the scroll container, so it stays put and the horizontal scrollbar rises
+     to the bottom of the visible block instead of the end of the code. */
+  display: flex;
+  flex-direction: column;
+  max-height: min(45vh, 420px);
   margin: 6px 0;
   border: 1px solid var(--border-strong);
   border-radius: 5px;
@@ -1345,6 +1354,10 @@ kbd {
   max-width: 100%;
   white-space: normal;
   word-break: normal;
+}
+
+.aipane__codeblock-head {
+  flex-shrink: 0;
 }
 
 .aipane__codeblock-head {
@@ -1386,9 +1399,12 @@ kbd {
 }
 
 .aipane__codeblock-body {
+  flex: 1 1 auto;
+  /* min-height:0 is what lets a flex child actually shrink and scroll. */
+  min-height: 0;
   margin: 0;
   padding: 8px 10px;
-  overflow-x: auto;
+  overflow: auto;
   font-family: var(--font-mono);
   font-size: 11.5px;
   line-height: 1.5;
@@ -1604,7 +1620,8 @@ kbd {
 
 .aipane__input {
   flex-shrink: 0;
-  border-top: 1px solid var(--border);
+  /* No border-top: the card above it is already bordered, and the extra
+     hairline sat right under the resize grip as a stray line. */
   padding: 8px 10px;
   display: flex;
   align-items: flex-end;
@@ -2412,6 +2429,59 @@ kbd {
   white-space: nowrap;
 }
 
+/* --- conversation bar: title, switch, rename, delete --------------- */
+
+.aipane__convos {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  height: 30px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.aipane__convos-select,
+.aipane__convos-rename {
+  flex: 1 1 auto;
+  /* Without min-width:0 a long title widens the pane instead of ellipsizing. */
+  min-width: 0;
+  height: 22px;
+  font-size: 11px;
+  font-family: inherit;
+  color: var(--fg-primary);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.aipane__convos-select:focus,
+.aipane__convos-rename:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.aipane__convos .iconbtn--sm {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+.aipane__convos .iconbtn--sm:hover:not(:disabled) {
+  border-color: var(--border);
+  color: var(--fg-primary);
+}
+
+.aipane__convos .mini {
+  flex-shrink: 0;
+  font-size: 10px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+
 .aipane__header .mini {
   background: none;
   border: 1px solid var(--border);
@@ -2754,6 +2824,16 @@ kbd {
   line-height: 1.55;
 }
 
+/* Toolbar labels are single words or short pairs; inherited pre-wrap from the
+   message body made "Apply as diff" wrap mid-label. */
+.aipane__msg-actions .mini,
+.aipane__codeblock-actions .mini,
+.aipane__actions .mini,
+.perm-card__foot .mini,
+.diff__foot .mini {
+  white-space: nowrap;
+}
+
 /* Toolbar buttons across the chat — borderless, hover-filled, exactly how
    VS Code renders copy/insert/apply buttons. The accent-filled primary
    (Apply) keeps its fill via the existing .mini--primary rule. */
@@ -2910,8 +2990,11 @@ kbd {
 
 .aipane__footnote {
   padding: 0 12px 8px;
-  font-size: 9.5px;
-  opacity: 0.85;
+  /* 9.5 px at --fg-tertiary with opacity .85 measured 2.5:1 in light mode —
+     below the 4.5:1 floor, and this line is the privacy disclaimer. */
+  font-size: 10.5px;
+  color: var(--fg-secondary);
+  opacity: 1;
 }
 
 /* --- header: Copilot colours the assistant icon ---------------- */
@@ -2937,13 +3020,16 @@ kbd {
 
 /* ---------------------------------------------------------------- chat polish */
 
-/* "↓ Latest": floats over the transcript, above the composer. */
+/* "↓ Latest": sticks to the bottom of the transcript viewport.
+   It used to be absolutely positioned with a hard-coded `bottom: 118px`, so a
+   composer that grew past that height (a long pasted draft) covered it. As a
+   sticky last child of the scroll container there is no offset to outgrow. */
 .aipane__jump {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  /* Sits just above the composer card, clear of its 10 px bottom margin. */
-  bottom: 118px;
+  position: sticky;
+  bottom: 8px;
+  display: block;
+  width: max-content;
+  margin: 6px auto 0;
   z-index: 6;
   display: flex;
   align-items: center;

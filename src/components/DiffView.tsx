@@ -17,7 +17,13 @@ import type { Proposal } from '../lib/ai';
  * knows nothing about which edits were the assistant's.
  */
 
-export type ProposalStatus = 'pending' | 'applied' | 'rejected' | 'undone';
+/**
+ * `reverted` is distinct from `undone` on purpose. Undo is one step back on a
+ * stack the user can walk forward again; Revert throws the stack away
+ * (`markReverted` clears both directions), so a card that reused `undone` for
+ * it offered a Redo button that could only ever do nothing.
+ */
+export type ProposalStatus = 'pending' | 'applied' | 'rejected' | 'undone' | 'reverted';
 
 interface Props {
   proposal: Proposal;
@@ -187,6 +193,14 @@ export function DiffView({
                 Redo
               </button>
             )}
+          </>
+        ) : status === 'reverted' ? (
+          <>
+            <span className="diff__note">
+              {isNewFile
+                ? `Reverted — ${proposal.path} is back to how it was.`
+                : 'Reverted — the file is back to how it was before the assistant changed it.'}
+            </span>
           </>
         ) : (
           <span className="diff__note">

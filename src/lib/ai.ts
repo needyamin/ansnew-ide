@@ -179,7 +179,12 @@ export interface CompletionResult {
    */
   continuations?: number;
   /**
-   * Engine-reported token count and decode rate. Reported rather than derived:
+   * True when the reply is STILL cut off after every continuation round. The
+   * pane must not present it as a complete answer: it marks the message and
+   * offers Continue.
+   */
+  incomplete?: boolean;
+  /** Engine-reported token count and decode rate. Reported rather than derived:
    * a speed claim the user can check is worth more than one they cannot.
    */
   genTokens?: number;
@@ -347,6 +352,9 @@ export class AiClient {
       }
       if (msg.type === 'status' || msg.type === 'ready') {
         this.emitStatus(msg.status);
+        // A startup/loading frame is progress for a request that is waiting on
+        // the engine — see touchAcked().
+        this.touchAcked();
         return;
       }
       if (msg.type === 'progress') {
@@ -426,6 +434,7 @@ export class AiClient {
             files: typeof msg.files === 'number' ? msg.files : undefined,
             note: msg.note ?? null,
             continuations: typeof msg.continuations === 'number' ? msg.continuations : 0,
+            incomplete: Boolean(msg.incomplete),
             genTokens: typeof msg.genTokens === 'number' ? msg.genTokens : undefined,
             genTokPerSec: typeof msg.genTokPerSec === 'number' ? msg.genTokPerSec : null,
             // Phase 8: the verify and download replies share this frame but
@@ -550,6 +559,25 @@ export class AiClient {
   private touch(id: string) {
     if (!this.watchdogs.has(id)) return;
     this.armWatchdog(id, AiClient.SILENCE_MS);
+  }
+
+  /**
+   * Treats a status frame as liveness for every request the bridge has already
+   * accepted.
+   *
+   * The silence timer was only reset by tokens, so a request waiting on a cold
+   * engine — weights loading for 30-60 s on a busy machine, which is exactly
+   * when `ensureTaskStarted` is streaming `starting` / `loading` frames — sat
+   * with no tokens and was reported as "the bridge accepted it but stopped
+   * responding" while the bridge was demonstrably working on it. A status frame
+   * IS progress: it comes from the same process, on the same socket, and says
+   * what stage the engine is at.
+   *
+   * Only acknowledged requests are extended. Extending the delivery timer on an
+   * unsolicited status frame would mask a frame that genuinely never arrived.
+   */
+  private touchAcked(): void {
+    for (const id of this.acked) this.touch(id);
   }
 
   private onWatchdog(id: string) {

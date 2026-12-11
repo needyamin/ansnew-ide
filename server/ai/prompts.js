@@ -73,6 +73,11 @@ export function chatSystemPreamble() {
     'When you do write code, use real Spid3r syntax; console output is println(value);',
     'String literals use double quotes, open and close on the SAME line — `"Hello, world!"` is valid; `\'Hello\'` (single quotes) and a quote left open across lines are lexer errors.',
     'A runnable Spid3r program is `fn main() { … return 0; }`; a top-level statement on its own is not a program.',
+    // Both measured on the bundled 1.5 B model: asked for a function, it wrote
+    // Rust. `i32` is E1304 "unknown type" and an implicit last-expression
+    // return is E1027 — the two failures the live suite caught.
+    'Every function that returns a value must use `return expr;` — Spid3r has no implicit return, so a bare trailing expression is an error.',
+    'Type names are `int`, `float`, `bool`, `string`, `any`, `null`, `list<…>`, `map<…>`, `T?` — never `i32`, `i64`, `u32`, `f64`, `str` or `void`.',
     'Never invent standard-library functions.',
   ].join(' ');
 }

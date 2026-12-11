@@ -37,10 +37,19 @@ export function reapOrphanedModelServers({ timeoutMs = 8000 } = {}) {
 
   const script = [
     '$alive = @{}',
-    'Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $alive[[int]$_.Id] = $true }',
+    '$names = @{}',
+    // One pass: which pids exist, and what each is. The name map is what lets
+    // us recognise a recycled parent pid below.
+    'Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $alive[[int]$_.Id] = $true; $names[[int]$_.Id] = $_.ProcessName }',
     '$orphans = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {',
-    `  $_.CommandLine -match '${OWN_SERVERS}' -and $_.CommandLine -match '${OWN_PATHS}' -and`,
-    '  -not $alive.ContainsKey([int]$_.ParentProcessId)',
+    `  $_.CommandLine -match '${OWN_SERVERS}' -and $_.CommandLine -match '${OWN_PATHS}' -and (`,
+    // Parent is gone (the normal orphan), OR the parent pid now belongs to a
+    // different process — Windows reuses pids, so a llama-server whose bridge
+    // died can end up "parented" by a browser or a service. A live bridge is
+    // node.exe, so anything else is not a live owner.
+    '    -not $alive.ContainsKey([int]$_.ParentProcessId) -or',
+    "    $names[[int]$_.ParentProcessId] -notmatch '^node$'",
+    '  )',
     '}',
     'foreach ($p in $orphans) {',
     '  Stop-Process -Id $p.ProcessId -Force -ErrorAction SilentlyContinue',

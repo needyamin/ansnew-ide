@@ -176,7 +176,15 @@ export async function runLanguageTests() {
     includes(primer, 'import {');
     includes(primer, 'public');
     includes(primer, 'E1300');
-    ok(primer.length <= 2800, `primer grew past its budget: ${primer.length} chars`);
+    // Budget raised from 2,800 when the contract became compiler-verified
+    // (scripts/phase14/language-contract.mjs). The old ceiling truncated the
+    // primer mid-way through MODULES — dropping the import forms and the
+    // `public` rule, which are the facts this primer exists for. The bound
+    // still guards against prompt bloat; it is no longer tight enough to cut
+    // the section that matters.
+    ok(primer.length <= 4800, `primer grew past its budget: ${primer.length} chars`);
+    // The truncation must never land inside the import rules again.
+    includes(primer, 'import "lib" as lib');
   });
 
   await testAsync('project context shows exports and imports per file', async () => {

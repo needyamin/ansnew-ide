@@ -240,8 +240,37 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
   });
 
   /**
+   * Canonicalises the nearest path that actually exists, then re-appends the
+   * part that does not. `fs.realpathSync` throws for a file that is about to be
+   * created, and falling back to a purely lexical comparison there is what let
+   * a symlinked directory redirect a write outside the workspace.
+   */
+  function realpathNearest(target) {
+    let current = target;
+    const tail = [];
+    for (let i = 0; i < 64; i += 1) {
+      try {
+        const real = fs.realpathSync.native ? fs.realpathSync.native(current) : fs.realpathSync(current);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch {
+        const parent = path.dirname(current);
+        if (parent === current) return target;
+        tail.push(path.basename(current));
+        current = parent;
+      }
+    }
+    return target;
+  }
+
+  /**
    * Resolves a workspace-relative file path safely, mirroring the bridge's
    * path-scoping rules: no absolute escapes, no drive-relative, no NUL.
+   *
+   * `abs.startsWith(workspaceRoot)` was a prefix test, not a boundary test:
+   * with a workspace of `C:\work\app` it accepted `C:\work\app-secrets\x` —
+   * a sibling directory whose name merely shares the prefix. The check is now
+   * `path.relative` (separator-aware) against canonical paths, and the lexical
+   * path is still what callers get back, so no file identity changes.
    */
   function resolveWorkspaceFile(file) {
     if (typeof file !== 'string' || !file) throw new Error('file is required');
@@ -249,7 +278,12 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     if (/^[\\/]{2}/.test(file)) throw new Error('UNC paths are not allowed');
     if (file.includes('\0')) throw new Error('path contains a NUL byte');
     const abs = path.resolve(workspaceRoot, file);
-    if (!abs.startsWith(workspaceRoot)) throw new Error('path escapes the workspace');
+    const realRoot = realpathNearest(workspaceRoot);
+    const realAbs = realpathNearest(abs);
+    const rel = path.relative(realRoot, realAbs);
+    if (rel !== '' && (rel.startsWith('..') || path.isAbsolute(rel))) {
+      throw new Error('path escapes the workspace');
+    }
     return abs;
   }
 
@@ -871,6 +905,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             totalMs: result.totalMs,
             continuations: result.continuations ?? 0,
             finishReason: result.finishReason ?? null,
+            // Still cut off after every continuation round: the pane marks
+            // the reply incomplete and offers Continue, instead of letting a
+            // half answer look finished.
+            incomplete: Boolean(result.incomplete),
             // Engine-reported token counts and decode rate, so a benchmark can
             // be reproduced through the product instead of re-derived from
             // character counts (plan: benchmark honesty rule).
@@ -1159,6 +1197,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             totalMs: result.totalMs,
             continuations: result.continuations ?? 0,
             finishReason: result.finishReason ?? null,
+            // Still cut off after every continuation round: the pane marks
+            // the reply incomplete and offers Continue, instead of letting a
+            // half answer look finished.
+            incomplete: Boolean(result.incomplete),
             grounding: { primerChars: primer.length, projectChars: project.length, moduleChars: modules.length },
           });
         } catch (err) {
@@ -1525,6 +1567,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             // guess the user has to make from a broken diff.
             continuations: result.continuations ?? 0,
             finishReason: result.finishReason ?? null,
+            // Still cut off after every continuation round: the pane marks
+            // the reply incomplete and offers Continue, instead of letting a
+            // half answer look finished.
+            incomplete: Boolean(result.incomplete),
             // What grounding actually went into the prompt. Reported so the
             // claim "the model sees your project" is checkable rather than
             // asserted (plan §5F: project context only when permitted).
@@ -1627,6 +1673,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             totalMs: result.totalMs,
             continuations: result.continuations ?? 0,
             finishReason: result.finishReason ?? null,
+            // Still cut off after every continuation round: the pane marks
+            // the reply incomplete and offers Continue, instead of letting a
+            // half answer look finished.
+            incomplete: Boolean(result.incomplete),
             // Engine-reported token counts and decode rate, so a benchmark can
             // be reproduced through the product instead of re-derived from
             // character counts (plan: benchmark honesty rule).

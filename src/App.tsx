@@ -78,7 +78,28 @@ export function App() {
    * "what the assistant did" rather than "the last keystroke". See
    * lib/change-journal.ts for why Monaco's own stack is not enough.
    */
-  const journalRef = useRef(new ChangeJournal());
+  const journalRef = useRef(new ChangeJournal({ scope: 'boot' }));
+
+  /**
+   * The journal is scoped to the active conversation and persisted, so Undo
+   * after a reload still knows what the assistant did — and Undo in one thread
+   * can never touch a change another thread made. The pane announces switches
+   * with a window event; the workspace root scopes the storage key.
+   */
+  useEffect(() => {
+    const onScope = (e: Event) => {
+      const id = (e as CustomEvent<{ id?: string }>).detail?.id;
+      if (typeof id === 'string' && id) journalRef.current.setScope(id);
+    };
+    window.addEventListener('spid3r:chat-scope', onScope);
+    const onUnload = () => journalRef.current.flush();
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('spid3r:chat-scope', onScope);
+      window.removeEventListener('beforeunload', onUnload);
+      journalRef.current.flush();
+    };
+  }, []);
   // Mirror of aiRef for rendering — a ref alone would not trigger a re-render
   // once the client connects, and the AI panel needs the client at render time.
   const [aiClient, setAiClient] = useState<AiClient | null>(null);
@@ -1066,6 +1087,20 @@ export function App() {
     }
   }, [toast]);
 
+  /**
+   * The buffer's text as the user sees it, for the journal's divergence guard.
+   * A persisted journal can outlive the text it was recorded against — a reload,
+   * a git checkout, or the user's own edits — and writing `before` over a file
+   * that moved on would destroy work that has nothing to do with the AI.
+   */
+  const currentTextOf = useCallback((path: string): string | null => {
+    const target = normalizeWorkspacePath(path);
+    const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
+    if (model) return model.getValue();
+    const tab = stateRef.current.tabs.find((t) => t.path === target);
+    return tab ? tab.content : null;
+  }, []);
+
   /** Takes back the last AI change to a file. */
   const undoAiChange = useCallback(
     async (path: string): Promise<boolean> => {
@@ -1075,12 +1110,20 @@ export function App() {
         toast(`Nothing to undo in ${target} — the assistant has no change recorded for it.`, 'info');
         return false;
       }
+      const current = currentTextOf(target);
+      if (current !== null && current !== record.after) {
+        toast(
+          `${target} changed after the assistant edited it — undo would overwrite your edits. Use Revert to review, or Ctrl+Z in the editor.`,
+          'warning'
+        );
+        return false;
+      }
       if (!(await setBufferContent(target, record.before))) return false;
       journalRef.current.markUndone(target);
       toast(`Undid the AI change to ${target} — Ctrl+S to save.`, 'success');
       return true;
     },
-    [setBufferContent, toast]
+    [currentTextOf, setBufferContent, toast]
   );
 
   /** Re-applies an AI change that was undone. */
@@ -1092,12 +1135,17 @@ export function App() {
         toast(`Nothing to redo in ${target}.`, 'info');
         return false;
       }
+      const current = currentTextOf(target);
+      if (current !== null && current !== record.before) {
+        toast(`${target} changed since the undo — redo would overwrite your edits.`, 'warning');
+        return false;
+      }
       if (!(await setBufferContent(target, record.after))) return false;
       journalRef.current.markRedone(target);
       toast(`Re-applied the AI change to ${target} — Ctrl+S to save.`, 'success');
       return true;
     },
-    [setBufferContent, toast]
+    [currentTextOf, setBufferContent, toast]
   );
 
   /**
@@ -1113,6 +1161,14 @@ export function App() {
         toast(`Nothing to revert in ${target}.`, 'info');
         return false;
       }
+      const current = currentTextOf(target);
+      if (current !== null && current !== revert.expect) {
+        toast(
+          `${target} changed after the assistant's last edit — revert would overwrite your work. Save or copy it first.`,
+          'warning'
+        );
+        return false;
+      }
       if (!(await setBufferContent(target, revert.text))) return false;
       journalRef.current.markReverted(target);
       toast(
@@ -1121,7 +1177,7 @@ export function App() {
       );
       return true;
     },
-    [setBufferContent, toast]
+    [currentTextOf, setBufferContent, toast]
   );
 
   /** Problems-row action (Feature D): queue a diagnosis for the AI pane. */
@@ -1624,6 +1680,7 @@ export function App() {
                 onUndoChange={undoAiChange}
                 onRedoChange={redoAiChange}
                 onRevertChange={revertAiChange}
+                onListAiChanges={() => journalRef.current.touched()}
                 onCreateFile={createFileFromAi}
                 onUpdateFile={updateFileFromAi}
                 onRunCommand={runSpid3rCommand}

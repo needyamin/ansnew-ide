@@ -60,7 +60,21 @@ const SOURCE_EXT = /\.(matrix|mt)$/i;
  * in the prompt. The previous 1.4 K cap forced a choice between the import
  * rules and the declaration forms, and the import rules lost.
  */
-const PRIMER_MAX_CHARS = 2800;
+/**
+ * Ceiling for the language primer, in characters.
+ *
+ * It used to be 2,800, and the primer is cut on a line boundary when it grows
+ * past the budget. The contract is now compiler-verified and longer, and the
+ * first time the old ceiling bit it dropped the MODULES section — the import
+ * forms and the `public` rule, which are the two facts this primer exists to
+ * guarantee. Dropping them silently is worse than paying for the tokens.
+ *
+ * The cost is bounded and only paid where it is affordable: the primer is used
+ * by generate / refactor / agent / diagnose / explain, which already take
+ * seconds. Inline completion uses the FIM path and never sees it, so ghost-text
+ * latency is unchanged.
+ */
+const PRIMER_MAX_CHARS = 4800;
 const INDEX_MAX_FILES = 40;
 const INDEX_MAX_BYTES = 48 * 1024;
 const INDEX_MAX_DEPTH = 4;

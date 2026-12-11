@@ -16,6 +16,11 @@
     "test:editing": "node scripts/phase11/run.mjs",
     "test:engine": "node scripts/phase13/engine.mjs",
     "test:bridge": "node scripts/run-verify.mjs scripts/phase13/bridge.mjs",
+    "test:language": "node scripts/phase14/language-contract.mjs",
+    "test:security": "node scripts/phase14/security.mjs",
+    "test:live": "node scripts/run-verify.mjs scripts/phase14/live-qwen.mjs",
+    "test:e2e": "node scripts/e2e/run.mjs all",
+    "test:all": "npm run typecheck && npm run test:engine && npm run test:bridge && npm run test:editing && npm run test:providers && npm run test:language && npm run test:security && npm run test:e2e",
     "test": "node scripts/phase11/run.mjs"
   },
   "dependencies": {

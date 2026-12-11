@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
 import { WebSocketServer } from 'ws';
 import { spawn } from 'node:child_process';
-import { resolveSpid3rBin, spid3rVersion, runSpid3rBuffered } from './spid3r-bin.js';
+import { resolveSpid3rBin, spid3rVersion, primeSpid3rVersion, spid3rVersionCached, runSpid3rBuffered } from './spid3r-bin.js';
 import { attachJsonRpcProxy } from './proxy.js';
 import { AiRuntime } from './ai/runtime.js';
 import { reapOrphanedModelServers } from './ai/reap.js';
@@ -94,6 +94,33 @@ app.use((req, res, next) => {
  *   - `\\host\share` is UNC and leaves the workspace entirely
  *   - a NUL byte truncates the path at the syscall boundary
  */
+/**
+ * Canonicalises the nearest path that actually exists, then re-appends the
+ * part that does not.
+ *
+ * `realpathSync` throws for a file that is about to be created, and the old
+ * fallback to a purely lexical comparison is exactly the case a symlinked
+ * directory exploits: `link -> C:\Users` does not exist as a *file*, so the
+ * lexical check passed and the write landed outside the workspace. Walking up
+ * to the nearest real ancestor closes that hole while still allowing creates.
+ */
+function realpathNearest(target) {
+  let current = target;
+  const tail = [];
+  for (let i = 0; i < 64; i += 1) {
+    try {
+      const real = realpathSync.native ? realpathSync.native(current) : realpathSync(current);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return target;
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+  return target;
+}
+
 function safeResolve(target) {
   if (typeof target !== 'string') throw new Error('path must be a string');
   if (target.includes('\0')) throw new Error('path contains a NUL byte');
@@ -105,16 +132,8 @@ function safeResolve(target) {
   const abs = path.resolve(WORKSPACE_ROOT, target || '.');
 
   // Compare canonical paths so a symlink or a prefix-sibling cannot slip through.
-  let realRoot;
-  let realAbs;
-  try {
-    realRoot = realpathSync(WORKSPACE_ROOT);
-    realAbs = realpathSync(abs);
-  } catch {
-    // Target does not exist yet (create/write): fall back to lexical comparison.
-    realRoot = WORKSPACE_ROOT;
-    realAbs = abs;
-  }
+  const realRoot = realpathNearest(WORKSPACE_ROOT);
+  const realAbs = realpathNearest(abs);
 
   const rel = path.relative(realRoot, realAbs);
   if (rel === '') return realAbs; // the workspace root itself
@@ -122,6 +141,32 @@ function safeResolve(target) {
     throw new Error('path escapes workspace root');
   }
   return realAbs;
+}
+
+/**
+ * Top-level directories the editor never writes into.
+ *
+ * `.git` and `node_modules` are not project source. Writing
+ * `.git/hooks/pre-commit` would turn "the model proposed a file" into code
+ * execution on the next commit — a privilege no editor keystroke needs. The
+ * tree already hides both, so nothing a user can click is affected.
+ */
+const WRITE_DENY = new Set(['.git', 'node_modules']);
+
+/**
+ * Refuses a write that lands inside a denied directory.
+ *
+ * Takes the already-resolved absolute path so the check runs on the same
+ * canonical form `safeResolve` validated — a `..` segment or a symlinked
+ * ancestor cannot smuggle the write past this.
+ */
+function assertWritable(abs) {
+  const rel = path.relative(realpathNearest(WORKSPACE_ROOT), abs);
+  const first = rel.split(path.sep)[0];
+  if (rel !== '' && WRITE_DENY.has(first)) {
+    throw new Error(`${first} is read-only through the editor`);
+  }
+  return abs;
 }
 
 function fail(res, err, code = 400) {
@@ -132,7 +177,14 @@ function fail(res, err, code = 400) {
 
 app.get('/api/info', async (_req, res) => {
   const { bin, source } = resolveSpid3rBin();
-  const version = await spid3rVersion();
+  /**
+   * Health must be cheap. The version comes from a cached background spawn
+   * (spid3r-bin.js); if it has not finished yet we wait a very short moment and
+   * then answer with what we have. A health probe that blocks on a process
+   * spawn makes a live bridge look dead to start.bat's 3 s check — which is how
+   * a second bridge got started on top of a healthy one.
+   */
+  const version = spid3rVersionCached() ?? (await Promise.race([spid3rVersion(), new Promise((r) => setTimeout(() => r(null), 300))]));
   res.json({
     ok: true,
     // Identity, not decoration: a test driver must be able to tell "my bridge"
@@ -205,7 +257,7 @@ app.get('/api/fs/read', async (req, res) => {
 
 app.post('/api/fs/write', async (req, res) => {
   try {
-    const file = safeResolve(req.body.path);
+    const file = assertWritable(safeResolve(req.body.path));
     await fs.mkdir(path.dirname(file), { recursive: true });
     await fs.writeFile(file, req.body.content ?? '', 'utf8');
     res.json({ ok: true });
@@ -216,7 +268,7 @@ app.post('/api/fs/write', async (req, res) => {
 
 app.post('/api/fs/mkdir', async (req, res) => {
   try {
-    await fs.mkdir(safeResolve(req.body.path), { recursive: true });
+    await fs.mkdir(assertWritable(safeResolve(req.body.path)), { recursive: true });
     res.json({ ok: true });
   } catch (err) {
     fail(res, err);
@@ -225,8 +277,8 @@ app.post('/api/fs/mkdir', async (req, res) => {
 
 app.post('/api/fs/rename', async (req, res) => {
   try {
-    const from = safeResolve(req.body.from);
-    const to = safeResolve(req.body.to);
+    const from = assertWritable(safeResolve(req.body.from));
+    const to = assertWritable(safeResolve(req.body.to));
     await fs.rename(from, to);
     res.json({ ok: true });
   } catch (err) {
@@ -236,7 +288,7 @@ app.post('/api/fs/rename', async (req, res) => {
 
 app.post('/api/fs/delete', async (req, res) => {
   try {
-    const target = safeResolve(req.body.path);
+    const target = assertWritable(safeResolve(req.body.path));
     // Deleting the workspace root would take the whole project with it.
     if (path.resolve(target) === path.resolve(WORKSPACE_ROOT)) {
       throw new Error('refusing to delete the workspace root');
@@ -325,16 +377,71 @@ app.get(/^\/(?!api\/).*/, async (_req, res) => {
 // ---------------------------------------------------------------- websockets
 
 const server = createServer(app);
-const wss = new WebSocketServer({ noServer: true });
+const wss = new WebSocketServer({
+  noServer: true,
+  /**
+   * One frame cannot be allowed to cost unbounded memory. The largest real
+   * payload is an `agent`/`propose` frame carrying a whole file, and a 5 MB
+   * source file is already extreme — 16 MB leaves a wide margin while keeping
+   * a single hostile frame from allocating gigabytes.
+   */
+  maxPayload: 16 * 1024 * 1024,
+});
+
+/**
+ * Single-instance enforcement.
+ *
+ * start.bat already probes /api/info before launching, but that check races the
+ * listen: two launches a second apart both see "no bridge", both start, and the
+ * loser died with an uncaught EADDRINUSE stack trace (the `uncaughtException`
+ * handler printed "FATAL" and start.bat reported a failed launch). The bridge
+ * must refuse to be a duplicate on its own: if a healthy instance already owns
+ * the port, say so and exit 0 — the IDE is up, which is what the launcher
+ * asked for, and a second instance must never reap the first one's engines or
+ * swap the served build underneath a live page.
+ */
+async function probeExistingBridge() {
+  try {
+    const res = await fetch(`http://${HOST}:${PORT}/api/info`, { signal: AbortSignal.timeout(1500) });
+    if (!res.ok) return null;
+    const body = await res.json().catch(() => null);
+    if (body && body.ok && body.pid) return body;
+  } catch {
+    /* nothing there, or not an HTTP server — both mean "not my bridge" */
+  }
+  return null;
+}
+
+const existing = await probeExistingBridge();
+if (existing && existing.pid !== process.pid) {
+  console.log(
+    `\n  [bridge] another Spid3r Studio bridge is already running on http://${HOST}:${PORT}` +
+      ` (pid ${existing.pid}${existing.workspace ? `, workspace ${existing.workspace}` : ''}).` +
+      `\n           This instance will exit; open the running one instead.\n`
+  );
+  process.exit(0);
+}
 
 // The AI runtime is a singleton shared by every /ai socket: one llama-server
 // child, one model per task, idle-stopped after ten minutes (see runtime.js).
 // A hard kill of a previous bridge leaves that child running (Windows does not
 // take children with the parent), so clear those before starting another.
-const reaped = await reapOrphanedModelServers();
-if (reaped.length) {
-  console.log(`  [bridge] reclaimed ${reaped.length} orphaned model server(s): ${reaped.join(', ')}`);
-}
+//
+// The sweep runs in the BACKGROUND rather than before `listen`. On a busy
+// machine the PowerShell process enumeration can take several seconds, and
+// blocking the bind that long makes a perfectly healthy bridge invisible to
+// start.bat's 3 s health check — which then launches a second bridge. Listening
+// first lets the page load immediately; `warmChatEngine` awaits this promise,
+// so no engine is spawned while an orphan is still holding RAM and a port.
+const reapPromise = reapOrphanedModelServers()
+  .then((reaped) => {
+    if (reaped.length) {
+      console.log(`  [bridge] reclaimed ${reaped.length} orphaned model server(s): ${reaped.join(', ')}`);
+    }
+    return reaped;
+  })
+  .catch(() => []);
+
 const aiRuntime = new AiRuntime({ onLog: (msg) => console.log(msg) });
 // Every path out of this process must take the inference server with it.
 // 'exit' covers graceful termination; SIGINT is Ctrl+C; SIGHUP/SIGBREAK are
@@ -434,8 +541,11 @@ let chatWarmed = false;
 function warmChatEngine() {
   if (chatWarmed || process.env.SPID3R_NO_WARM === '1') return;
   chatWarmed = true;
-  aiRuntime
-    .ensureStarted('chat')
+  // Wait for the orphan sweep first: spawning an engine while an orphaned one
+  // still holds its port and its RAM is the exact duplicate the sweep exists to
+  // prevent. The wait is bounded by reap.js's own timeout.
+  reapPromise
+    .then(() => aiRuntime.ensureStarted('chat'))
     .then((st) => console.log(`[ai] warm start: ${st.model?.id ?? 'chat model'} ready in background`))
     .catch((err) => console.log(`[ai] warm start skipped (non-fatal): ${err.message}`));
 }
@@ -656,14 +766,47 @@ function handleLineShell(ws) {
   });
 }
 
+/**
+ * A failed bind must be reported as a sentence, not as a stack trace from an
+ * uncaught exception.
+ *
+ * EADDRINUSE has two very different meanings and the user needs to know which:
+ *   - a healthy bridge already owns the port → we are the duplicate; exit 0 so
+ *     start.bat and scripts treat "the IDE is already up" as success;
+ *   - some other process owns it (a zombie node, a wedged listener, a VPN
+ *     helper) → exit 1 with an instruction, because nothing will answer.
+ */
+server.on('error', async (err) => {
+  if (err.code === 'EADDRINUSE') {
+    const other = await probeExistingBridge();
+    if (other && other.pid && other.pid !== process.pid) {
+      console.log(
+        `\n  [bridge] port ${PORT} is already served by bridge pid ${other.pid}` +
+          `${other.workspace ? ` (workspace ${other.workspace})` : ''} — this instance will exit.\n`
+      );
+      process.exit(0);
+    }
+    console.error(
+      `\n  [bridge] port ${PORT} is held by another process that is not answering /api/info.\n` +
+        `           Close the other Spid3r Studio window, the leftover node process, or the\n` +
+        `           VPN/firewall helper holding it, then start again.\n`
+    );
+    process.exit(1);
+  }
+  console.error(`\n  [bridge] cannot listen on ${HOST}:${PORT}: ${err.message}\n`);
+  process.exit(1);
+});
+
 server.listen(PORT, HOST, async () => {
+  // Resolve the toolchain version once, in the background, so the health
+  // endpoint never has to spawn anything (see /api/info).
+  primeSpid3rVersion();
   const { bin, source } = resolveSpid3rBin();
-  const version = await spid3rVersion();
   await fs.mkdir(WORKSPACE_ROOT, { recursive: true }).catch(() => {});
   console.log(`\n  Spid3r Studio bridge`);
   console.log(`  http://${HOST}:${PORT}`);
   console.log(`  workspace : ${WORKSPACE_ROOT}`);
-  console.log(`  spid3r    : ${bin || '(not found)'}${bin ? ` [${source}] v${version}` : ''}\n`);
+  console.log(`  spid3r    : ${bin || '(not found)'}${bin ? ` [${source}]` : ''}\n`);
   if (!bin) {
     console.warn('  ! spid3r was not found. Set SPID3R_BIN to its full path.\n');
   }

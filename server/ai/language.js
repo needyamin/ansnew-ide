@@ -29,22 +29,108 @@ import { declSpans } from './patch.js';
 /**
  * The contract, as prompt lines. Kept short: it is a prefix that is sent on
  * every code request, and the KV cache only pays off if it is byte-stable.
+ *
+ * Every line below is enforced by a probe in `scripts/phase14/language-contract.mjs`
+ * (run it with `node scripts/phase14/language-contract.mjs`). The probes compile
+ * each claim with the real `spid3r check --json` on this machine, so a line can
+ * only stay here while the compiler still agrees with it. That rule exists
+ * because the previous primer was written from the editor's grammar and
+ * snippets, and it silently omitted the two facts that break every multi-file
+ * request (the import forms, and that an imported symbol must be `public`).
+ *
+ * What the probes REMOVED, and why it matters:
+ *   - `fn(int) -> int` as a parameter type is a parse error (E1023, "expected
+ *     an identifier, found keyword 'fn'"). Function types exist in the type
+ *     system, not in annotations, so the model must not write them.
+ *   - `@decorator` parses but every decorator name is unknown (E1301), so a
+ *     model that invents `@memo` produces code that cannot compile.
+ *   - `await` outside an `async fn` is E1300, so `spawn f; await t;` inside
+ *     `main` is wrong even though the grammar shows both keywords.
  */
 export const LANGUAGE_CONTRACT = [
-  'Spid3r syntax facts (verified against this compiler):',
-  '- Files end in .matrix or .mt. A runnable program is `fn main() { … return 0; }`.',
-  '- Imports: `import { add, Box } from "lib";` imports named symbols; `import "lib" as lib;` binds a namespace used as `lib.add(...)`.',
-  '- The module specifier may be `"lib"`, `"lib.matrix"` or `"./lib.matrix"` — all three resolve to the same file.',
-  '- A symbol can only be imported if its declaration is `public`. A plain `fn helper` is private and importing it fails with E1300 "is private (add \'public\' to export it)".',
-  '- `public` applies to declarations and fields: `public fn`, `public class`, `public let field: int;`.',
-  '- If a module or symbol is missing the compiler reports E1300; do not invent a module name to work around it.',
-  '- Blocks use braces and statements end with `;`. `//` is a line comment, `///` a doc comment.',
-  '- Every statement ends with `;` — including call statements and assignments: `println(x);`, `count = count + 1;`. E1027 "expected \';\'" is usually a missing `;` on the line above the one the compiler names.',
-  '- Functions: `fn name(arg: type) -> type { … }`; methods take `self` first: `public fn greet(self) -> string`; constructors are `fn new(...)`.',
-  '- Classes: `class Name implements Iface { public let field: type; fn new(…) { … } }`; interfaces: `interface Name { public fn m(self) -> type; }`.',
-  '- Control flow: `if / elif / else`, `while`, `for x in items`, `match(value) { 1 => "a", _ => "b" }`, `try { … } catch err { … }`.',
-  '- Output is `println(value);`. String literals use double quotes on one line.',
-  '- Only call functions that are defined in the code you were given or imported explicitly.',
+  'Spid3r language facts — every line verified against the real compiler. Follow them exactly.',
+
+  'SHAPE',
+  '- Files end in .matrix or .mt. A runnable program is `fn main() { … return 0; }`; a bare top-level statement is not a program.',
+  '- Blocks use braces, statements end with `;`. `//` line comment, `/* */` block comment.',
+  '- Parameters and `let` bindings may omit the type: `fn add(a, b)` and `let x = 1;` are valid.',
+  // The two mistakes the live model made most often, both measured: it wrote
+  // Rust (`i32`, `str`) and it wrote Rust's implicit return. Both are hard
+  // errors here (E1304 and E1027), and neither was in the primer.
+  '- A function that returns a value must write `return expr;`. There is NO implicit last-expression return — a bare trailing expression is E1027, `expected ; after expression`.',
+  '- Type names are exactly `int`, `float`, `bool`, `string`, `any`, `null` (plus `list<…>`, `map<…>`, `T?`). `i32`, `i64`, `u32`, `f64`, `str`, `void` are NOT types here — E1304 "unknown type".',
+
+  'MODULES',
+  '- `import { add, Box } from "lib";` imports named symbols; `import "lib" as lib;` binds a namespace used as `lib.add(…)`.',
+  '- The specifier may be `"lib"`, `"lib.matrix"` or `"./lib.matrix"` — all resolve to the same file.',
+  '- A symbol can only be imported if its declaration is `public`. A plain `fn helper` is private and importing it fails with E1300.',
+  '- Do not invent module names; if the file you need is not in the context, say so instead of guessing.',
+
+  'FUNCTIONS AND TYPES',
+  '- `fn name(a, b) -> int { … }`. Return annotations are optional. Methods take `self` first: `public fn show(self) -> string`.',
+  '- Constructors are `fn new(...)`; instantiate with `new Name(args)`.',
+  '- Types: `int`, `float`, `bool`, `string`, `null`, `any`, `list<T>`, `map<K, V>`, `T?` (nullable), and unions `int | string`.',
+  '- Do NOT annotate a parameter or return with a function type — `fn(int) -> int` is a parse error in this compiler.',
+
+  'CONTROL FLOW',
+  '- `if cond { … } elif cond { … } else { … }`; `while cond { … }`; `break;` `continue;`.',
+  '- `for x in xs { … }`; maps: `for (k, v) in m { … }`; C-style: `for let i = 0; i < 3; i += 1 { … }`.',
+  '- `match(x) { 1 => "one", 2 => "two", _ => "other" }` — the parentheses around the subject are required.',
+  '- `try { … } catch (e) { … } finally { … }`; `throw value;`. `catch e` without parentheses is also accepted.',
+
+  'VALUES AND OPERATORS',
+  '- `option`: `some(v)` / `none`; `result`: `ok(v)` / `err(e)`. Methods: `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(d)`.',
+  '- `??` coalesces NULL only: `none ?? x` is still `none` — use `.unwrap_or(x)` for options.',
+  '- `?.` is a null-safe field read. `x as int` / `as float` / `as string` / `as bool` cast.',
+  '- Strings: double quotes, one line. Interpolation: `"hi {name}"`, `"n={self.count}"`, `"v={c.bump()}"` — no spaces inside the braces.',
+  '- Literals: `[1, 2, 3]` is a list; `(1, 2)` is a tuple; `let (a, b) = (1, 2);` destructures.',
+  '- Truthiness: `false`, `null`, `0`, `0.0`, `""` and `none` are falsy. Empty lists/maps are TRUTHY.',
+  '- Integer division or modulo by zero THROWS at runtime — guard it.',
+
+  'CLASSES AND ENUMS',
+  '- `class Name extends Base implements Iface { public let field; fn new(v) { self.field = v; } public fn m(self) { … } }`.',
+  '- A class member with no `public` is PRIVATE — including an override of a public parent method. Mark every member you call from outside.',
+  '- `super(args)` runs the parent constructor; `super.name(args)` calls the parent method.',
+  '- `interface Name { fn area(self) -> float; }` declares methods only.',
+  '- `enum Color { Red, Green, Blue }`; use `Color.Red` or construct payload variants `Shape.Circle(2.0)`.',
+  '- Do NOT use decorators: `@anything` is an unknown name (E1301).',
+
+  'CONCURRENCY',
+  '- `spawn f;` starts a task; `await t;` joins it — but `await` is only legal inside an `async fn`, never in plain `main`.',
+  '- `channel()` / `channel(n)`; `ch.send(v);` `ch.recv();` `ch.close();`.',
+
+  'CANONICAL EXAMPLE (compiles and runs on this compiler)',
+  '```matrix',
+  '// lib.matrix',
+  'public fn greet(name) -> string {',
+  '    return "hi " + name;',
+  '}',
+  '// main.matrix',
+  'import { greet } from "lib";',
+  '',
+  'class Counter {',
+  '    private let n;',
+  '    fn new(start) { self.n = start; }',
+  '    public fn bump(self) -> int {',
+  '        self.n = self.n + 1;',
+  '        return self.n;',
+  '    }',
+  '}',
+  '',
+  'fn main() {',
+  '    let c = new Counter(0);',
+  '    println(greet("world"));',
+  '    println("count={c.bump()}");',
+  '    let xs = list(1, 2, 3);',
+  '    for x in xs { println(x); }',
+  '    return 0;',
+  '}',
+  '```',
+
+  'STDLIB (global functions that exist — do not invent others)',
+  '`print`, `println`, `eprint`, `len`, `int`, `float`, `string`, `bool`, `abs`, `sqrt`, `pow`, `min`, `max`, `read_file`, `write_file`, `file_exists`, `json_parse`, `json_write`, `sleep_ms`, `now`, `env`, `args`, `random_int`.',
+  'Collection verbs shared everywhere: `len`, `is_empty`, `clear`, `push`, `pop`, `peek`, `get`, `remove`, `contains`.',
+  'If you need a function that is not in this list and not declared in the context, do not call it.',
 ];
 
 /** The contract as one string, for a system message. */

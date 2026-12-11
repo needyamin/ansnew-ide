@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { AiClient, statusToAction, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
+import { ConversationStore, deriveTitle, type Conversation } from '../lib/conversations';
 import {
   extractProposedActions,
   isSafeWorkspacePath,
@@ -12,7 +13,7 @@ import {
 import { parseDiff } from '../lib/diff';
 import { useIde, type FileNode } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
-import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff, IconUser } from './icons';
+import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff, IconUser, IconPencil, IconTrash } from './icons';
 
 /**
  * Host of a custom endpoint, for display. Never the full URL: a base URL can
@@ -37,65 +38,13 @@ const HISTORY_MSG_CHARS = 3000;
 /**
  * Where the transcript lives between reloads.
  *
- * A chat that vanishes when the tab refreshes is not a chat, it is a scratch
- * pad: the whole value of a long review session is the thread. Stored in
- * localStorage rather than on the bridge because it is renderer state — the
- * bridge never sees the transcript, only the requests built from it.
- *
- * `retry.text` is stripped on save: it holds the whole buffer a request was
- * built from, which is both large and a poor thing to leave lying around.
+ * The persistence itself moved to `lib/conversations.ts` when the pane grew
+ * more than one conversation: a single transcript under a single key was
+ * enough to survive a reload and nothing else — no second thread, no title, no
+ * rename, no delete, and "New chat" was an unconfirmed wipe of the only copy.
+ * The store owns migration from that v1 key, so nothing written before this
+ * change is lost.
  */
-const CHAT_STORE_KEY = 'spid3r.chat.v1';
-const CHAT_STORE_VERSION = 1;
-/** Enough to scroll back through a session, bounded so the quota is never hit. */
-const CHAT_STORE_MAX_MESSAGES = 80;
-const CHAT_STORE_MAX_BYTES = 400_000;
-
-interface StoredChat {
-  version: number;
-  savedAt: number;
-  draft: string;
-  messages: ChatMessage[];
-}
-
-/** Reads the persisted transcript, or null when there is nothing usable. */
-function loadStoredChat(): StoredChat | null {
-  try {
-    const raw = window.localStorage.getItem(CHAT_STORE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as StoredChat;
-    if (!parsed || parsed.version !== CHAT_STORE_VERSION || !Array.isArray(parsed.messages)) return null;
-    // A transcript restored mid-stream would be stuck on "thinking…" forever.
-    const messages = parsed.messages
-      .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-      .map((m) => ({ ...m, streaming: false }));
-    return { ...parsed, messages };
-  } catch {
-    return null;
-  }
-}
-
-/** Persists the transcript, trimming the oldest turns until it fits. */
-function saveStoredChat(messages: ChatMessage[], draft: string): void {
-  try {
-    const clean = (list: ChatMessage[]) =>
-      list.map((m) => {
-        const next: ChatMessage = { ...m, streaming: false };
-        if (next.retry) next.retry = { ...next.retry, text: undefined };
-        return next;
-      });
-    let body = clean(messages).slice(-CHAT_STORE_MAX_MESSAGES);
-    let serialized = JSON.stringify({ version: CHAT_STORE_VERSION, savedAt: Date.now(), draft, messages: body });
-    // Drop the oldest pair at a time; the tail is what the user is reading.
-    while (serialized.length > CHAT_STORE_MAX_BYTES && body.length > 2) {
-      body = body.slice(2);
-      serialized = JSON.stringify({ version: CHAT_STORE_VERSION, savedAt: Date.now(), draft, messages: body });
-    }
-    window.localStorage.setItem(CHAT_STORE_KEY, serialized);
-  } catch {
-    /* a full or disabled store must never break the pane */
-  }
-}
 
 
 /**
@@ -139,6 +88,8 @@ interface Props {
   onRedoChange: (path: string) => Promise<boolean>;
   /** Restores a file to the state it had before the assistant first changed it. */
   onRevertChange: (path: string) => Promise<boolean>;
+  /** Files this conversation has applied AI changes to, with how many. */
+  onListAiChanges: () => Array<{ path: string; depth: number }>;
   /** Writes an approved new file (chat "Create <name>") and opens it. */
   onCreateFile: (path: string, content: string) => Promise<boolean>;
   /** Updates an existing file after user permission. */
@@ -173,6 +124,13 @@ interface PermissionItem {
 }
 
 interface ChatMessage {
+  /**
+   * Stable identity. Index keys were wrong the moment a turn could be removed:
+   * Regenerate and edit-resend slice the array, so React reused a node for a
+   * different message and a disclosure or diff card kept the previous turn's
+   * state.
+   */
+  id: string;
   role: 'user' | 'assistant';
   content: string;
   streaming?: boolean;
@@ -212,6 +170,51 @@ function extractCode(text: string): string | null {
   const inline = /```([\s\S]*?)```/.exec(body);
   if (inline) return inline[1].replace(/\s+$/, '');
   return null;
+}
+
+/**
+ * Clips one replayed message to the per-message budget, and SAYS SO.
+ *
+ * The old code sliced silently. A long request whose second half carried the
+ * real requirement arrived at the model as a truncated prompt with no marker,
+ * so the answer ignored half of it and the user blamed the model. The marker
+ * costs a dozen tokens and makes the cut visible to the model — and the chip
+ * makes it visible to the user.
+ */
+function clipForReplay(content: string): string {
+  const text = String(content ?? '');
+  if (text.length <= HISTORY_MSG_CHARS) return text;
+  return `${text.slice(0, HISTORY_MSG_CHARS)}\n…[truncated ${text.length - HISTORY_MSG_CHARS} characters of this earlier message]`;
+}
+
+/**
+ * Strictly alternating (user, assistant) pairs from settled turns, so Jinja
+ * chat templates never reject mismatched roles. Turns that failed, were
+ * stopped, or carry an unapproved proposal are not context: replaying them
+ * teaches the model to defend an answer the user already rejected.
+ */
+function historyPairs(base: ChatMessage[]): Array<{ role: 'user' | 'assistant'; content: string }> {
+  const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (let i = 0; i + 1 < base.length; i++) {
+    const u = base[i];
+    const a = base[i + 1];
+    if (
+      u.role === 'user' &&
+      a.role === 'assistant' &&
+      !a.error &&
+      !a.streaming &&
+      !a.proposal &&
+      !a.agentProposals?.length &&
+      a.content.trim() &&
+      a.content.trim() !== 'Cancelled.' &&
+      !a.content.endsWith('[stopped]')
+    ) {
+      history.push({ role: 'user', content: clipForReplay(u.content) });
+      history.push({ role: 'assistant', content: clipForReplay(a.content) });
+      i += 1;
+    }
+  }
+  return history;
 }
 
 function collectKnownPaths(nodes: FileNode[], tabPaths: string[]): Set<string> {
@@ -291,6 +294,7 @@ export function AIPane({
   onUndoChange,
   onRedoChange,
   onRevertChange,
+  onListAiChanges,
   onCreateFile,
   onUpdateFile,
   onRunCommand,
@@ -301,6 +305,19 @@ export function AIPane({
   const { state, dispatch } = useIde();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  /**
+   * Conversation store — one thread per conversation, all persisted. The store
+   * is created once per mount and lives in a ref-like state slot so the pane's
+   * effects always talk to the same instance.
+   */
+  const [store] = useState(() => new ConversationStore<ChatMessage>());
+  const [convos, setConvos] = useState<Array<Conversation<ChatMessage>>>([]);
+  const [convId, setConvId] = useState<string | null>(null);
+  /** Rename is an inline field in the conversation bar, not a modal. */
+  const [renaming, setRenaming] = useState(false);
+  const [renameText, setRenameText] = useState('');
+  /** A deleted thread, kept for a few seconds so Delete is undoable. */
+  const [deleted, setDeleted] = useState<Conversation<ChatMessage> | null>(null);
   const [models, setModels] = useState<AiModelInfo[]>([]);
   const [busy, setBusy] = useState(false);
   /** Index of the message being turned into a diff, so its button can wait. */
@@ -309,6 +326,8 @@ export function AIPane({
   const [switchingModel, setSwitchingModel] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  /** The pane's own box — the composer's height budget is relative to it. */
+  const paneRef = useRef<HTMLDivElement>(null);
   const stickToBottomRef = useRef(true);
   const idRef = useRef(0);
   const cancelRef = useRef<(() => void) | null>(null);
@@ -333,8 +352,22 @@ export function AIPane({
   /** True while the transcript is pinned to the newest message. */
   const [pinned, setPinned] = useState(true);
 
-  /** Ceiling for the box: a dragged height must never eat the transcript. */
-  const composerCeiling = () => Math.max(120, Math.round(window.innerHeight * 0.42));
+  /**
+   * Ceiling for the box: a dragged height must never eat the transcript.
+   *
+   * Measured against the PANE, not the window: at 1100×620 the old
+   * `window.innerHeight * 0.42` gave a 340 px composer inside a 562 px pane and
+   * left 122 px of transcript. The pane is the budget that matters.
+   *
+   * The card adds ~80 px of chrome (actions row, footnote, resizer, borders) on
+   * top of the textarea, so the textarea itself gets ~32 % of the pane: the
+   * whole card then lands near 45 %, which is the number that was measured to
+   * leave a readable transcript.
+   */
+  const composerCeiling = () => {
+    const paneH = paneRef.current?.clientHeight ?? window.innerHeight;
+    return Math.max(110, Math.min(240, Math.round(paneH * 0.32)));
+  };
 
   /** Content-driven growth, clamped between the drag floor and the ceiling. */
   const fitComposer = useCallback(() => {
@@ -422,37 +455,144 @@ export function AIPane({
    * Restore once, before anything else writes. `restoredRef` guards both
    * effects: without it the first save (of an empty transcript) would run
    * before the restore and wipe the stored history on every reload.
+   *
+   * The store owns migration (a v1 single transcript becomes the first
+   * conversation) and workspace scoping, so the same history is not shown in a
+   * different project.
    */
   const restoredRef = useRef(false);
+  const convIdRef = useRef<string | null>(null);
+  convIdRef.current = convId;
+
+  /** Tells App which conversation the change journal belongs to. */
+  const announceScope = useCallback((id: string) => {
+    window.dispatchEvent(new CustomEvent('spid3r:chat-scope', { detail: { id } }));
+  }, []);
+
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
-    const stored = loadStoredChat();
-    if (!stored) return;
-    if (stored.messages.length) setMessages(stored.messages);
-    if (stored.draft) setInput(stored.draft);
+    store.load();
+    const conv = store.ensure();
+    setConvos(store.list());
+    setConvId(conv.id);
+    setMessages(conv.messages);
+    if (conv.draft) setInput(conv.draft);
+    announceScope(conv.id);
+    // The workspace root scopes the store; /api/info is the only source for it.
+    void api
+      .info()
+      .then((info) => {
+        store.setWorkspace(info.workspace ?? null);
+        setConvos(store.list());
+      })
+      .catch(() => {
+        /* the bridge is down: the unscoped threads are still usable */
+      });
+    const offChange = store.onChange(() => setConvos(store.list()));
+    const offWarn = store.onWarning((w) => onToast(w.message, 'warning'));
+    return () => {
+      offChange();
+      offWarn();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Latest values, so the unmount flush does not capture a stale render. */
   const latestRef = useRef({ messages, input });
   latestRef.current = { messages, input };
 
+  /** Writes the active thread to the store now (switch, unmount, new chat). */
+  const flushConversation = useCallback(() => {
+    const id = convIdRef.current;
+    if (!id || !restoredRef.current) return;
+    store.setMessages(id, latestRef.current.messages, { touch: false });
+    store.setDraft(id, latestRef.current.input);
+  }, [store]);
+
   useEffect(() => {
-    if (!restoredRef.current) return;
+    if (!restoredRef.current || !convId) return;
+    // The bar must name the thread the moment the first question is asked;
+    // syncing the title inside the debounce below left it reading "New chat"
+    // until 700 ms after the answer settled. `syncTitle` is a no-op once the
+    // thread has a real (or user-chosen) name, so this is not a per-token cost.
+    store.syncTitle(convId, messages);
     // Debounced: a streaming reply updates `messages` per token, and serialising
     // the whole transcript on every token would cost more than the reply.
-    const timer = setTimeout(() => saveStoredChat(messages, input), 700);
+    const timer = setTimeout(() => {
+      store.setMessages(convId, messages, { touch: false });
+      store.setDraft(convId, input);
+    }, 700);
     return () => clearTimeout(timer);
-  }, [messages, input]);
+  }, [messages, input, convId, store]);
 
   // Toggling the pane unmounts it; without this flush, a reply sent less than
   // one debounce ago would be gone on remount.
   useEffect(
     () => () => {
-      if (restoredRef.current) saveStoredChat(latestRef.current.messages, latestRef.current.input);
+      flushConversation();
     },
-    []
+    [flushConversation]
   );
+
+  /** Loads a conversation into the pane, flushing the one being left. */
+  const openConversation = useCallback(
+    (id: string) => {
+      if (id === convIdRef.current) return;
+      flushConversation();
+      if (!store.switchTo(id)) return;
+      const conv = store.get(id);
+      if (!conv) return;
+      cancelRef.current?.();
+      cancelRef.current = null;
+      setBusy(false);
+      setMessages(conv.messages);
+      setInput(conv.draft);
+      setEditingIndex(null);
+      setConvId(conv.id);
+      announceScope(conv.id);
+      stickToBottomRef.current = true;
+      setPinned(true);
+    },
+    [announceScope, flushConversation, store]
+  );
+
+  /** Starts a fresh thread. The previous one stays in the list. */
+  const newConversation = useCallback(() => {
+    if (busy) return;
+    flushConversation();
+    const conv = store.create();
+    setMessages([]);
+    setInput('');
+    setEditingIndex(null);
+    setConvId(conv.id);
+    announceScope(conv.id);
+    setRenaming(false);
+  }, [announceScope, busy, flushConversation, store]);
+
+  const renameConversation = useCallback(() => {
+    const id = convIdRef.current;
+    if (!id) return;
+    if (store.rename(id, renameText)) setRenaming(false);
+  }, [renameText, store]);
+
+  const deleteConversation = useCallback(() => {
+    const id = convIdRef.current;
+    if (!id || busy) return;
+    const victim = store.get(id);
+    if (!victim) return;
+    const removed = store.remove(id);
+    if (!removed) return;
+    setDeleted(removed);
+    // Never lose a thread to a misclick: the bar offers Undo for 12 seconds.
+    window.setTimeout(() => setDeleted((cur) => (cur && cur.id === removed.id ? null : cur)), 12000);
+    const next = store.current();
+    setMessages(next?.messages ?? []);
+    setInput(next?.draft ?? '');
+    setEditingIndex(null);
+    setConvId(next?.id ?? null);
+    if (next) announceScope(next.id);
+  }, [announceScope, busy, store]);
 
   // Disable AI or unmount must cancel in-flight requests and clear busy state so
   // re-enabling AI never leaves the textarea permanently locked.
@@ -535,13 +675,23 @@ export function AIPane({
       return next;
     });
 
-  const begin = (label: string, meta?: string) => {
-    idRef.current += 1;
+  /** Monotonic id for a message, so React keys survive truncation. */
+  const uid = () => `m${Date.now().toString(36)}${(idRef.current += 1).toString(36)}`;
+
+  /**
+   * Appends a user turn plus the streaming assistant placeholder.
+   *
+   * `retry` is stored on the placeholder rather than only on the finished
+   * message: a reply the user stops (or one that fails mid-stream) had no
+   * replay descriptor, so Regenerate answered "no stored request" for exactly
+   * the turn a user most wants to ask again.
+   */
+  const begin = (label: string, meta?: string, retry?: ChatMessage['retry']) => {
     stickToBottomRef.current = true;
     setMessages((prev) => [
       ...prev,
-      { role: 'user', content: label },
-      { role: 'assistant', content: '', streaming: true, meta },
+      { id: uid(), role: 'user', content: label },
+      { id: uid(), role: 'assistant', content: '', streaming: true, meta, retry },
     ]);
     setBusy(true);
     if (state.ai.phase !== 'ready') {
@@ -730,7 +880,7 @@ export function AIPane({
 
   // ---------------------------------------------------------------- chat
 
-  const sendChat = (raw: string, baseOverride?: ChatMessage[]) => {
+  const sendChat = async (raw: string, baseOverride?: ChatMessage[]) => {
     if (!ai || !state.ai.enabled || busy) return;
     const text = raw.trim();
     if (!text) return;
@@ -744,31 +894,30 @@ export function AIPane({
     const base =
       baseOverride ?? (editingIndex === null ? messages : messages.slice(0, editingIndex));
     if (editingIndex !== null) {
+      /**
+       * Truncating the transcript used to leave the AI's file changes dangling:
+       * the turns that justified them were gone, but the edits stayed on disk
+       * and the journal kept pointing at them. Ask once, name the files, and
+       * revert by default — the user asked for a different answer, not for the
+       * consequences of the old one.
+       */
+      const changes = onListAiChanges();
+      if (changes.length) {
+        const files = changes.map((c) => c.path).slice(0, 6).join(', ');
+        const more = changes.length > 6 ? ` and ${changes.length - 6} more` : '';
+        const revert = window.confirm(
+          `This message is being replaced, so ${changes.length} applied AI change${changes.length === 1 ? '' : 's'} to ${files}${more} would be left behind.\n\nRevert them as well? (Cancel keeps the changes and still re-asks the question.)`
+        );
+        if (revert) {
+          for (const c of changes) await onRevertChange(c.path);
+        }
+      }
       setMessages(base);
       setEditingIndex(null);
     }
     // Build strictly alternating (user, assistant) history pairs from settled
     // turns so Jinja chat templates never reject mismatched roles.
-    const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
-    for (let i = 0; i + 1 < base.length; i++) {
-      const u = base[i];
-      const a = base[i + 1];
-      if (
-        u.role === 'user' &&
-        a.role === 'assistant' &&
-        !a.error &&
-        !a.streaming &&
-        !a.proposal &&
-        !a.agentProposals?.length &&
-        a.content.trim() &&
-        a.content.trim() !== 'Cancelled.' &&
-        !a.content.endsWith('[stopped]')
-      ) {
-        history.push({ role: 'user', content: u.content.slice(0, HISTORY_MSG_CHARS) });
-        history.push({ role: 'assistant', content: a.content.slice(0, HISTORY_MSG_CHARS) });
-        i += 1;
-      }
-    }
+    const history = historyPairs(base);
     // Sized for the 32 K window the bundled model now runs with. The old
     // 6×2,000 bound was chosen for an 8 K window and made the assistant forget
     // what was said two exchanges ago in any long review session; 12 messages
@@ -781,7 +930,7 @@ export function AIPane({
       state.tabs.map((t) => t.path)
     );
     const targetMsgIdx = base.length + 1;
-    begin(text);
+    begin(text, undefined, { kind: 'chat', prompt: text });
     // Ground the question in what the user is looking at: the selection when
     // there is one, otherwise the open buffer, plus the project index when the
     // toggle is on. Without this the chat answered from thin air while the
@@ -804,7 +953,16 @@ export function AIPane({
       {
         onToken: appendToken,
         onDone: (result) => {
-          const replyText = result.text.trim() || '(empty response)';
+          /**
+           * Never present a cut-off reply as a finished one. `incomplete` means
+           * the engine hit its ceiling and every continuation round was spent,
+           * so the text ends mid-thought; the marker is what turns a silent
+           * half-answer into something the user can act on (Continue).
+           */
+          const body = result.text.trim() || '(empty response)';
+          const replyText = result.incomplete
+            ? `${body}\n\n[incomplete — the reply hit the token limit]`
+            : body;
           const proposed = extractProposedActions(text, replyText, target?.path ?? state.activePath, knownPaths);
           const permissions: PermissionItem[] = proposed.map((act) => ({
             id: act.id,
@@ -966,7 +1124,11 @@ export function AIPane({
       : kind === 'generate'
         ? 'Generate code for this region'
         : 'Refactor this region';
-    begin(label, `${kind} · ${hasSelection ? 'selection' : regionEmpty ? 'empty file' : 'whole file'}`);
+    begin(
+      label,
+      `${kind} · ${hasSelection ? 'selection' : regionEmpty ? 'empty file' : 'whole file'}`,
+      { kind, prompt: instruction }
+    );
 
     const handlers = {
       onToken: appendToken,
@@ -1022,7 +1184,7 @@ export function AIPane({
     }
     setInput('');
     const target = onGetTarget();
-    begin(text, 'agent · multi-file');
+    begin(text, 'agent · multi-file', { kind: 'agent', prompt: text });
     cancelRef.current = ai.agent(
       { instruction: text, text: target?.text, path: target?.path },
       {
@@ -1085,7 +1247,7 @@ export function AIPane({
       return;
     }
     if (question?.trim()) setInput('');
-    begin(question?.trim() || 'Explain this code', 'explain');
+    begin(question?.trim() || 'Explain this code', 'explain', { kind: 'explain', prompt: question ?? '' });
     cancelRef.current = ai.explain(
       {
         question,
@@ -1125,7 +1287,13 @@ export function AIPane({
       onToast('No diagnostics to explain. Save the file (Ctrl+S) to run the compiler check.', 'info');
       return;
     }
-    begin(`Explain: ${String(diagnostics[0].message ?? 'this problem')}`, 'diagnose');
+    begin(`Explain: ${String(diagnostics[0].message ?? 'this problem')}`, 'diagnose', {
+      kind: 'diagnose',
+      prompt: '',
+      diagnostics,
+      path,
+      text,
+    });
     cancelRef.current = ai.diagnose(
       { diagnostics, path, text, project: state.ai.projectContext },
       {
@@ -1261,7 +1429,9 @@ export function AIPane({
 
   const revertProposal = async (index: number, path: string) => {
     const ok = await onRevertChange(path || activePath || '');
-    if (ok) setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'undone' } : m)));
+    // `reverted`, not `undone`: a revert clears the journal entry in both
+    // directions, so the card must not offer a Redo that cannot work.
+    if (ok) setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, proposalStatus: 'reverted' } : m)));
   };
 
   const undoAgentProposal = async (index: number, p: AgentProposal) => {
@@ -1279,7 +1449,9 @@ export function AIPane({
     if (!ok) return;
     setMessages((prev) =>
       prev.map((m, i) =>
-        i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: 'undone' as ProposalStatus } } : m
+        i === index
+          ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: 'reverted' as ProposalStatus } }
+          : m
       )
     );
   };
@@ -1375,7 +1547,9 @@ export function AIPane({
    *
    * Discarding a half-finished answer is the wrong default: the useful part is
    * usually in the part that already arrived. `[stopped]` marks it so the turn
-   * is not mistaken for a complete one — and so history replay skips it.
+   * is not mistaken for a complete one — and so history replay skips it. The
+   * `retry` descriptor survives, because a stopped turn is exactly the one a
+   * user wants to ask again or to continue.
    */
   const stopGeneration = () => {
     cancelRef.current?.();
@@ -1396,6 +1570,95 @@ export function AIPane({
   };
 
   stopRef.current = stopGeneration;
+
+  /**
+   * Continues a reply that was stopped, or that hit the model's ceiling.
+   *
+   * The old surface had no manual continue at all: only the server's automatic
+   * resumption when `finish_reason` was `length`. A user who pressed Stop got a
+   * half answer with no way to finish it short of retyping the question.
+   *
+   * The continuation appends to the SAME message — a second bubble for "the
+   * rest of the same answer" is how a transcript stops being readable — and it
+   * replays the settled turns plus the partial answer so the model continues
+   * rather than restarts.
+   */
+  const continueReply = (index: number) => {
+    if (!ai || !state.ai.enabled || busy) return;
+    const msg = messages[index];
+    if (!msg || msg.role !== 'assistant') return;
+    const partial = msg.content.replace(/\n*\[stopped\]$/, '').trimEnd();
+    if (!partial) {
+      onToast('There is nothing to continue — this reply is empty.', 'info');
+      return;
+    }
+    const history = historyPairs(messages.slice(0, index));
+    const prompt = msg.retry?.prompt ?? '';
+    const question = prompt || 'Continue.';
+    setMessages((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, streaming: true, error: false, content: partial } : m))
+    );
+    setBusy(true);
+    stickToBottomRef.current = true;
+    cancelRef.current = ai.chat(
+      {
+        message: 'Continue from exactly where you stopped.',
+        messages: [
+          ...history,
+          { role: 'user', content: clipForReplay(question) },
+          { role: 'assistant', content: clipForReplay(partial) },
+          {
+            role: 'user',
+            content:
+              'Continue the answer above from exactly where it stopped. Do not repeat what you already wrote, do not add a preamble, and if you were inside a code block resume from the exact line — do not reopen the fence with a new header.',
+          },
+        ],
+        path: onGetTarget()?.path,
+        project: state.ai.projectContext,
+      },
+      {
+        onToken: (delta) =>
+          setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, content: m.content + delta } : m))),
+        onDone: (result) => {
+          setMessages((prev) =>
+            prev.map((m, i) => {
+              if (i !== index) return m;
+              const full = m.content;
+              // A continuation that completes a code block must offer the same
+              // approval path as a normal reply — otherwise the user finishes a
+              // long answer and finds no way to apply it.
+              const proposed = extractProposedActions(question, full, onGetTarget()?.path ?? state.activePath, collectKnownPaths(state.tree, state.tabs.map((t) => t.path)));
+              const permissions: PermissionItem[] = proposed.map((act) => ({
+                id: act.id,
+                action: act,
+                editablePath: act.kind === 'write_file' ? act.path : undefined,
+                status: 'pending',
+              }));
+              return {
+                ...m,
+                streaming: false,
+                permissions: permissions.length ? permissions : m.permissions,
+                meta: [m.meta, result.genTokPerSec ? `${result.genTokPerSec} tok/s` : '']
+                  .filter(Boolean)
+                  .join(' · '),
+              };
+            })
+          );
+          settle();
+        },
+        onError: (message) => {
+          setMessages((prev) =>
+            prev.map((m, i) => (i === index ? { ...m, streaming: false, content: `${m.content}\n\n${message}`, error: true } : m))
+          );
+          settle();
+        },
+        onCancelled: () => {
+          setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, streaming: false } : m)));
+          settle();
+        },
+      }
+    ).cancel;
+  };
 
   const chatModel = models.find((m) => m.task === 'chat');
   const codeModel = models.find((m) => m.task === 'completion');
@@ -1514,7 +1777,7 @@ export function AIPane({
   };
 
   return (
-    <div className="aipane">
+    <div className="aipane" ref={paneRef}>
       <div className="aipane__header">
         <IconSparkle size={14} />
         <span className="aipane__title">CHAT</span>
@@ -1573,18 +1836,10 @@ export function AIPane({
         </button>
         <button
           className="iconbtn"
-          disabled={busy || messages.length === 0}
-          onClick={() => {
-            setMessages([]);
-            setEditingIndex(null);
-            setInput('');
-            try {
-              window.localStorage.removeItem(CHAT_STORE_KEY);
-            } catch {
-              /* storage disabled — nothing to clear */
-            }
-          }}
-          title="New chat — clear history"
+          disabled={busy}
+          onClick={newConversation}
+          title="New chat — starts a new conversation and keeps this one in the list"
+          data-testid="chat-new"
         >
           <IconPlus size={14} />
         </button>
@@ -1596,6 +1851,88 @@ export function AIPane({
           <IconCircleOff size={14} />
         </button>
       </div>
+
+      {/**
+       * Conversation bar — the VS Code Copilot "chat history" affordance the
+       * pane never had. A native <select> rather than a custom popup: it is
+       * keyboard-navigable, screen-reader correct, and cannot get stuck behind
+       * the pane's stacking contexts.
+       */}
+      {state.ai.enabled && (
+        <div className="aipane__convos" data-testid="chat-convos">
+          {renaming ? (
+            <input
+              className="aipane__convos-rename"
+              value={renameText}
+              autoFocus
+              onChange={(e) => setRenameText(e.target.value)}
+              onBlur={renameConversation}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  renameConversation();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setRenaming(false);
+                }
+              }}
+              aria-label="Conversation name"
+            />
+          ) : (
+            <select
+              className="aipane__convos-select"
+              value={convId ?? ''}
+              onChange={(e) => openConversation(e.target.value)}
+              title="Switch conversation — every thread is kept"
+              aria-label="Conversation"
+              data-testid="chat-convo-select"
+            >
+              {convos.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}
+                  {c.messages.length ? ` (${Math.ceil(c.messages.length / 2)})` : ''}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            className="iconbtn iconbtn--sm"
+            onClick={() => {
+              setRenameText(store.get(convId)?.title ?? '');
+              setRenaming(true);
+            }}
+            title="Rename this conversation"
+            aria-label="Rename conversation"
+          >
+            <IconPencil size={12} />
+          </button>
+          <button
+            className="iconbtn iconbtn--sm"
+            disabled={busy}
+            onClick={deleteConversation}
+            title="Delete this conversation (undoable for a few seconds)"
+            aria-label="Delete conversation"
+          >
+            <IconTrash size={12} />
+          </button>
+          {deleted && (
+            <button
+              className="mini"
+              onClick={() => {
+                store.restore(deleted);
+                setConvId(deleted.id);
+                setMessages(deleted.messages);
+                setInput(deleted.draft);
+                announceScope(deleted.id);
+                setDeleted(null);
+              }}
+              title="Put the deleted conversation back"
+            >
+              Undo delete
+            </button>
+          )}
+        </div>
+      )}
 
       {/**
        * A failed engine, explained. The old surface put the raw message in the
@@ -1660,7 +1997,9 @@ export function AIPane({
               </div>
             )}
             {messages.map((m, i) => {
-              const code = extractCode(m.content);
+              // Only run the fence regex when there is a fence to find. This
+              // was a per-message, per-token regex over the whole transcript.
+              const code = m.content.includes('```') ? extractCode(m.content) : null;
               // The prompt names the file more reliably than the reply does;
               // a *different* .matrix file means "create", not "splice into
               // whatever buffer happens to be open".
@@ -1668,7 +2007,7 @@ export function AIPane({
               const named = code ? suggestNewFile(promptText, m.content, activePath) : null;
               const asNewFile = Boolean(named && named !== activePath);
               return (
-              <div key={i} className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}>
+              <div key={m.id} className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}>
                 {/* VS Code Copilot Chat anatomy: an avatar + role row above each
                     message, "You" and "Copilot" alike. The stream status lives
                     in this row too — "Thinking…" below wasted a whole line. */}
@@ -1898,31 +2237,50 @@ export function AIPane({
                         Regenerate
                       </button>
                     )}
+                    {/*
+                      Continue appears on exactly the answers that need it: a
+                      reply the user stopped, or one the engine cut off at its
+                      ceiling. The old surface had no way to finish either
+                      without retyping the question.
+                    */}
+                    {!m.error && (m.content.endsWith('[stopped]') || m.content.includes('[incomplete') || m.content.includes('began repeating itself')) && (
+                      <button
+                        className="mini"
+                        disabled={busy}
+                        onClick={() => continueReply(i)}
+                        title="Keep generating this answer from where it stopped"
+                      >
+                        Continue
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
               );
             })}
+            {/*
+              Sticky, not absolutely positioned: the old chip used
+              `bottom: 118px` against the pane, so a composer that grew past
+              118 px (a pasted 5000-char draft) clipped it. As the last child of
+              the scroll container it sits at the bottom of the visible
+              transcript no matter how tall the composer gets.
+            */}
+            {!pinned && (
+              <button
+                className="aipane__jump"
+                onClick={() => {
+                  const el = listRef.current;
+                  if (!el) return;
+                  el.scrollTop = el.scrollHeight;
+                  stickToBottomRef.current = true;
+                  setPinned(true);
+                }}
+                title="Jump to the newest message"
+              >
+                ↓ Latest
+              </button>
+            )}
           </div>
-
-          {/* New replies can arrive below the fold while the user is reading
-              back through the thread. This is the one-click way back, and it
-              disappears the moment the view is at the bottom again. */}
-          {!pinned && (
-            <button
-              className="aipane__jump"
-              onClick={() => {
-                const el = listRef.current;
-                if (!el) return;
-                el.scrollTop = el.scrollHeight;
-                stickToBottomRef.current = true;
-                setPinned(true);
-              }}
-              title="Jump to the newest message"
-            >
-              ↓ Latest
-            </button>
-          )}
 
           <div className="aipane__composer">
             {/* Editing an earlier turn: say so, and make it cancellable. A send
@@ -1958,9 +2316,11 @@ export function AIPane({
               <textarea
                 ref={taRef}
                 value={input}
-                placeholder={busy ? 'Generating…' : 'Ask about Spid3r, or describe a change…'}
+                placeholder={busy ? 'Generating… (you can draft the next message)' : 'Ask about Spid3r, or describe a change…'}
                 title="Enter to send · Shift+Enter for a new line · drag the top edge to make this box bigger"
-                disabled={busy}
+                // Deliberately NOT disabled while a reply streams: drafting the
+                // next message during generation is normal in every chat UI,
+                // and the send button already guards on `busy`.
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -2247,7 +2607,15 @@ function PermissionCard({
   );
 }
 
-function FormattedReply({
+/**
+ * Renders one assistant reply as structured segments.
+ *
+ * `memo` is load-bearing, not cosmetic: during a stream every token replaces
+ * the messages array, so without it every earlier reply in the transcript
+ * re-runs `parseChatSegments` + `tokenizeCode` on every token. Measured as the
+ * main source of typing jank in a long thread.
+ */
+const FormattedReply = memo(function FormattedReply({
   content,
   streaming,
   error,
@@ -2333,4 +2701,4 @@ function FormattedReply({
       })}
     </>
   );
-}
+});

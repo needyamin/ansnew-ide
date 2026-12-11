@@ -26,7 +26,7 @@ import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf,
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
 import { CONTINUE_INSTRUCTION } from './prompts.js';
-import { CONTINUATION_TAIL_CHARS, OVERLAP_CHARS, tailOf, mergeContinuation, sealFence } from './continuation.js';
+import { CONTINUATION_TAIL_CHARS, OVERLAP_CHARS, tailOf, mergeContinuation, sealFence, cutLoop } from './continuation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -1179,23 +1179,41 @@ export class AiRuntime {
         // failure is named instead of timed out.
         let res;
         if (remote) {
+          /**
+           * ONE controller for the whole attempt, not just the connect.
+           *
+           * The old code aborted a *separate* connect controller and detached
+           * the relay from `ac.signal` as soon as the headers arrived. From
+           * that point on `cancel()` had no effect on the fetch at all: the
+           * reader kept draining a stream the user had already stopped, so a
+           * Stop on a custom endpoint billed the remaining tokens and held the
+           * engine busy until the model finished on its own. The relay now
+           * stays attached for the life of the request; only the timer is
+           * scoped to the connect phase, and `timedOut` keeps the two failure
+           * messages distinct.
+           */
           const connect = new AbortController();
+          let timedOut = false;
           const relay = () => connect.abort();
           ac.signal.addEventListener('abort', relay, { once: true });
-          const timer = setTimeout(() => connect.abort(), REMOTE_CONNECT_MS);
+          const timer = setTimeout(() => {
+            timedOut = true;
+            connect.abort();
+          }, REMOTE_CONNECT_MS);
           try {
             res = await fetch(url, { method: 'POST', signal: connect.signal, headers, body: JSON.stringify(body) });
           } catch (err) {
             if (ac.signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
             const host = hostOf(this.remote.baseUrl);
             throw new Error(
-              err?.name === 'AbortError'
+              timedOut || err?.name === 'AbortError'
                 ? `${host} did not answer within ${Math.round(REMOTE_CONNECT_MS / 1000)} s`
                 : `cannot reach ${host} (${err?.cause?.code || err?.cause?.message || err.message})`
             );
           } finally {
+            // The timer, not the relay: `ac.abort()` must still reach the
+            // streaming body after this point.
             clearTimeout(timer);
-            ac.signal.removeEventListener('abort', relay);
           }
         } else {
           res = await fetch(url, { method: 'POST', signal: ac.signal, headers, body: JSON.stringify(body) });
@@ -1248,6 +1266,14 @@ export class AiRuntime {
         /** Round 0 streams straight through; later rounds buffer their head. */
         let headFlushed = round === 0;
         for (;;) {
+          // Cancellation must not depend on the transport honouring the abort:
+          // a proxy that holds the connection open would otherwise keep this
+          // loop draining until the model finished on its own, which is exactly
+          // the "Stop did nothing" behaviour a paid endpoint makes expensive.
+          if (ac.signal.aborted) {
+            if (typeof reader.cancel === 'function') await reader.cancel().catch(() => {});
+            throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+          }
           const { done, value } = await reader.read();
           if (done) break;
           buf += decoder.decode(value, { stream: true });
@@ -1322,6 +1348,26 @@ export class AiRuntime {
       // an honest verdict instead of "no code found".
       text = sealFence(text);
 
+      /**
+       * A small model that loses the thread repeats itself until the budget
+       * runs out. The request still succeeds — HTTP 200, tokens streamed, a
+       * `done` frame — so without this the pane presented a stutter as a
+       * finished answer. Cutting at the first repeat keeps the useful prefix
+       * and marks the cut so the user (and the caller) can see it.
+       */
+      const loop = cutLoop(text);
+      if (loop.cut) {
+        text = loop.text;
+        this.onLog(
+          `[ai] generate ${requestId} repeated itself (cycle ${loop.removedChars} chars) — cut at the first repetition`
+        );
+      }
+
+      // `length` at the end of the loop means the answer is still incomplete:
+      // the continuations ran out, or the budget was reached. Callers must not
+      // present that as a complete reply.
+      const incomplete = finishReason === 'length';
+
       const totalMs = Math.round(performance.now() - t0);
       const genTokens = completionTokens || pieces;
       this.lastPerf = {
@@ -1345,7 +1391,7 @@ export class AiRuntime {
       const genMs = totalMs - (ttfb ?? totalMs);
       const genTokPerSec = genMs > 0 ? Math.round((genTokens / (genMs / 1000)) * 10) / 10 : null;
       this.lastPerf = { ...this.lastPerf, genTokens, genTokPerSec };
-      return { text, ttfbMs: this.lastPerf.ttfbMs, totalMs, genTokens, genTokPerSec, finishReason, continuations };
+      return { text, ttfbMs: this.lastPerf.ttfbMs, totalMs, genTokens, genTokPerSec, finishReason, continuations, incomplete, loopCut: loop.cut };
     } catch (err) {
       // Surface why a request never answered — a silent hang is the worst
       // failure mode this pane has had, and it is invisible in the log alone.

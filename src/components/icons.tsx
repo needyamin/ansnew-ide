@@ -251,6 +251,24 @@ export const IconUser = ({ size = 13 }: Props) => (
   </svg>
 );
 
+/** Pencil — rename a conversation in place. */
+export const IconPencil = ({ size = 12 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M11.2 2.6 13.4 4.8 5.6 12.6 2.8 13.2l.6-2.8z" />
+    <path d="M9.8 4 12 6.2" />
+  </svg>
+);
+
+/** Trash — delete a conversation (undoable). */
+export const IconTrash = ({ size = 12 }: Props) => (
+  <svg {...base(size)}>
+    <path d="M3.2 4.4h9.6" />
+    <path d="M6.4 4.4V3.2h3.2v1.2" />
+    <path d="M4.6 4.4l.6 8.4h5.6l.6-8.4" />
+    <path d="M6.8 6.8v3.6M9.2 6.8v3.6" />
+  </svg>
+);
+
 export const IconBigLogo = ({ size = 68 }: Props) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <path
