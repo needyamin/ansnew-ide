@@ -1,6 +1,6 @@
 /**
- * Prompt-variant matrix: which system-prompt clause makes Gemma reply with a
- * ```matrix fence instead of prose? One server, several questions.
+ * Prompt-variant matrix: which system-prompt clause makes the local model reply
+ * with a ```matrix fence instead of prose? One server, several questions.
  */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -10,7 +10,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const BIN = path.join(ROOT, 'vendor/llama/llama-server.exe');
 const MODELS = path.join(process.env.LOCALAPPDATA || '', 'Spid3rIDE', 'models');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/manifests/models.json'), 'utf8'));
-const entry = manifest.models.find((m) => m.id.includes('gemma'));
+const entry = manifest.models.find((m) => m.id.includes('qwen'));
 const model = path.join(MODELS, entry.file);
 
 const port = 8298;

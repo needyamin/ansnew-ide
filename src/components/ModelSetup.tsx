@@ -8,7 +8,7 @@ import { AiClient, type AiModelInfo, type DownloadProgress } from '../lib/ai';
  * This is the only place a model enters the machine, and it says out loud what
  * the plan requires:
  *   - the size before the transfer starts (§4),
- *   - the licence per model, including the Gemma redistribution gate (§4/R5),
+ *   - the licence per model, and a gate on redistribution when it is unclear (§4/R5),
  *   - progress that resumes rather than restarts (§4),
  *   - the SHA-256 verdict, and a refusal to install a file that fails it (§13).
  *
@@ -23,6 +23,8 @@ interface Props {
   autoStartId?: string | null;
   onClose: () => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
+  /** Opens the custom-endpoint manager. Kept separate on purpose — see below. */
+  onOpenProviders: () => void;
 }
 
 const mb = (n?: number) => (n ? `${(n / 1e6).toFixed(0)} MB` : '—');
@@ -41,20 +43,15 @@ const fmtEta = (sec: number) => {
 /** Licence text, verbatim from the manifest's own values. */
 function licenceNote(model: AiModelInfo): { short: string; detail: string; gated: boolean } {
   const licence = (model.license || '').toLowerCase();
-  if (licence.includes('gemma')) {
-    return {
-      short: 'Gemma Terms',
-      detail: 'Download only — redistribution requires the Gemma Terms compliance work (plan §4). Not bundled.',
-      gated: true,
-    };
-  }
   if (licence.includes('apache')) {
     return { short: 'Apache-2.0', detail: 'Permissive — may be redistributed with the licence text.', gated: false };
   }
+  // Anything unrecognised is treated as redistribution-gated: the conservative
+  // reading is the only safe one when the terms have not been read.
   return { short: model.license || 'unknown', detail: 'Check the licence before redistributing.', gated: true };
 }
 
-export function ModelSetup({ ai, autoStartId, onClose, onToast }: Props) {
+export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders }: Props) {
   const [models, setModels] = useState<AiModelInfo[]>([]);
   const [dir, setDir] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -291,7 +288,7 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast }: Props) {
                           className="mini"
                           style={{ color: 'var(--error)' }}
                           onClick={() => removeModel(m)}
-                          title="Second click deletes the weights permanently (also frees any .part and the colibri import directory)"
+                          title="Second click deletes the weights permanently (also frees any .part from an interrupted download)"
                         >
                           confirm delete
                         </button>
@@ -323,6 +320,17 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast }: Props) {
           {!models.length && !error && (
             <div className="empty">{loading ? 'loading the model manifest…' : 'No models in the manifest — is the bridge running?'}</div>
           )}
+
+          {/* A custom endpoint is a different promise from the one this modal
+              makes ("nothing leaves this machine"), so it lives in its own
+              surface. This line is the only pointer needed. */}
+          <div className="provider-note">
+            Have your own API? Chat and Explain can run on any OpenAI-compatible endpoint —{' '}
+            <button className="linkbtn" onClick={onOpenProviders}>
+              add it under AI providers
+            </button>
+            . Generate and inline completion still need local weights.
+          </div>
         </div>
 
         <div className="modal__foot">

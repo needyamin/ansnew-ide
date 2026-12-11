@@ -53,6 +53,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, MODELS_DIR } from './models.js';
+import {
+  listProviders,
+  publicProviders,
+  providerForId,
+  saveProvider,
+  deleteProvider,
+  probeProvider,
+  remoteModelInfo,
+  isCustomModelId,
+  normalizeBaseUrl,
+} from './providers.js';
 import { hardwareInfo } from './hardware.js';
 import {
   buildAgentMessages,
@@ -144,9 +155,23 @@ const ACKED_TYPES = new Set([
   'download',
   'verify',
   'selectModel',
+  'providerTest',
 ]);
 
 let validateCounter = 0;
+
+/**
+ * One inventory: local manifest models plus the user's custom endpoints.
+ *
+ * Remote entries are synthesized into the same `AiModelInfo` shape as a
+ * manifest model, so the composer picker, the status frame and the model
+ * manager all list them with no special case. `backend: 'remote'` is the only
+ * thing that tells them apart — and the only thing that should.
+ */
+export async function listAllModels() {
+  const local = await listModels();
+  return [...local, ...listProviders().map(remoteModelInfo)];
+}
 
 /**
  * @param {import('./runtime.js').AiRuntime} runtime
@@ -386,7 +411,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       maxTokens: Number(cfg.maxTokensCode),
       temperature: 0,
       continueOnLength: true,
-      maxContinuations: 2,
+      // A repair that runs out of room produces an unapplicable patch, so this
+      // path follows the same continuation budget as the task it is fixing
+      // instead of its own smaller cap.
+      maxContinuations: Number(cfg.maxContinuations),
       continuationBudgetChars: Number(cfg.continuationBudgetChars),
     });
     const fixed = applyPatch(candidate, extractEditText(result.text) ?? '', { mode: 'locate' });
@@ -585,7 +613,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
     switch (msg.type) {
       case 'status': {
-        send({ type: 'status', status: runtime.status(), models: await listModels(), hardware: hardwareInfo() });
+        send({ type: 'status', status: runtime.status(), models: await listAllModels(), hardware: hardwareInfo() });
         return;
       }
 
@@ -616,28 +644,52 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
        * switch.
        */
       case 'selectModel': {
+        /**
+         * `msg.id` is the request id the client is waiting on; the model id
+         * lives in `msg.modelId`. Sending the error frame without it left the
+         * caller unmatched, so a refused switch looked like a dead bridge and
+         * surfaced 90 s later as a watchdog timeout — measured on a 401
+         * endpoint, and true of every "model not downloaded" refusal before it.
+         */
+        const requestId = String(msg.id ?? '');
         try {
           const id = String(msg.modelId ?? '').trim();
           if (id) {
-            const models = await listModels();
+            const models = await listAllModels();
             const info = models.find((m) => m.id === id && m.tasks.includes('chat'));
-            if (!info) throw new Error(`unknown chat model: ${id}`);
-            if (!info.usable) {
+            if (!info) {
               throw new Error(
-                info.backend === 'colibri'
-                  ? `${id} is not usable yet — download the weights (they are imported after download) first`
-                  : `${id} is not downloaded yet`
+                isCustomModelId(id)
+                  ? `that custom endpoint no longer exists (${id}) — add it again under AI providers`
+                  : `unknown chat model: ${id}`
               );
+            }
+            if (!info.usable) {
+              throw new Error(`${id} is not downloaded yet`);
             }
           }
           if (runtime.status().activeRequests > 0) {
             throw new Error('a request is still running — wait for it or press Stop before switching models');
           }
+          /**
+           * A switch that cannot come up must not strand the user: without the
+           * rollback, a wrong key or a typo'd URL leaves `chatModelId` pointing
+           * at an endpoint that fails on every message, and the model that
+           * worked is no longer remembered. Fail loudly, then put the old
+           * choice back — the next message restarts it.
+           */
+          const previous = getConfig().chatModelId ?? null;
           setConfigOverride({ chatModelId: id || null });
-          await runtime.ensureStarted('chat');
-          send({ type: 'status', status: runtime.status(), models: await listModels(), hardware: hardwareInfo() });
+          try {
+            await runtime.ensureStarted('chat');
+          } catch (err) {
+            setConfigOverride({ chatModelId: previous });
+            await runtime.stop();
+            throw err;
+          }
+          send({ type: 'status', status: runtime.status(), models: await listAllModels(), hardware: hardwareInfo() });
         } catch (err) {
-          send({ type: 'error', message: err.message });
+          send({ type: 'error', id: requestId, message: err.message });
         }
         return;
       }
@@ -744,16 +796,20 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             project,
             modules,
           });
-          // Where the grounding block rides depends on the model family.
-          // Measured on ternary-bonsai (ChatML), with the pane's real context
-          // block: in the system message, a conversation with history answered
-          // a question about the open buffer from thin air 3/3 times; the same
-          // block placed at the head of the newest user turn answered
+          // Where the grounding block rides depends on the chat template.
+          // Measured with the pane's real context block: on a ChatML model, a
+          // conversation with history answered a question about the open buffer
+          // from thin air 3/3 times when the block sat in the system message;
+          // the same block at the head of the newest user turn answered
           // correctly 3/3. The block leads, the question follows — question-
           // first made the model latch onto the question's words instead.
-          // Gemma (verified path) keeps the block in the system message, where
-          // its prefix cache benefits from the byte-stable preamble.
-          const chatml = runtime.status().model?.chatTemplate === 'chatml';
+          // Templates we can trust keep the block in the system message, where
+          // the byte-stable preamble is what the prefix cache reuses.
+          // A custom endpoint gets the user-turn placement too: it is a
+          // third-party server whose chat template we cannot inspect, and the
+          // context-first layout is the one that survived measurement.
+          const runtimeStatus = runtime.status();
+          const chatml = runtimeStatus.model?.chatTemplate === 'chatml' || runtimeStatus.backend === 'remote';
           const system = chatSystemPreamble();
           const contextPrefix = context && chatml ? `${context}\n\n` : '';
           const systemWithGrounding = !chatml && context ? `${system}\n\n${context}` : system;
@@ -1094,7 +1150,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
       case 'models': {
         try {
-          send({ type: 'models', models: await listModels(), dir: MODELS_DIR });
+          send({ type: 'models', models: await listAllModels(), dir: MODELS_DIR, providers: publicProviders() });
         } catch (err) {
           send({ type: 'error', message: err.message });
         }
@@ -1126,7 +1182,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         downloadingModels.add(modelId);
         try {
           const result = await downloadModel(modelId, onProgress, { signal: ac.signal });
-          send({ type: 'done', id, modelId, ...result, models: await listModels() });
+          send({ type: 'done', id, modelId, ...result, models: await listAllModels() });
         } catch (err) {
           if (err.name === 'AbortError') send({ type: 'cancelled', id, modelId });
           else send({ type: 'error', id, modelId, message: err.message });
@@ -1158,7 +1214,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
             throw new Error(`${modelId} is currently loaded — switch to another model first, then delete`);
           }
           const deleted = await deleteModel(modelId);
-          send({ type: 'done', id, modelId, deleted, models: await listModels() });
+          send({ type: 'done', id, modelId, deleted, models: await listAllModels() });
         } catch (err) {
           send({ type: 'error', id, modelId, message: err.message });
         }
@@ -1170,9 +1226,78 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
         const modelId = String(msg.modelId ?? '');
         try {
           const result = await verifyModel(modelId);
-          send({ type: 'done', id, modelId, verify: result, models: await listModels() });
+          send({ type: 'done', id, modelId, verify: result, models: await listAllModels() });
         } catch (err) {
           send({ type: 'error', id, modelId, message: err.message });
+        }
+        return;
+      }
+
+      // ------------------------------------------- custom endpoints (remote)
+
+      /**
+       * Save is deliberately allowed to succeed without a reachable endpoint:
+       * a user on a flaky network must not lose the URL they just typed, and
+       * the next switch or Test will report the truth. `providerTest` is the
+       * only verb that talks to the endpoint from this surface.
+       */
+      case 'providerSave': {
+        const id = String(msg.id ?? '');
+        try {
+          const provider = saveProvider({
+            id: msg.providerId ?? undefined,
+            label: msg.label,
+            baseUrl: msg.baseUrl,
+            // undefined = unchanged, '' = cleared. The form never echoes the
+            // stored key, so an untouched field must not wipe it.
+            apiKey: typeof msg.apiKey === 'string' ? msg.apiKey : undefined,
+            model: msg.model,
+            contextTokens: msg.contextTokens,
+          });
+          send({ type: 'done', id, provider, providers: publicProviders(), models: await listAllModels() });
+        } catch (err) {
+          send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      /**
+       * Deleting an endpoint that is currently the resident chat engine leaves
+       * nothing to talk to, so the runtime is stopped and the chat preference
+       * cleared — otherwise every later message would fail with "endpoint gone"
+       * instead of falling back to a local model.
+       */
+      case 'providerDelete': {
+        const id = String(msg.id ?? '');
+        try {
+          const wasResident = runtime.status().endpoint?.id === String(msg.providerId ?? '');
+          const provider = deleteProvider(msg.providerId);
+          if (wasResident) await runtime.stop();
+          if (getConfig().chatModelId === provider.id) setConfigOverride({ chatModelId: null });
+          send({ type: 'done', id, provider, providers: publicProviders(), models: await listAllModels() });
+        } catch (err) {
+          send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      /**
+       * Checks a draft (values still in the form) or a saved endpoint. The URL
+       * is normalized through the same function Save uses, so Test can never
+       * pass on a URL Save would reject.
+       */
+      case 'providerTest': {
+        const id = String(msg.id ?? '');
+        try {
+          const stored = msg.providerId ? providerForId(String(msg.providerId)) : null;
+          const baseUrl = normalizeBaseUrl(msg.baseUrl ?? stored?.baseUrl);
+          const model = String(msg.model ?? stored?.model ?? '').trim();
+          if (!model) throw new Error('model id is required — it is the name your endpoint expects');
+          const apiKey = typeof msg.apiKey === 'string' ? msg.apiKey : (stored?.apiKey ?? '');
+          const probe = await probeProvider({ baseUrl, model, apiKey, label: stored?.label ?? 'draft' }, { timeoutMs: 20000 });
+          send({ type: 'done', id, probe });
+        } catch (err) {
+          send({ type: 'error', id, message: err.message });
         }
         return;
       }
@@ -1494,7 +1619,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
 /**
  * Normalises client-supplied chat history so roles strictly alternate
- * user → assistant → user → … (required by Gemma/Jinja chat templates).
+ * user → assistant → user → … (required by Jinja chat templates).
  */
 export function sanitizeChatMessages(supplied) {
   const out = [];
@@ -1516,7 +1641,7 @@ export function sanitizeChatMessages(supplied) {
 
 /** Convenience for the REST surface. */
 export async function aiSummary() {
-  return { models: await listModels(), dir: MODELS_DIR, hardware: hardwareInfo() };
+  return { models: await listAllModels(), dir: MODELS_DIR, hardware: hardwareInfo(), providers: publicProviders() };
 }
 
 // modelForTask is used indirectly through runtime.ensureStarted; keeping the

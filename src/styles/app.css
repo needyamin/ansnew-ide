@@ -2065,6 +2065,173 @@ kbd {
   cursor: default;
 }
 
+/* ------------------------------------------- custom endpoints (BYO API) */
+
+.modal--providers {
+  width: 640px;
+}
+
+/* Marks the endpoint the chat pane is actually talking to. Accent, not a
+   warning colour: it is a state, not a problem. */
+.model-row__badge--active {
+  color: var(--accent);
+  border-color: var(--accent-muted);
+  background: var(--accent-muted);
+}
+
+.provider-form {
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.provider-form__title {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+
+.provider-form__grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 10px;
+}
+
+.provider-form__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.provider-form__field--wide {
+  grid-column: 1 / -1;
+}
+
+.provider-form__field > span {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--fg-tertiary);
+}
+
+.provider-form__field input {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+  color: var(--fg-primary);
+  background: var(--bg-app);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  outline: none;
+}
+
+.provider-form__field input:focus {
+  border-color: var(--focus-ring);
+}
+
+.provider-form__field input::placeholder {
+  color: var(--fg-disabled);
+}
+
+.provider-form__hint {
+  font-size: 10.5px;
+  color: var(--fg-tertiary);
+  line-height: 1.5;
+}
+
+.provider-form__hint code {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-secondary);
+}
+
+.provider-form__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.provider-form__actions .mini {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+  font-size: 10.5px;
+  padding: 4px 12px;
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.provider-form__actions .mini:hover:not(:disabled) {
+  color: var(--fg-primary);
+  border-color: var(--fg-tertiary);
+}
+
+.provider-form__actions .mini:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.provider-form__actions .mini--primary {
+  color: var(--accent-fg);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.provider-form__actions .mini--primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--accent-fg);
+}
+
+.provider-form__verdict {
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 6px 8px;
+  border-radius: 3px;
+  border: 1px solid var(--border);
+  color: var(--fg-secondary);
+}
+
+.provider-form__verdict--ok {
+  color: var(--success);
+  border-color: var(--success);
+  background: var(--success-bg);
+}
+
+.provider-form__verdict--bad {
+  color: var(--error);
+  border-color: var(--error);
+  background: var(--error-bg);
+}
+
+.linkbtn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.provider-note {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 5px;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--fg-tertiary);
+}
+
 .progress {
   position: relative;
   margin-top: 8px;
@@ -2249,6 +2416,9 @@ kbd {
   font-size: 10px;
   padding: 2px 8px;
   border-radius: 3px;
+  /* Buttons keep their size; the phase label beside them is the part that
+     ellipsizes when the sidebar is narrow. */
+  flex-shrink: 0;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -2303,6 +2473,12 @@ kbd {
   font-size: 10px;
   color: var(--fg-tertiary);
   text-align: center;
+  /* Fixed to one line: the composer is `flex-shrink: 0` at the bottom of a
+     fixed-height pane, so a wrapping disclaimer pushed the whole card past the
+     window edge. The full sentence lives in the element's title. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The old bottom-panel sizing rules no longer apply; keep the list and
@@ -2594,6 +2770,33 @@ kbd {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
+/* Drag handle on the composer's top edge — the IDE convention for "give the
+   message box more room". It is a quiet strip that only shows its grip on
+   hover, so the card keeps its clean silhouette at rest. `touch-action: none`
+   keeps a drag from scrolling the transcript on a touch screen. */
+.aipane__resizer {
+  height: 7px;
+  cursor: ns-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+}
+
+.aipane__resizer::before {
+  content: '';
+  width: 30px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border-strong);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.aipane__composer:hover .aipane__resizer::before,
+.aipane__resizer:active::before {
+  opacity: 1;
+}
+
 .aipane__input {
   border-bottom: 1px solid var(--border);
   padding: 8px 10px 6px 12px;
@@ -2607,6 +2810,11 @@ kbd {
   padding: 2px 2px 4px;
   font-size: 12.5px;
   line-height: 1.55;
+  /* The script sizes this box; anything longer scrolls inside it. `resize:
+     none` keeps a single affordance — the grip above — instead of also
+     offering the browser's own corner handle. */
+  overflow-y: auto;
+  resize: none;
 }
 
 .aipane__input textarea:focus {

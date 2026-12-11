@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { AiClient, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
@@ -13,6 +13,26 @@ import { parseDiff } from '../lib/diff';
 import { useIde, type FileNode } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
 import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff, IconUser } from './icons';
+
+/**
+ * Host of a custom endpoint, for display. Never the full URL: a base URL can
+ * carry a query-string credential, and this string ends up in a tooltip and on
+ * screen.
+ */
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+
+/**
+ * Per-message cap when replaying conversation history. Pairs with the 12-message
+ * window: together they bound the replayed history to ~9 K tokens, which is
+ * what the 32 K context can afford alongside the open buffer and the answer.
+ */
+const HISTORY_MSG_CHARS = 3000;
 
 /**
  * AI assistant pane — plan.md §11 (Features B–F) / Phase 6.
@@ -63,6 +83,8 @@ interface Props {
   }) => Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }>;
   /** Opens the first-run model manager (Phase 8). `modelId` names a model the manager should download immediately. */
   onOpenSetup: (modelId?: string) => void;
+  /** Opens the custom-endpoint manager — where a user-supplied API is added. */
+  onOpenProviders: () => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
@@ -195,6 +217,7 @@ export function AIPane({
   onUpdateFile,
   onRunCommand,
   onOpenSetup,
+  onOpenProviders,
   onToast,
 }: Props) {
   const { state, dispatch } = useIde();
@@ -212,6 +235,70 @@ export function AIPane({
   const idRef = useRef(0);
   const cancelRef = useRef<(() => void) | null>(null);
   const consumedRef = useRef<number | null>(null);
+  /**
+   * Composer height, in the same spirit as the big IDEs: the box grows with
+   * what you type, and you can drag its top edge for more room. `floor` is the
+   * height a drag asked for — content can still push past it, and `null` means
+   * "nobody has dragged yet", so the default stays purely content-driven.
+   */
+  const [composerFloor, setComposerFloor] = useState<number | null>(null);
+  const taRef = useRef<HTMLTextAreaElement | null>(null);
+
+  /** Ceiling for the box: a dragged height must never eat the transcript. */
+  const composerCeiling = () => Math.max(120, Math.round(window.innerHeight * 0.42));
+
+  /** Content-driven growth, clamped between the drag floor and the ceiling. */
+  const fitComposer = useCallback(() => {
+    const ta = taRef.current;
+    if (!ta) return;
+    // Measure from `auto`, otherwise scrollHeight reports the height we set
+    // last time and the box can only ever grow.
+    ta.style.height = 'auto';
+    const next = Math.min(Math.max(ta.scrollHeight, composerFloor ?? 0), composerCeiling());
+    ta.style.height = `${next}px`;
+  }, [composerFloor]);
+
+  useEffect(() => {
+    fitComposer();
+  }, [fitComposer, input]);
+
+  // A window that shrinks under a dragged height would leave the composer
+  // taller than the pane it sits in.
+  useEffect(() => {
+    const onResize = () => fitComposer();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [fitComposer]);
+
+  const onComposerDragStart = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const ta = taRef.current;
+    if (!ta) return;
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = ta.offsetHeight;
+
+    // Listen on the window, not the handle. A 7 px strip cannot hold pointer
+    // capture reliably once the pointer leaves it, and the drag would silently
+    // stop after the first few pixels.
+    const move = (ev: PointerEvent) => {
+      const next = Math.min(Math.max(startH - (ev.clientY - startY), 44), composerCeiling());
+      setComposerFloor(next);
+    };
+    const end = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+      document.body.style.removeProperty('cursor');
+      document.body.style.removeProperty('user-select');
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+    // Keep the resize cursor and kill text selection while dragging well
+    // outside the handle.
+    document.body.style.setProperty('cursor', 'ns-resize');
+    document.body.style.setProperty('user-select', 'none');
+  };
 
   const activeDiagnostics = state.activePath ? state.diagnostics[state.activePath] ?? [] : [];
   const problemCount = activeDiagnostics.length;
@@ -511,7 +598,7 @@ export function AIPane({
     if (!text) return;
     setInput('');
     // Build strictly alternating (user, assistant) history pairs from settled
-    // turns so Gemma/Jinja chat templates never reject mismatched roles.
+    // turns so Jinja chat templates never reject mismatched roles.
     const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
     for (let i = 0; i + 1 < messages.length; i++) {
       const u = messages[i];
@@ -527,12 +614,18 @@ export function AIPane({
         a.content.trim() !== 'Cancelled.' &&
         !a.content.endsWith('[stopped]')
       ) {
-        history.push({ role: 'user', content: u.content.slice(0, 2000) });
-        history.push({ role: 'assistant', content: a.content.slice(0, 2000) });
+        history.push({ role: 'user', content: u.content.slice(0, HISTORY_MSG_CHARS) });
+        history.push({ role: 'assistant', content: a.content.slice(0, HISTORY_MSG_CHARS) });
         i += 1;
       }
     }
-    const boundedHistory = history.slice(-6);
+    // Sized for the 32 K window the bundled model now runs with. The old
+    // 6×2,000 bound was chosen for an 8 K window and made the assistant forget
+    // what was said two exchanges ago in any long review session; 12 messages
+    // of 3,000 chars is ~9 K tokens, which still leaves room for the open
+    // buffer and a 12 K-token answer. Cost: a longer prefill, so first token
+    // arrives a few seconds later on a deep conversation.
+    const boundedHistory = history.slice(-12);
     const knownPaths = collectKnownPaths(
       state.tree,
       state.tabs.map((t) => t.path)
@@ -553,7 +646,10 @@ export function AIPane({
         text: selection.trim() ? undefined : target?.text,
         selection: selection.trim() ? selection : undefined,
         project: state.ai.projectContext,
-        maxTokens: 1024,
+        // No maxTokens here on purpose: the server's config owns the budget
+        // (maxTokensChat + continuation). A client-side number silently
+        // overrode it and cut answers at 1,024 tokens no matter what the
+        // server was set to.
       },
       {
         onToken: appendToken,
@@ -1011,14 +1107,6 @@ export function AIPane({
   const codeModel = models.find((m) => m.task === 'completion');
   /** The file currently open, so a reply about it uses Apply rather than Create. */
   const activePath = state.activePath;
-  const phaseLabel =
-    state.ai.phase === 'ready'
-      ? `ready — ${state.ai.modelId ?? chatModel?.id ?? ''}`
-      : state.ai.phase === 'error'
-        ? 'error'
-        : state.ai.phase === 'stopped'
-          ? 'off (starts on first use)'
-          : 'starting…';
 
   const startEngine = () => {
     dispatch({ type: 'setAiStatus', phase: 'starting', modelId: state.ai.modelId, lastError: null });
@@ -1028,17 +1116,40 @@ export function AIPane({
   // ------------------------------------------------------- chat model switch
 
   /**
-   * Chat-capable models for the switcher. A colibri entry is listed even when
-   * only downloaded (not yet imported) so the user can see why it is disabled;
-   * unusable entries cannot be selected.
+   * Chat-capable models for the switcher. Unusable entries stay listed so the
+   * user can see why they are disabled, but they cannot be selected.
    */
   const chatCandidates = models.filter((m) => (m.tasks ?? [m.task]).includes('chat'));
-  const preferred = state.ai.preferredChatModelId ?? chatCandidates.find((m) => m.usable !== false && m.present)?.id ?? null;
   /**
-   * Entries the picker lists but cannot select — weights absent, or a colibri
-   * import not yet run. Each one needs a one-click path to the model manager:
-   * a disabled <option> is a dead end otherwise, because the only other route
-   * (the "AI: Model Setup" palette entry) is undiscoverable from a grayed row.
+   * A persisted id that is no longer in the inventory (a deleted custom
+   * endpoint, a hand-edited config) must not leave the picker blank: fall back
+   * to the first usable model and let the user see what is actually running.
+   */
+  const preferred = chatCandidates.some((m) => m.id === state.ai.preferredChatModelId)
+    ? state.ai.preferredChatModelId
+    : (chatCandidates.find((m) => m.usable !== false && m.present)?.id ?? null);
+  /**
+   * Whether chat is currently on a user-supplied endpoint. Drives three
+   * honesty fixes: the footnote must not claim "nothing leaves this machine",
+   * the header must not nag about missing local weights as if they were the
+   * only way to chat, and the status label must not print `custom:` at the user.
+   */
+  const activeModel = models.find((m) => m.id === preferred) ?? null;
+  const activeIsRemote = activeModel?.backend === 'remote';
+  const activeHost = activeIsRemote ? hostOf(activeModel?.baseUrl ?? '') : null;
+  const phaseLabel =
+    state.ai.phase === 'ready'
+      ? `ready — ${(state.ai.modelId ?? chatModel?.id ?? '').replace(/^custom:/, '')}`
+      : state.ai.phase === 'error'
+        ? 'error'
+        : state.ai.phase === 'stopped'
+          ? 'off (starts on first use)'
+          : 'starting…';
+  /**
+   * Entries the picker lists but cannot select — weights absent. Each one needs
+   * a one-click path to the model manager: a disabled <option> is a dead end
+   * otherwise, because the only other route (the "AI: Model Setup" palette
+   * entry) is undiscoverable from a grayed row.
    */
   const missingModelIds = Array.from(
     new Set([
@@ -1082,12 +1193,12 @@ export function AIPane({
           </span>
         )}
         {state.ai.phase === 'error' && state.ai.enabled && (
-          <button className="mini" onClick={startEngine} title="Restart the local AI inference engine">
+          <button className="mini" onClick={startEngine} title="Restart the AI engine">
             Retry
           </button>
         )}
         {state.ai.phase === 'stopped' && state.ai.enabled && (
-          <button className="mini" onClick={startEngine} title="Start the local AI inference engine now">
+          <button className="mini" onClick={startEngine} title="Start the AI engine now">
             Start AI
           </button>
         )}
@@ -1098,12 +1209,27 @@ export function AIPane({
             // Naming the model makes the manager start its download on open —
             // the click is the whole setup, not a detour into a list.
             onClick={() => onOpenSetup(missingModelIds[0])}
-            title="Open the model manager and start the download (resumable, SHA-256 verified)"
+            title={
+              activeIsRemote
+                ? 'Chat runs on your custom endpoint. Generate, Refactor and inline completion still need local weights — download one here.'
+                : 'Open the model manager and start the download (resumable, SHA-256 verified)'
+            }
           >
-            {missingModelIds.length === 1 ? `${missingModelIds[0]} — download` : 'model weights missing — set up'}
+            {activeIsRemote
+              ? 'local code model missing — download'
+              : missingModelIds.length === 1
+                ? `${missingModelIds[0]} — download`
+                : 'model weights missing — set up'}
           </button>
         ) : null}
         <div style={{ flex: 1 }} />
+        <button
+          className="mini"
+          onClick={onOpenProviders}
+          title="Add your own OpenAI-compatible API. Chat and Explain can run on it; inline completion and Generate stay local."
+        >
+          + API
+        </button>
         <button
           className={`iconbtn${state.ai.projectContext ? ' iconbtn--active' : ''}`}
           onClick={() => dispatch({ type: 'toggleAiProjectContext' })}
@@ -1144,9 +1270,19 @@ export function AIPane({
           >
             {messages.length === 0 && (
               <div className="empty">
-                Local assistant — nothing leaves this machine.
-                <br />
-                Select code and use <strong>Refactor</strong>, describe a change and use <strong>Generate</strong>, or just ask.
+                {activeIsRemote ? (
+                  <>
+                    Assistant on {activeHost ?? 'your endpoint'} — messages leave this machine.
+                    <br />
+                    Ask about the open file, or select code and use <strong>Explain</strong>.
+                  </>
+                ) : (
+                  <>
+                    Local assistant — nothing leaves this machine.
+                    <br />
+                    Select code and use <strong>Refactor</strong>, describe a change and use <strong>Generate</strong>, or just ask.
+                  </>
+                )}
               </div>
             )}
             {messages.map((m, i) => {
@@ -1323,14 +1459,23 @@ export function AIPane({
           </div>
 
           <div className="aipane__composer">
+            {/* Resize affordance on the top edge, the way IDE chat inputs do it.
+                Double-click returns the box to its content-driven height. */}
+            <div
+              className="aipane__resizer"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize the message box"
+              title="Drag to resize · double-click to reset"
+              onPointerDown={onComposerDragStart}
+              onDoubleClick={() => setComposerFloor(null)}
+            />
             <div className="aipane__input">
               <textarea
+                ref={taRef}
                 value={input}
-                placeholder={
-                  busy
-                    ? 'Generating…'
-                    : 'Ask about Spid3r, or describe the change you want… (Enter to send, Shift+Enter for a newline)'
-                }
+                placeholder={busy ? 'Generating…' : 'Ask about Spid3r, or describe a change…'}
+                title="Enter to send · Shift+Enter for a new line · drag the top edge to make this box bigger"
                 disabled={busy}
                 onChange={(e) => setInput(e.target.value)}
                 onKeyDown={(e) => {
@@ -1371,11 +1516,16 @@ export function AIPane({
                 >
                   {chatCandidates.map((m) => {
                     const usable = m.usable !== false && m.present;
-                    const tag = m.backend === 'colibri' ? 'colibri' : 'llama';
+                    // A remote entry is named by the host it talks to: "where
+                    // does this go" is the question a user with their own API
+                    // is actually asking, and "api" alone does not answer it.
+                    const remote = m.backend === 'remote';
+                    const tag = remote ? hostOf(m.baseUrl ?? '') : 'llama';
+                    const name = remote ? (m.label ?? m.id) : m.id;
                     return (
                       <option key={m.id} value={m.id} disabled={!usable}>
-                        {m.id} · {tag}
-                        {usable ? '' : m.backend === 'colibri' && m.present ? ' · needs import' : ' · not downloaded'}
+                        {name} · {tag}
+                        {usable ? '' : ' · not downloaded'}
                       </option>
                     );
                   })}
@@ -1426,7 +1576,21 @@ export function AIPane({
                 </button>
               )}
             </div>
-            <div className="aipane__footnote">Runs locally — nothing leaves this machine. Verify generated code.</div>
+            <div
+              className="aipane__footnote"
+              // One line, always: the composer has no room to grow, and a
+              // disclaimer that is clipped by the pane edge is worse than a
+              // short one. The full sentence is in the tooltip.
+              title={
+                activeIsRemote
+                  ? `Chat runs on ${activeHost ?? 'your custom endpoint'} — your messages and any attached code leave this machine. Inline completion stays local. The API key is stored on disk. Verify generated code.`
+                  : 'Runs locally — nothing leaves this machine. Verify generated code.'
+              }
+            >
+              {activeIsRemote
+                ? `Chat runs on ${activeHost ?? 'your endpoint'} — messages and code leave this machine.`
+                : 'Runs locally — nothing leaves this machine. Verify generated code.'}
+            </div>
           </div>
         </>
       )}

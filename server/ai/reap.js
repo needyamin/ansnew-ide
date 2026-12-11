@@ -18,15 +18,13 @@
 import { execFile } from 'node:child_process';
 
 /**
- * Command lines that identify this IDE's model servers and nothing else.
+ * Command lines that identify this IDE's model server and nothing else.
  *
- * `coli` and not `coli serve`: the launcher quotes the binary path, so the real
- * command line reads `...\vendor\colibri\coli" serve --model ...` and a literal
- * "coli serve" never matches. The path half of the test is what keeps this
- * narrow, so the loose token is safe here.
+ * The path half of the test is what keeps this narrow: another project's
+ * llama-server must never match, so the executable name alone is not enough.
  */
-const OWN_SERVERS = 'coli|llama-server';
-const OWN_PATHS = 'Spid3rIDE\\\\models|vendor\\\\colibri|vendor\\\\llama';
+const OWN_SERVERS = 'llama-server';
+const OWN_PATHS = 'Spid3rIDE\\\\models|vendor\\\\llama';
 
 /**
  * Kills model servers left behind by dead bridges.

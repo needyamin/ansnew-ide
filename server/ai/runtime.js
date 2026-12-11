@@ -15,13 +15,14 @@
  * - An idle server is stopped after ten minutes; the IDE degrades gracefully
  *   the same way it does when the language server dies (plan §8, §11).
  */
-import { spawn, execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { modelForTask, pathForModel, importDirFor, isColibriBackend } from './models.js';
+import { modelForTask, pathForModel, MODELS_DIR } from './models.js';
+import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf, describeEndpointHttp } from './providers.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
 import { CONTINUE_INSTRUCTION } from './prompts.js';
@@ -30,7 +31,6 @@ import { CONTINUATION_TAIL_CHARS, OVERLAP_CHARS, tailOf, mergeContinuation, seal
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 const LLAMA_SERVER = path.join(PROJECT_ROOT, 'vendor', 'llama', 'llama-server.exe');
-const COLIBRI_DIR = process.env.SPID3R_COLIBRI_DIR || path.join(PROJECT_ROOT, 'vendor', 'colibri');
 
 const HOST = '127.0.0.1';
 const PORT_SCAN_START = 8191;
@@ -38,6 +38,12 @@ const PORT_SCAN_START = 8191;
  *  and ten attempts made a crowded machine unable to start at all. */
 const PORT_SCAN_ATTEMPTS = 40;
 const HEALTH_TIMEOUT_MS = 60000;
+/**
+ * How long a custom endpoint has to answer with response headers. Under the
+ * renderer's 90 s silence watchdog on purpose: the user should see "did not
+ * answer within 60 s", not a generic timeout with no name attached.
+ */
+const REMOTE_CONNECT_MS = 60000;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -73,6 +79,25 @@ export class AiRuntime {
     this.modelEntry = null;
     this.port = null;
     this.apiKey = null;
+    /**
+     * Active custom endpoint, when chat runs on a remote OpenAI-compatible
+     * server instead of local weights: { id, label, baseUrl, apiKey, model }.
+     *
+     * There is no child process to own, so this is the whole "engine". It is
+     * deliberately separate from `port`/`apiKey`: `baseUrl` reads this first,
+     * which is what keeps `#killChild`'s teardown from turning a remote chat
+     * into a request to a dead loopback port.
+     */
+    this.remote = null;
+    /**
+     * Provider ids already probed successfully in this session. The probe is
+     * one real token, and chat re-enters `ensureStarted` on every message, so
+     * paying it once per endpoint (and again only after a failure) is the
+     * difference between "honest switch" and "a token of tax on every turn".
+     * A later outage is not hidden: the request itself fails with the same
+     * mapped message the probe would have produced.
+     */
+    this.remoteOk = new Set();
     this.startingPromise = null;
     /** Which model the in-flight startup is for — see ensureStarted. */
     this.startingFor = null;
@@ -92,7 +117,13 @@ export class AiRuntime {
     this.idleTimer.unref();
   }
 
+  /**
+   * Where requests go. A custom endpoint wins over the loopback port because
+   * the two are mutually exclusive by construction: `#startRemote` clears the
+   * local engine and `#prepareAndStart` clears the remote one.
+   */
   get baseUrl() {
+    if (this.remote) return this.remote.baseUrl;
     return this.port ? `http://${HOST}:${this.port}` : null;
   }
 
@@ -103,9 +134,13 @@ export class AiRuntime {
         ? { id: this.modelEntry.id, task: this.modelEntry.task, file: this.modelEntry.file, chatTemplate: this.modelEntry.chatTemplate ?? null }
         : null,
       port: this.port,
+      /** Set only while a custom endpoint is the resident chat engine. */
+      endpoint: this.remote
+        ? { id: this.remote.id, label: this.remote.label, host: hostOf(this.remote.baseUrl), model: this.remote.model }
+        : null,
       activeRequests: this.requests.size,
       lastUsedAt: this.lastUsed,
-      // Which engine family is resident — llama-server or colibri — so the
+      // Which engine family is resident — llama-server or remote — so the
       // switcher can show what is actually loaded rather than what is chosen.
       backend: this.backendTag ?? 'cpu',
       // The persisted chat preference; the renderer's switcher initialises
@@ -138,9 +173,30 @@ export class AiRuntime {
    */
   async ensureStarted(task) {
     const preferredId = task === 'chat' ? getConfig().chatModelId : null;
+
+    // A custom endpoint has no weights, no child process and no memory gate,
+    // and it serves chat only. Branch *before* modelForTask: otherwise a remote
+    // selection falls through to the manifest, and the local start path evicts
+    // it — leaving the user's endpoint looking broken the first time they
+    // press Generate.
+    if (isCustomModelId(preferredId)) return this.#ensureRemote(preferredId);
+
     const entry = await modelForTask(task, preferredId);
     if (!entry) {
-      const msg = `no ${task} model found on disk. Expected under ${path.dirname(LLAMA_SERVER).replace('vendor\\llama', '')}… — see models/manifests/models.json`;
+      // With chat on a custom API, "no code model" is the expected state of a
+      // machine that never downloaded weights — say why, instead of pointing at
+      // a manifest the user has no reason to care about.
+      const remoteHint = isCustomModelId(getConfig().chatModelId)
+        ? ' Chat is set to a custom API, which serves chat only — Generate, Refactor, Multi-file and inline completion still need local weights.'
+        : '';
+      const msg = `no ${task} model found on disk (looked in ${MODELS_DIR}).${remoteHint} See models/manifests/models.json.`;
+      // Inline completion fires on every keystroke. A hard error there would
+      // flip the status chip to "error" while the user types, so a machine
+      // that deliberately keeps no local weights stays quiet in the background
+      // — the pane's "local code model missing" button is the visible signal.
+      if (task === 'completion') {
+        throw Object.assign(new Error(msg), { name: 'AbortError' });
+      }
       this.phase = 'error';
       this.lastError = msg;
       throw new Error(msg);
@@ -179,6 +235,127 @@ export class AiRuntime {
   }
 
   /**
+   * Switches chat onto a user-supplied endpoint.
+   *
+   * Shares the single-resident rule with the local engines — the loopback
+   * server is stopped first — because "which model is answering" must have
+   * exactly one answer, and a stale local server holding 1.1 GB while a remote
+   * one answers is a leak with no upside.
+   */
+  async #ensureRemote(providerId) {
+    const provider = providerForId(providerId);
+    if (!provider) {
+      const msg = `the custom endpoint behind this chat model is gone (${providerId}) — pick another chat model`;
+      this.phase = 'error';
+      this.lastError = msg;
+      throw new Error(msg);
+    }
+    if (this.phase === 'ready' && this.remote?.id === provider.id) {
+      this.lastUsed = Date.now();
+      return this.status();
+    }
+    if (this.startingPromise) {
+      if (this.startingFor === provider.id) return this.startingPromise;
+      await this.startingPromise.catch(() => {});
+      return this.#ensureRemote(providerId);
+    }
+    this.startingPromise = this.#startRemote(provider).finally(() => {
+      this.startingPromise = null;
+      this.startingFor = null;
+    });
+    this.startingFor = provider.id;
+    return this.startingPromise;
+  }
+
+  /**
+   * "Ready" must mean ready to answer, not "the URL parsed" — the same rule the
+   * local engine's health check follows. The probe is one real token, so a
+   * wrong key, a wrong path or a model id the server does not have all surface
+   * here, on the switch, instead of as an empty reply on the first question.
+   */
+  async #startRemote(provider) {
+    this.phase = 'starting';
+    this.lastError = null;
+    const startedAt = Date.now();
+    try {
+      if (this.child) await this.#killChild(`switching to ${provider.label}`);
+      this.#clearEngineState();
+      this.intentionalStop = false;
+      this.phase = 'starting';
+
+      const probe = this.remoteOk.has(provider.id)
+        ? { ok: true }
+        : await probeProvider(provider, { timeoutMs: 30000 });
+      if (!probe.ok) {
+        this.remoteOk.delete(provider.id);
+        throw new Error(probe.error);
+      }
+      this.remoteOk.add(provider.id);
+
+      this.remote = {
+        id: provider.id,
+        label: provider.label,
+        baseUrl: provider.baseUrl,
+        // Resolved once, through the URL parser, so a base carrying a query
+        // string (`…/v1?api-version=…`) still produces a valid endpoint.
+        chatUrl: chatEndpointFor(provider),
+        apiKey: provider.apiKey,
+        model: provider.model,
+      };
+      this.backendTag = 'remote';
+      this.gatewayModelId = provider.model;
+      this.modelEntry = {
+        id: provider.id,
+        task: 'chat',
+        tasks: ['chat'],
+        backend: 'remote',
+        // `file` is what the status frame carries; for a remote engine the
+        // meaningful location is the endpoint, not a path on disk.
+        file: provider.baseUrl,
+        contextTokens: provider.contextTokens,
+        chatTemplate: null,
+      };
+      this.phase = 'ready';
+      this.port = null;
+      this.apiKey = provider.apiKey;
+      this.restartAttempts = 0;
+      this.lastUsed = Date.now();
+      this.startedAt = Date.now();
+      this.threads = null;
+      this.ctxTokens = provider.contextTokens;
+      this.residentBytes = 0;
+      this.onLog(
+        `[ai] ready: ${provider.id} via ${hostOf(provider.baseUrl)} in ${Date.now() - startedAt} ms (custom endpoint, model ${provider.model})`
+      );
+      return this.status();
+    } catch (err) {
+      this.phase = 'error';
+      this.lastError = err.message;
+      this.onLog(`[ai] custom endpoint failed: ${err.message}`);
+      throw err;
+    }
+  }
+
+  /**
+   * Forgets which engine is resident without touching a process. Every field
+   * `status()` reports lives here, so a half-cleared switch cannot report a
+   * port that no longer has a server behind it.
+   */
+  #clearEngineState() {
+    this.modelEntry = null;
+    this.port = null;
+    this.apiKey = null;
+    this.backendTag = null;
+    this.gatewayModelId = null;
+    this.remote = null;
+    this.threads = null;
+    this.ctxTokens = null;
+    this.residentBytes = 0;
+    this.startedAt = null;
+    this.phase = 'stopped';
+  }
+
+  /**
    * One server at a time (plan §8 memory rule).
    *
    * Phase 6 could ask for the chat model while the code model was resident;
@@ -191,13 +368,17 @@ export class AiRuntime {
       if (this.child) {
         await this.#killChild(`switching to ${entry.id}`);
       }
+      // Local weights are about to become the resident engine, so any remote
+      // endpoint is no longer the one answering — clear it explicitly rather
+      // than relying on #killChild, which returns early when no child exists.
+      this.remote = null;
 
       const memory = canLoadModel(entry.bytes, entry.ramBytes ?? null);
       if (!memory.ok) {
-        // Two bases: llama entries gate on file size + KV margin; colibri MoE
-        // entries (when the manifest carries ramBytes) gate on the backend's
-        // published RAM profile — its experts are memory-mapped, so the file
-        // size is not the RAM need.
+        // Two bases: normally the gate is file size + KV margin; an entry that
+        // carries `ramBytes` (a backend whose RAM profile is not the file size,
+        // e.g. memory-mapped expert weights) gates on that published figure
+        // instead, because file size would understate the real need.
         const need = memory.ramOverride
           ? `the backend RAM profile ${Math.round(memory.requiredBytes / 1e9)} GB (experts are memory-mapped)`
           : `including a ${Math.round(KV_MARGIN * 100)}% KV margin`;
@@ -234,29 +415,14 @@ export class AiRuntime {
     await exited;
     if (this.child === child) this.child = null;
     this.onLog(`[ai] evicted ${this.modelEntry?.id ?? 'server'} (${reason})`);
-    this.modelEntry = null;
-    this.port = null;
-    this.apiKey = null;
-    this.backendTag = null;
-    this.gatewayModelId = null;
-    this.threads = null;
-    this.ctxTokens = null;
-    this.residentBytes = 0;
-    this.startedAt = null;
-    this.phase = 'stopped';
+    this.#clearEngineState();
   }
 
   /**
-   * Stops one server child. A plain `child.kill()` is enough for llama-server,
-   * but the colibri path is `cmd.exe → python gateway → qwen36.exe`: on
-   * Windows a killed parent leaves its children running (measured: cmd.exe
-   * died, the engine held its port and 2.5 GB). taskkill /T kills the tree.
+   * Stops one server child. llama-server is a single process with no children,
+   * so a plain kill is enough — there is no tree to walk.
    */
   #stopChild(child) {
-    if (this.backendTag === 'colibri' && process.platform === 'win32' && child.pid) {
-      execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
-      return;
-    }
     try {
       child.kill();
     } catch {
@@ -268,9 +434,8 @@ export class AiRuntime {
     this.intentionalStop = false;
     this.phase = 'starting';
     this.lastError = null;
-    const colibri = isColibriBackend(entry);
-    this.backendTag = colibri ? 'colibri' : 'llama-server';
-    this.gatewayModelId = entry.gatewayModelId ?? null;
+    this.backendTag = 'llama-server';
+    this.gatewayModelId = null;
     const port = await findFreePort(PORT_SCAN_START);
     const apiKey = randomBytes(24).toString('base64url');
 
@@ -280,43 +445,16 @@ export class AiRuntime {
 
     let child;
     const startedAt = Date.now();
-    if (colibri) {
-      // The colibri gateway is `coli serve`: one OpenAI-compatible HTTP/SSE
-      // server (Python launcher + the C qwen36 engine as its child). It takes
-      // an imported model directory, not the GGUF. Threads go through
-      // OMP_NUM_THREADS — the engine reads it at startup.
-      //
-      // No `--ctx`: colibri sizes its own context, and pinning it from here
-      // overrode the engine's choice for no reason. The 8 K→16 K change we made
-      // for llama-server was a workaround for our own prompt budget, not a
-      // property of the model. Same for the output cap — see `generate`.
-      const args = [
-        'serve',
-        '--model', importDirFor(entry),
-        '--host', HOST,
-        '--port', String(port),
-        '--api-key', apiKey,
-        '--no-think',
-        '--model-id', entry.gatewayModelId || entry.id,
-      ];
-      child = spawn('cmd.exe', ['/c', 'coli.cmd', ...args], {
-        cwd: COLIBRI_DIR,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, OMP_NUM_THREADS: String(threads) },
-      });
-    } else {
-      const args = [
-        '-m', pathForModel(entry),
-        '--host', HOST,
-        '--port', String(port),
-        '-t', String(threads),
-        '-c', String(ctxTokens),
-        '--cache-reuse', '256',
-        '--api-key', apiKey,
-      ];
-      child = spawn(LLAMA_SERVER, args, { stdio: ['ignore', 'pipe', 'pipe'] });
-    }
+    const args = [
+      '-m', pathForModel(entry),
+      '--host', HOST,
+      '--port', String(port),
+      '-t', String(threads),
+      '-c', String(ctxTokens),
+      '--cache-reuse', '256',
+      '--api-key', apiKey,
+    ];
+    child = spawn(LLAMA_SERVER, args, { stdio: ['ignore', 'pipe', 'pipe'] });
     this.child = child;
     const logs = [];
     const collect = (d) => {
@@ -364,10 +502,7 @@ export class AiRuntime {
       }
     });
 
-    // Colibri's engine memory-maps 2.5 GB of ternary weights on first use and
-    // its gateway answers /health only after that — a cold start measured past
-    // 100 s once, so the deadline is backend-aware.
-    const deadline = Date.now() + (colibri ? 180000 : HEALTH_TIMEOUT_MS);
+    const deadline = Date.now() + HEALTH_TIMEOUT_MS;
     for (;;) {
       if (Date.now() > deadline) {
         if (this.child) this.#stopChild(this.child);
@@ -376,44 +511,15 @@ export class AiRuntime {
         throw new Error(`inference server did not become healthy within ${HEALTH_TIMEOUT_MS} ms. Tail: ${logs.slice(-6).join('').slice(-500)}`);
       }
       try {
-        // Each attempt is bounded: a gateway that accepts TCP but stalls (cold
-        // engine load, antivirus, slow first paint) must not hang this loop
+        // Each attempt is bounded: a server that accepts TCP but stalls (cold
+        // weight load, antivirus, slow first paint) must not hang this loop
         // forever — the deadline below is what bounds startup, and an
-        // un-timeouted fetch never lets the loop reach it. Measured: a stalled
-        // colibri gateway kept #start alive past 120 s with no log at all.
+        // un-timeouted fetch never lets the loop reach it.
         const res = await fetch(`http://${HOST}:${port}/health`, {
           headers: { Authorization: `Bearer ${apiKey}` },
           signal: AbortSignal.timeout(2000),
         });
         if (res.ok) {
-          // Colibri reports healthy as soon as the gateway is up, but loads the
-          // weights lazily on the first completion — measured cold start past
-          // 100 s. Force that load now: "ready" must mean ready to answer, not
-          // "port open". A failed warm-up is logged, not fatal — the first real
-          // request will surface the same error with full context.
-          if (colibri) {
-            const warmStart = Date.now();
-            try {
-              const warm = await fetch(`http://${HOST}:${port}/v1/chat/completions`, {
-                method: 'POST',
-                // Bounded well below the client's 90 s silence watchdog: if the
-                // load stalls, the switch still completes and the first real
-                // chat pays whatever remains of the load.
-                signal: AbortSignal.timeout(45000),
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-                body: JSON.stringify({
-                  model: entry.gatewayModelId || entry.id,
-                  messages: [{ role: 'user', content: 'warm' }],
-                  max_tokens: 1,
-                  temperature: 0,
-                  stream: false,
-                }),
-              });
-              this.onLog(`[ai] colibri warm-up: HTTP ${warm.status} in ${Date.now() - warmStart} ms`);
-            } catch (warmErr) {
-              this.onLog(`[ai] colibri warm-up failed after ${Date.now() - warmStart} ms (non-fatal): ${warmErr.message}`);
-            }
-          }
           this.phase = 'ready';
           this.lastError = null;
           this.port = port;
@@ -423,16 +529,12 @@ export class AiRuntime {
           this.lastUsed = Date.now();
           this.startedAt = Date.now();
           this.threads = threads;
-          // colibri picks its own context size, so reporting a number here
-          // would be a lie the status bar repeats back to the user.
-          this.ctxTokens = colibri ? null : ctxTokens;
+          this.ctxTokens = ctxTokens;
           // Weights + the documented KV margin — the same arithmetic the
           // memory check uses, so the reported figure and the gate agree.
           this.residentBytes = Math.round(entry.bytes * (1 + KV_MARGIN));
           this.onLog(
-            `[ai] ready: ${entry.id} on :${port} in ${Date.now() - startedAt} ms (${threads} threads, ctx ${
-              colibri ? 'colibri default' : ctxTokens
-            })`
+            `[ai] ready: ${entry.id} on :${port} in ${Date.now() - startedAt} ms (${threads} threads, ctx ${ctxTokens})`
           );
           return this.status();
         }
@@ -458,6 +560,9 @@ export class AiRuntime {
     for (const ac of this.requests.values()) ac.abort();
     this.requests.clear();
     await this.#killChild('stopped');
+    // A remote engine has no child, so #killChild returned early — clear it
+    // here or "stopped" would still report a live endpoint.
+    this.#clearEngineState();
     this.restartAttempts = 0;
   }
 
@@ -473,10 +578,9 @@ export class AiRuntime {
     for (const ac of this.requests.values()) ac.abort();
     this.requests.clear();
     if (this.child) {
-      // Must be the tree-kill, not child.kill(): a colibri child is
-      // cmd.exe → python gateway → qwen36.exe, and a plain kill orphans the
-      // engine — measured at ~2.8 GB per leaked process, five of which ate
-      // every spare gigabyte and tripped the memory guard on the next start.
+      // llama-server is a single process, so #stopChild's plain kill is enough
+      // here — but it must still happen before the state is cleared, or the
+      // server keeps holding its port and its RAM with nothing pointing at it.
       this.#stopChild(this.child);
       this.child = null;
     }
@@ -486,6 +590,7 @@ export class AiRuntime {
     this.modelEntry = null;
     this.backendTag = null;
     this.gatewayModelId = null;
+    this.remote = null;
     this.threads = null;
     this.ctxTokens = null;
     this.residentBytes = 0;
@@ -561,16 +666,14 @@ export class AiRuntime {
     const maxRounds = canContinue ? Math.max(1, maxContinuations + 1) : 1;
     try {
       for (let round = 0; round < maxRounds; round += 1) {
-        // The two gateways speak the same OpenAI shapes but not the same extra
-        // fields: cache_prompt / stream_options are llama-server extensions the
-        // colibri gateway has no use for, and colibri requires the model id it
-        // was started with (`--model-id`) on every request.
-        const colibri = this.backendTag === 'colibri';
-        // colibri's own output limit is the right one: its engine decides when
-        // to stop, and imposing `max_tokens` here cut answers that the server
-        // would have finished on its own. llama-server keeps the explicit cap —
-        // it stops when told and needs a number to stop at.
-        const outputCap = colibri ? {} : { max_tokens: maxTokens };
+        // A third-party endpoint speaks plain OpenAI: it understands `model`
+        // and nothing else here. cache_prompt / stream_options are llama-server
+        // extensions a strict gateway answers with 400.
+        const remote = this.backendTag === 'remote';
+        if (remote && !isChat) {
+          throw new Error('a custom endpoint serves chat only — inline completion and code generation need local weights');
+        }
+        const outputCap = { max_tokens: maxTokens };
         const body = isChat
           ? {
               messages:
@@ -584,22 +687,82 @@ export class AiRuntime {
               ...outputCap,
               temperature,
               stream: true,
-              ...(colibri
+              ...(remote
                 ? { model: this.gatewayModelId || this.modelEntry?.id }
                 : { cache_prompt: true, stream_options: { include_usage: true } }),
             }
           : { prompt, ...outputCap, temperature, stream: true, cache_prompt: true };
-        const res = await fetch(`${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`, {
-          method: 'POST',
-          signal: ac.signal,
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${this.apiKey}`,
-          },
-          body: JSON.stringify(body),
-        });
-        if (!res.ok) throw new Error(`inference server HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`);
-        const reader = res.body.getReader();
+        const url = remote ? this.remote.chatUrl : `${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`;
+        const headers = { 'Content-Type': 'application/json' };
+        // An endpoint on the LAN may need no auth at all; sending an empty
+        // "Bearer " is a 401 on some gateways.
+        if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+
+        // A remote endpoint has no health check behind it. Without a deadline
+        // a hung host looks exactly like a slow model, and the pane sits on "…"
+        // until the client's 90 s silence watchdog. This one is shorter, so the
+        // failure is named instead of timed out.
+        let res;
+        if (remote) {
+          const connect = new AbortController();
+          const relay = () => connect.abort();
+          ac.signal.addEventListener('abort', relay, { once: true });
+          const timer = setTimeout(() => connect.abort(), REMOTE_CONNECT_MS);
+          try {
+            res = await fetch(url, { method: 'POST', signal: connect.signal, headers, body: JSON.stringify(body) });
+          } catch (err) {
+            if (ac.signal.aborted) throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+            const host = hostOf(this.remote.baseUrl);
+            throw new Error(
+              err?.name === 'AbortError'
+                ? `${host} did not answer within ${Math.round(REMOTE_CONNECT_MS / 1000)} s`
+                : `cannot reach ${host} (${err?.cause?.code || err?.cause?.message || err.message})`
+            );
+          } finally {
+            clearTimeout(timer);
+            ac.signal.removeEventListener('abort', relay);
+          }
+        } else {
+          res = await fetch(url, { method: 'POST', signal: ac.signal, headers, body: JSON.stringify(body) });
+        }
+        if (!res.ok) {
+          const detail = (await res.text()).slice(0, 200);
+          if (remote) throw new Error(describeEndpointHttp(res.status, detail.replace(/\s+/g, ' ').trim()));
+          throw new Error(`inference server HTTP ${res.status}: ${detail}`);
+        }
+        const streaming = /text\/event-stream/i.test(res.headers.get('content-type') || '');
+        let reader;
+        if (remote && !streaming) {
+          // A proxy in front of the endpoint may ignore `stream: true` and
+          // return one JSON body. The SSE parser finds no `data:` lines in
+          // that, so the reply arrives empty with no error — turn the body
+          // into the single chunk it is and reuse the same parser.
+          const single = await res.json().catch(() => null);
+          const choice = single?.choices?.[0];
+          if (!choice) {
+            throw new Error('that endpoint answered, but not with an OpenAI chat completion — check the base URL');
+          }
+          const chunk = {
+            choices: [
+              {
+                delta: { content: choice.message?.content ?? choice.text ?? '' },
+                finish_reason: choice.finish_reason ?? 'stop',
+              },
+            ],
+            usage: single.usage,
+          };
+          const bytes = new TextEncoder().encode(`data: ${JSON.stringify(chunk)}\n`);
+          let sent = false;
+          reader = {
+            read: async () => {
+              if (sent) return { done: true, value: undefined };
+              sent = true;
+              return { done: false, value: bytes };
+            },
+          };
+        } else {
+          reader = res.body.getReader();
+        }
         const decoder = new TextDecoder();
         let buf = '';
         /** The text a continuation round was asked to resume from. */

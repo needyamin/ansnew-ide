@@ -1,12 +1,12 @@
 /**
- * Live chat test — the colibri (ternary-bonsai) path with module grounding.
+ * Live chat test — the local model path with module grounding.
  *
  * Asks a question that cannot be answered without the new module context:
  * a file imports a symbol that the imported module does not export. The answer
  * is only right if the model was told that imported symbols must be `public`.
  *
- * Slow by nature (colibri cold start can pass 100 s, then ~16 tok/s), so this is
- * a manual check, not part of the gating suite:
+ * Slow by nature (a cold engine start plus a full generation), so this is a
+ * manual check, not part of the gating suite:
  *
  *   node scripts/phase11/live-chat.mjs [http://127.0.0.1:5178]
  */

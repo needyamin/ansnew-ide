@@ -29,7 +29,9 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette }:
     !state.ai.enabled
       ? 'AI: off'
       : state.ai.phase === 'ready'
-        ? `AI: ${state.ai.modelId ?? 'ready'}`
+        ? // `custom:<slug>` is an internal id; the chip shows the name a user
+          // recognises, the same way the picker does.
+          `AI: ${(state.ai.modelId ?? 'ready').replace(/^custom:/, '')}`
         : state.ai.phase === 'error'
           ? 'AI: error'
           : state.ai.phase === 'starting'

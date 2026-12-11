@@ -2,10 +2,9 @@
  * Task-specific prompt builders — plan.md §5 / §9.
  *
  * Two task classes:
- *   completion — FIM infilling via the model's dedicated tokens. Only models
- *                trained with the FIM objective (Qwen2.5-Coder, CodeGemma) are
- *                used here; the Gemma family is not FIM-trained and emitted
- *                nothing in Phase 1 [measured].
+ *   completion — FIM infilling via the model's dedicated tokens. The bundled
+ *                Qwen2.5-Coder is trained with the FIM objective; a model that
+ *                is not emits nothing here, so `fimTokens` is the gate.
  *   chat       — instruction conversation.
  *
  * The stable-prefix rule (§9) is the latency strategy: Phase 1 measured 21 ms
@@ -43,11 +42,12 @@ export function buildFimPrompt(modelEntry, { prefix, suffix, context }) {
  *
  * Wording is load-bearing, not cosmetic. The previous preamble ended with
  * "Reply concisely. When writing code, use only real Spid3r syntax." — measured
- * against Gemma 3n E2B, that clause made the model treat EVERY turn as a code
- * task: "hi" came back as "```matrix\nhi\n```", and "explain variables" came
- * back as a whole file of commented-out prose. Isolated by clause (see
- * scripts/phase9/prompt-matrix.mjs): the style clause alone reproduces it, the
- * identity clause alone does not. Prose first, code only on request.
+ * against a small local chat model, that clause made the model treat EVERY turn
+ * as a code task: "hi" came back as "```matrix\nhi\n```", and "explain
+ * variables" came back as a whole file of commented-out prose. Isolated by
+ * clause (see scripts/phase9/prompt-matrix.mjs): the style clause alone
+ * reproduces it, the identity clause alone does not. Prose first, code only on
+ * request.
  */
 export function chatSystemPreamble() {
   return [
@@ -145,9 +145,8 @@ export function chatContextBlock({ path, text, selection, project, modules } = {
  * ambiguity — the model states the exact bytes it is replacing, so the region
  * is whatever it quoted, not whatever the client guessed.
  *
- * The example is deliberately tiny. Measured on ternary-bonsai and Gemma 3n,
- * one worked example is followed far more reliably than a paragraph describing
- * the format.
+ * The example is deliberately tiny. Measured on small local models, one worked
+ * example is followed far more reliably than a paragraph describing the format.
  */
 export const EDIT_PROTOCOL = [
   'How to return a change. Use SEARCH/REPLACE blocks, one per edit:',

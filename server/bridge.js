@@ -135,6 +135,12 @@ app.get('/api/info', async (_req, res) => {
   const version = await spid3rVersion();
   res.json({
     ok: true,
+    // Identity, not decoration: a test driver must be able to tell "my bridge"
+    // from "somebody else's bridge already on this port". Two verification runs
+    // sharing one bridge produced a green run that tested the wrong process.
+    pid: process.pid,
+    // Per-run nonce handed down by scripts/run-verify.mjs. Absent in normal use.
+    runToken: process.env.SPID3R_RUN_TOKEN ?? null,
     spid3r: { bin, source, version, available: Boolean(bin) },
     workspace: WORKSPACE_ROOT,
     platform: process.platform,

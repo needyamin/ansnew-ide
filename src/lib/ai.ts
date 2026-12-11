@@ -17,8 +17,13 @@ export interface AiStatus {
   model: { id: string; task: string; file: string } | null;
   port: number | null;
   activeRequests: number;
-  /** Which engine family is resident: 'llama-server' or 'colibri'. */
+  /** Which engine family is resident: 'llama-server' or 'remote'. */
   backend?: string;
+  /**
+   * Present only while a custom endpoint is the resident chat engine. `host`
+   * is what the pane shows — never the full URL, which may carry a query key.
+   */
+  endpoint?: { id: string; label: string; host: string; model: string } | null;
   /** The persisted chat-model preference (null = manifest default). */
   preferredChatModelId?: string | null;
   threads?: number | null;
@@ -43,19 +48,46 @@ export interface AiModelInfo {
   task: string;
   /** Tasks this entry can serve (Phase 6+: one entry may serve several). */
   tasks?: string[];
-  /** Engine family: 'llama-server' (default) or 'colibri'. */
+  /** Engine family: 'llama-server' (default) or 'remote' for a custom endpoint. */
   backend?: string;
   license: string;
   quant?: string | null;
   present: boolean;
-  /** colibri only: `coli import` has produced a servable model directory. */
-  imported?: boolean;
-  /** Ready to serve — present, and imported when the backend needs it. */
+  /** Ready to serve — the weights are on disk. */
   usable?: boolean;
   sizeBytes: number;
   /** Size declared by the manifest — known before anything is downloaded. */
   manifestBytes?: number;
   contextTokens: number;
+  /** Remote only: display name, endpoint base and the model id it was given. */
+  label?: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+/** A user-supplied OpenAI-compatible endpoint, as the UI is allowed to see it. */
+export interface ProviderInfo {
+  id: string;
+  label: string;
+  baseUrl: string;
+  model: string;
+  contextTokens: number;
+  addedAt: number | null;
+  hasKey: boolean;
+  /** `fdec…0c5` — recognisable, not usable. */
+  keyHint: string;
+}
+
+/** Verdict from a one-token probe of an endpoint. */
+export interface ProbeResult {
+  ok: boolean;
+  latencyMs?: number;
+  error?: string;
+  status?: number;
+  /** false = the endpoint lists models and this id is not among them. */
+  modelFound?: boolean | null;
+  models?: string[];
+  reply?: string | null;
 }
 
 /** An approval unit: one region, one diff, one compiler verdict. */
@@ -130,6 +162,11 @@ export interface CompletionResult {
   verify?: VerifyResult;
   /** Refreshed inventory, present on download/verify replies. */
   models?: AiModelInfo[];
+  /** Refreshed custom endpoints, present on provider save/delete replies. */
+  providers?: ProviderInfo[];
+  provider?: ProviderInfo;
+  /** Present on a `providerTest` reply. */
+  probe?: ProbeResult;
 }
 
 export interface CompleteHandlers {
@@ -343,6 +380,9 @@ export class AiClient {
             // Verify button report "no verdict returned".
             verify: msg.verify,
             models: msg.models,
+            providers: msg.providers,
+            provider: msg.provider,
+            probe: msg.probe,
           });
         }
         if (msg.type === 'error') {
@@ -634,11 +674,11 @@ export class AiClient {
   }
 
   /**
-   * Phase 8b — deletes a model's on-disk weights: the GGUF, any stale `.part`
-   * from an interrupted download, and for colibri backends the imported model
-   * directory. One-shot; the bridge refuses while the model is resident or
-   * transferring, and onDone carries the refreshed inventory plus the bytes
-   * freed (for the toast that says what the delete bought).
+   * Phase 8b — deletes a model's on-disk weights: the GGUF and any stale
+   * `.part` from an interrupted download. One-shot; the bridge refuses while
+   * the model is resident or transferring, and onDone carries the refreshed
+   * inventory plus the bytes freed (for the toast that says what the delete
+   * bought).
    */
   deleteModel(modelId: string, handlers: DownloadHandlers): void {
     const id = `rm-${this.nextId++}`;
@@ -669,7 +709,7 @@ export class AiClient {
    * at an empty list ("No models in the manifest" was exactly that failure
    * mode, measured in the field on 2026-12-10).
    */
-  static async fetchModels(): Promise<{ models: AiModelInfo[]; dir: string }> {
+  static async fetchModels(): Promise<{ models: AiModelInfo[]; dir: string; providers: ProviderInfo[] }> {
     try {
       return await AiClient.wsModelsOnce(8000);
     } catch {
@@ -678,12 +718,12 @@ export class AiClient {
       if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
       const body = await res.json();
       if (!body?.ok || !Array.isArray(body?.models)) throw new Error('REST status payload malformed');
-      return { models: body.models as AiModelInfo[], dir: body.dir ?? '' };
+      return { models: body.models as AiModelInfo[], dir: body.dir ?? '', providers: (body.providers ?? []) as ProviderInfo[] };
     }
   }
 
   /** One WebSocket models attempt: open → ask → answer, bounded. */
-  private static wsModelsOnce(timeoutMs: number): Promise<{ models: AiModelInfo[]; dir: string }> {
+  private static wsModelsOnce(timeoutMs: number): Promise<{ models: AiModelInfo[]; dir: string; providers: ProviderInfo[] }> {
     return new Promise((resolve, reject) => {
       let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
@@ -704,7 +744,7 @@ export class AiClient {
       };
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'models') done(() => resolve({ models: msg.models ?? [], dir: msg.dir ?? '' }));
+        if (msg.type === 'models') done(() => resolve({ models: msg.models ?? [], dir: msg.dir ?? '', providers: msg.providers ?? [] }));
         else if (msg.type === 'error') done(() => reject(new Error(msg.message)));
       };
       ws.onerror = () => done(() => reject(new Error('cannot reach the AI bridge')));
@@ -898,6 +938,35 @@ export class AiClient {
    */
   selectModel(modelId: string, handlers: CompleteHandlers): { cancel: () => void } {
     return this.request('selectModel', { modelId }, handlers);
+  }
+
+  /**
+   * Creates or updates a custom endpoint.
+   *
+   * Omitting `apiKey` means "keep the stored one": the form never echoes the
+   * key back, so an untouched field must not erase it. Save is allowed to
+   * succeed without a reachable endpoint — Test is the verb that checks.
+   */
+  saveProvider(
+    request: { providerId?: string; label: string; baseUrl: string; apiKey?: string; model: string },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('providerSave', request, handlers);
+  }
+
+  /** Removes an endpoint. Refused while it is the resident chat engine? No —
+   * the bridge stops the runtime first, so the pane cannot be left pointed at
+   * an endpoint that no longer exists. */
+  deleteProvider(providerId: string, handlers: CompleteHandlers): { cancel: () => void } {
+    return this.request('providerDelete', { providerId }, handlers);
+  }
+
+  /** One-token probe of a draft or a saved endpoint. */
+  testProvider(
+    request: { providerId?: string; label?: string; baseUrl?: string; apiKey?: string; model?: string },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('providerTest', request, handlers);
   }
 
   /** Stops the inference server (user toggled AI off — plan §8). */

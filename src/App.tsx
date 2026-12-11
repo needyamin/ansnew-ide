@@ -22,6 +22,7 @@ import { uriToPath } from './lib/uri';
 import { AiClient, type Proposal } from './lib/ai';
 import { normalizeWorkspacePath } from './lib/chat-actions';
 import { ModelSetup } from './components/ModelSetup';
+import { ProvidersSetup } from './components/ProvidersSetup';
 import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
 import {
   api,
@@ -59,6 +60,9 @@ export function App() {
     setSetupTarget(modelId ?? null);
     setSetupOpen(true);
   }, []);
+  /** Custom-endpoint manager — "bring your own OpenAI-compatible API". */
+  const [providersOpen, setProvidersOpen] = useState(false);
+  const openProviders = useCallback(() => setProvidersOpen(true), []);
   const [sidebarWidth, setSidebarWidth] = useState(248);
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
@@ -1216,6 +1220,13 @@ export function App() {
         group: 'AI',
         run: () => openSetup(),
       },
+      {
+        id: 'ai.providers',
+        title: 'AI: Custom API Providers (bring your own endpoint)',
+        group: 'AI',
+        detail: 'OpenAI-compatible',
+        run: () => openProviders(),
+      },
       { id: 'run.debug', title: 'Spid3r: Start Debug Session', group: 'Spid3r', run: debugActive },
       {
         id: 'engine.tree',
@@ -1518,6 +1529,7 @@ export function App() {
                 onUpdateFile={updateFileFromAi}
                 onRunCommand={runSpid3rCommand}
                 onOpenSetup={openSetup}
+                onOpenProviders={openProviders}
                 onToast={toast}
               />
             </aside>
@@ -1561,7 +1573,26 @@ export function App() {
       )}
 
       {setupOpen && (
-        <ModelSetup ai={aiClient} autoStartId={setupTarget} onClose={() => setSetupOpen(false)} onToast={toast} />
+        <ModelSetup
+          ai={aiClient}
+          autoStartId={setupTarget}
+          onClose={() => setSetupOpen(false)}
+          onToast={toast}
+          onOpenProviders={openProviders}
+        />
+      )}
+
+      {providersOpen && (
+        <ProvidersSetup
+          ai={aiClient}
+          activeId={state.ai.preferredChatModelId}
+          onClose={() => setProvidersOpen(false)}
+          onToast={toast}
+          onOpenModels={() => {
+            setProvidersOpen(false);
+            openSetup();
+          }}
+        />
       )}
     </IdeContext.Provider>
   );

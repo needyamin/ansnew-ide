@@ -13,10 +13,9 @@ import { execFileSync } from 'node:child_process';
 import { AiRuntime } from '../../server/ai/runtime.js';
 
 // The persisted chat preference decides WHICH engine starts, so the count has
-// to track that backend — counting llama-server.exe while the preference
-// resolved to the colibri entry measured a process that was never spawned and
-// "during > before" could never become true.
-const ENGINE_IMAGE = { 'llama-server': 'llama-server.exe', colibri: 'qwen36.exe' };
+// to track that backend. Only one local engine exists now, so the map is a
+// single entry — kept as a map because `status().backend` is still a string.
+const ENGINE_IMAGE = { 'llama-server': 'llama-server.exe' };
 
 function processCount(image) {
   try {
@@ -30,7 +29,7 @@ function processCount(image) {
   }
 }
 
-const beforeByImage = { 'llama-server.exe': processCount('llama-server.exe'), 'qwen36.exe': processCount('qwen36.exe') };
+const beforeByImage = { 'llama-server.exe': processCount('llama-server.exe') };
 const runtime = new AiRuntime({ onLog: (msg) => process.stderr.write(`[orphan] ${msg}\n`) });
 let before = 0;
 let during = 0;

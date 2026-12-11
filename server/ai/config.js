@@ -14,47 +14,65 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const LOCAL_CONFIG = path.join(__dirname, 'config.local.json');
+/**
+ * Overridable so a test can point at a throwaway file. Without it, any test
+ * that saves a custom endpoint would rewrite the developer's real config —
+ * including their API keys.
+ */
+const LOCAL_CONFIG = process.env.SPID3R_AI_CONFIG || path.join(__dirname, 'config.local.json');
 
 const DEFAULTS = {
   /** Inline-completion generation cap (§5A: 64–128 tokens). */
   maxTokensCompletion: 96,
-  /** Chat generation cap. */
-  maxTokensChat: 1024,
+  /**
+   * Chat generation cap. 1,024 cut ordinary answers mid-explanation; 4,096 is
+   * roughly 3,000 words, which covers a real "review this file" or "walk me
+   * through this design" turn in one round instead of stitching one from
+   * continuations. Larger single rounds matter for quality, not just speed:
+   * each continuation only re-reads the last 1,200 characters, so every seam
+   * is a place the model can lose the thread.
+   */
+  maxTokensChat: 4096,
   /**
    * Code-producing assistant tasks (generate / refactor). 512 was too small to
    * hold a single non-trivial function, so replies were cut mid-body and then
    * thrown away by parse-validation. Continuation covers the rest, but a
    * budget that fits the answer is cheaper than stitching one together.
    */
-  maxTokensCode: 2048,
+  maxTokensCode: 4096,
   /**
    * Explanation and diagnosis. 320 tokens is about 250 words — a "what does
    * this file do" answer needs more than that, and the reply was being cut
-   * mid-sentence by a budget sized for a one-line diagnosis. 2,048 is roughly
-   * 1,500 words, which no honest explanation of one file needs to exceed.
+   * mid-sentence by a budget sized for a one-line diagnosis.
    */
-  maxTokensExplain: 2048,
+  maxTokensExplain: 4096,
   /**
    * How many times a reply that hit its token cap may be resumed before the
    * loop gives up and returns what it has. Each round costs a full prefill, so
    * this is a latency ceiling as much as a safety one.
    */
-  maxContinuations: 6,
-  /** Total characters a single reply may reach across all continuations. */
-  continuationBudgetChars: 12000,
+  maxContinuations: 8,
+  /**
+   * Total characters a single reply may reach across all continuations.
+   * 12,000 (~3,000 tokens) was the real ceiling that made long tasks look
+   * "cut off" even with continuations enabled; 48,000 is ~12,000 tokens, a few
+   * thousand lines of code, and still fits the 32 K window alongside a prompt.
+   * The loop stops earlier on any of: natural finish, `maxContinuations`, or a
+   * round that adds nothing.
+   */
+  continuationBudgetChars: 48000,
   /** Completion debounce hint for the renderer (§10: 300 ms). */
   debounceMs: 300,
   /** llama-server thread count; null = hardware.js decides. */
   threads: null,
   /**
-   * Context-window tokens passed to the server. 8,192 was the Phase-2 default;
-   * doubled here because a code prompt is mostly file content and the old
-   * window forced a 6 KB slice of any real file. It is bounded by KV-cache RAM,
-   * not by preference — this machine has ~4 GB free with the 9B model resident,
-   * so 16 K is the safe ceiling without swapping.
+   * Context-window tokens passed to the server. 8,192 was the Phase-2 default
+   * and forced a 6 KB slice of any real file; 32,768 is Qwen2.5-Coder-1.5B's
+   * native window, so nothing is gained by asking for less. It is bounded by
+   * KV-cache RAM: ~28 KB per token on this model, so 32 K costs ~900 MB
+   * against ~220 MB at 8 K. The manifest entry wins over this value.
    */
-  contextTokens: 16384,
+  contextTokens: 32768,
   /** Idle minutes before the inference server is stopped (§8). */
   idleStopMinutes: 10,
   /** Crash-restart attempts before giving up. */
@@ -80,8 +98,16 @@ const DEFAULTS = {
    * Preferred chat model id (null = manifest order). The chat-model switcher
    * persists the user's choice here so it survives restarts; code/FIM tasks are
    * unaffected — the completion model is picked by its own task list.
+   *
+   * A `custom:<slug>` value means "chat runs on a user-supplied endpoint"
+   * (see providers.js) rather than on local weights.
    */
   chatModelId: null,
+  /**
+   * User-supplied OpenAI-compatible endpoints. Owned by providers.js; declared
+   * here so `getConfig()` always hands back an array, never undefined.
+   */
+  customProviders: [],
 };
 
 let cache = null;
@@ -104,7 +130,7 @@ export function resetConfigCache() {
 }
 
 /**
- * Persists a partial override (e.g. `{ chatModelId: 'ternary-bonsai-2-9b-q2_0' }`)
+ * Persists a partial override (e.g. `{ chatModelId: 'custom:my-endpoint' }`)
  * into config.local.json — the same file the manual override flow already uses,
  * so nothing new is trusted at load time.
  */

@@ -1,7 +1,7 @@
 /**
  * Direct llama-server chat probe — bypasses the bridge entirely.
- * Question: does Gemma answer "hi" with a fenced block on its own, or is the
- * bridge's system prompt causing it?
+ * Question: does the local model answer "hi" with a fenced block on its own,
+ * or is the bridge's system prompt causing it?
  */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
@@ -11,7 +11,7 @@ const ROOT = path.resolve(import.meta.dirname, '../..');
 const BIN = path.join(ROOT, 'vendor/llama/llama-server.exe');
 const MODELS = path.join(process.env.LOCALAPPDATA || '', 'Spid3rIDE', 'models');
 const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'models/manifests/models.json'), 'utf8'));
-const entry = manifest.models.find((m) => m.id.includes('gemma'));
+const entry = manifest.models.find((m) => m.id.includes('qwen'));
 const model = path.join(MODELS, entry.file);
 console.log(`[direct] bin=${BIN}`);
 console.log(`[direct] model=${model} exists=${fs.existsSync(model)}`);

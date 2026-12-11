@@ -12,6 +12,7 @@
     "start": "node server/bridge.js",
     "typecheck": "tsc --noEmit",
     "test:ai": "node scripts/phase10/continuation.mjs && node scripts/phase10/continuation-live.mjs && node scripts/phase10/outline.mjs",
+    "test:providers": "node scripts/phase12/custom-api.test.mjs",
     "test:editing": "node scripts/phase11/run.mjs",
     "test": "node scripts/phase11/run.mjs"
   },

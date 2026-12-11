@@ -70,15 +70,26 @@ if errorlevel 1 (
 )
 
 rem ---- 4. already running? just open the window --------------------
-powershell -NoProfile -NonInteractive -Command "try { $r = Invoke-WebRequest -UseBasicParsing -Uri '%APP_URL%/api/info' -TimeoutSec 2; exit 0 } catch { exit 1 }" >nul 2>nul
+rem  A listener that answers HTTP 200 with an empty or unparsable body is a
+rem  wedged bridge, not a healthy one. Treating it as healthy would silently
+rem  keep an OLD build alive (one that may not know your current model
+rem  selection) and the AI pane would report "the bridge is not running"
+rem  while start.bat cheerfully says "already running". So require the real
+rem  JSON contract: ok:true plus a pid.
+powershell -NoProfile -NonInteractive -Command "try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 3; if ($r.ok -and $r.pid) { exit 0 } else { exit 1 } } catch { exit 1 }" >nul 2>nul
 if not errorlevel 1 (
-    echo  [OK] Bridge already running on %APP_URL%
+    echo  [OK] Bridge already running on %APP_URL% ^(pid answered^)
     if "%SPID3R_NO_BROWSER%"=="1" exit /b 0
     start "" "%APP_URL%"
     echo  [..] Opening the IDE in your browser...
     timeout /t 2 /nobreak >nul
     exit /b 0
 )
+echo  [!] No healthy bridge is answering %APP_URL%.
+echo      If another Spid3r Studio window or a leftover node process is
+echo      holding the port, close it first - otherwise the start below
+echo      will fail with "port in use".
+echo.
 
 rem ---- 5. start the bridge -----------------------------------------
 echo  [..] Starting bridge on %APP_URL% ...

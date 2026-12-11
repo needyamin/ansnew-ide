@@ -108,28 +108,52 @@ A real ConPTY terminal via `node-pty`, so ANSI, colours and interactive programs
 (`spid3r repl`) behave normally. Falls back to a line-based shell if `node-pty`
 is unavailable.
 
-### AI assistant — local, two engines, one resident
-The AI chat runs entirely on this machine. The header dropdown switches between
-two chat models; switching evicts the resident engine first, so RAM never holds
-two at once:
+### AI assistant — one local model, plus your own API
+The AI runs entirely on this machine with a single bundled model. It serves
+every local task, so nothing is reloaded when you move between ghost text, a
+refactor and a chat:
 
 | Model | Engine | Measured on this machine (CPU-only) | Licence |
 |---|---|---|---|
-| `gemma-3n-e2b-it-q4km` (default) | `vendor/llama/llama-server.exe` | ~33 tok/s decode, TTFB 1.3–2.2 s, 3.0 GB | Gemma Terms |
-| `ternary-bonsai-2-9b-q2_0` | `vendor/colibri/coli serve` (Colibrì core) | ~16.4 tok/s decode, TTFB 1.7–5.0 s, 2.8 GB | Apache-2.0 |
-| `qwen3-coder-30b-a3b-ud-q4xl` | `vendor/colibri/coli serve` (Colibrì core, qwen36 engine) | not measured here yet — colibri catalog only: ~26–27.5 tok/s CPU, 17.7 GB weights with mmap'd experts (RAM profile 8 min / 18 good GB); re-run `scripts/colibri/bench.mjs` after the first download | Apache-2.0 |
+| `qwen2.5-coder-1.5b-q4km` | `vendor/llama/llama-server.exe` | ~47 tok/s decode at 8 threads, TTFB 0.6 s at a 512-token prompt, 1.8 GB resident | Apache-2.0 |
 
-Both models answer under the same rules: they cannot touch the filesystem, every
-proposed change arrives as a diff card with a real `spid3r check` verdict before
-Apply is enabled, and file creation is approval-gated. Inline ghost-text
-completion is a separate FIM model (`qwen2.5-coder-1.5b`) and is unchanged by the
-switcher. Numbers come from `scripts/colibri/bench.mjs`; rerun it rather than
-trusting any table, including this one.
+It covers `completion` (FIM ghost text), `code` (Generate/Refactor/Multi-file)
+and `chat`. Under the same rules as before: it cannot touch the filesystem,
+every proposed change arrives as a diff card with a real `spid3r check` verdict
+before Apply is enabled, and file creation is approval-gated. Numbers come from
+`scripts/phase7/thread-sweep`-style runs and the manifest's `measured` block;
+rerun them rather than trusting any table, including this one.
 
-`vendor/colibri/` is a build/distribution artefact and is not in this repository —
-place the Colibrì distribution (containing `coli.cmd`, `qwen36.exe` and the
-gateway scripts) there to enable the second engine; the switcher reports what is
-missing otherwise.
+A bigger or smarter chat model is not bundled — add your own endpoint (below).
+The local model stays in place as the fallback for anything a remote endpoint
+cannot do.
+
+#### Custom API endpoints (bring your own)
+`AI: Custom API Providers` in the palette, or the `+ API` button in the chat
+header, adds any **OpenAI-compatible** endpoint — base URL, bearer key, model id.
+It then appears in the chat model picker, tagged with its host, and chat goes
+there instead of local weights. Saved to `server/ai/config.local.json` (gitignored)
+as `customProviders`.
+
+- **Chat and Explain only.** Generate, Refactor, Multi-file and inline completion
+  are local-weight features and keep running on the manifest models; with no
+  local weights they fail with a message that says so.
+- **The URL is normalized.** Paste what you would `curl` — `…/v1`,
+  `…/v1/chat/completions` and a bare origin all resolve to the same base; a
+  gateway prefix (`/openai/v1`) and query string (`?api-version=…`) are kept.
+- **A switch is verified.** Selecting an endpoint sends one real token before the
+  pane says "ready", so a wrong key (HTTP 401 → "check the API key"), a wrong path
+  (404) or a model id the server does not list surfaces on the switch, not on the
+  first question. A failed switch rolls back to the model that worked.
+- **The key never comes back.** The renderer only ever receives `fdec…0c5`;
+  status frames and logs carry the host, never the URL or the token. It is stored
+  in plain text in the gitignored config file — the UI says so once.
+- **Non-streaming servers work.** If a proxy ignores `stream: true`, the single
+  JSON body is parsed as one chunk instead of yielding a blank answer.
+
+`npm run test:providers` exercises the whole path against a loopback fake
+endpoint: normalization, masking, 401 mapping, streaming, non-streaming, and the
+"remote chat survives a failed local start" case.
 
 ### How the assistant edits files
 
@@ -371,5 +395,10 @@ profile pane is opcode-level for the same reason.
   step/variables UI is not built. `Debug` currently reports adapter status only.
 - No extension system, no settings GUI (configuration is environment variables),
   no split editor, no git integration.
+- A custom endpoint serves **chat only**, and it is chat-wide: there is no
+  per-task routing, so `Explain` uses it too. With chat on a remote endpoint and
+  a local code model also installed, every Generate/Refactor evicts the remote
+  session and the next chat message re-establishes it — one token of probe, but
+  the two engines do not co-exist (the one-resident rule is unchanged).
 - The bundled renderer is ~3.9 MB because Monaco ships every language. Trimming
   to just the spid3r contributions would cut most of that.

@@ -337,10 +337,10 @@ let contentOk = false;
 let contentDetail = '';
 try {
   const text = await page.locator('[data-testid="model-setup"]').innerText();
-  const listsBoth = /qwen2\.5-coder-1\.5b-q4km/i.test(text) && /gemma-3n-e2b-it-q4km/i.test(text);
-  const licences = /apache-2\.0/i.test(text) && /gemma terms/i.test(text);
-  contentOk = listsBoth && licences;
-  contentDetail = `models=${listsBoth} licences=${licences}`;
+  const listsModel = /qwen2\.5-coder-1\.5b-q4km/i.test(text);
+  const licences = /apache-2\.0/i.test(text);
+  contentOk = listsModel && licences;
+  contentDetail = `model=${listsModel} licences=${licences}`;
 } catch (err) {
   contentDetail = err.message;
 }
@@ -352,11 +352,10 @@ record(
 
 if (!anyPresent) {
   const downloadCount = await page.locator('[data-testid="model-setup"] button', { hasText: 'Download' }).count();
-  const gated = await page.locator('[data-testid="model-setup"] .model-row__badge--gated', { hasText: 'Gemma Terms' }).count();
   record(
-    'first run offers Download for every missing model and marks the gated one',
-    downloadCount === mainStatus.models.length && gated === 1,
-    `download buttons=${downloadCount}/${mainStatus.models.length} gated badges=${gated}`
+    'first run offers Download for every missing model',
+    downloadCount === mainStatus.models.length,
+    `download buttons=${downloadCount}/${mainStatus.models.length}`
   );
   await page.screenshot({ path: 'shots/phase8-first-run.png' });
 } else {
