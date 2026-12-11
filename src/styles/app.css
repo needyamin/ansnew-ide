@@ -2613,6 +2613,130 @@ kbd {
   border-bottom: 1px solid var(--border);
 }
 
+/* ---------------------------------------------------------- @file context */
+
+/* Chips sit above the textarea, inside the card, so they read as part of the
+   message being composed rather than as transcript. */
+.aipane__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 7px 8px 0;
+}
+
+/* The sent record under a user turn: same chip, no remove button. */
+.aipane__chips--sent {
+  padding: 6px 0 0;
+}
+
+.aipane__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 4px 2px 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-sunken);
+  color: var(--fg-secondary);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.aipane__chips--sent .aipane__chip {
+  padding: 2px 7px;
+}
+
+.aipane__chip-label {
+  /* A deep path must not stretch the chip past the composer width. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aipane__chip-x {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.aipane__chip-x:hover {
+  background: var(--border-strong);
+  color: var(--fg-primary);
+}
+
+/* The picker is in flow, not a popover: the card clips its own overflow. */
+.aipane__at {
+  display: flex;
+  flex-direction: column;
+  /* Five rows, then it scrolls. Tall enough to be useful, short enough that the
+     transcript keeps most of the pane while it is open. */
+  max-height: 148px;
+  overflow-y: auto;
+  padding: 4px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+
+.aipane__at-item {
+  display: block;
+  width: 100%;
+  padding: 3px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.aipane__at-item.is-active,
+.aipane__at-item:hover {
+  background: var(--bg-sunken);
+  color: var(--fg-primary);
+}
+
+/* Context meter: a passive readout, not a control. */
+.aipane__meter {
+  margin-left: auto;
+  align-self: center;
+  padding: 0 2px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.aipane__meter--high {
+  color: var(--warning);
+}
+
+/* Quiet clock in the role row. */
+.aipane__msg-time {
+  margin-left: 6px;
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-tertiary);
+  cursor: default;
+}
+
 .aipane__footnote {
   padding: 5px 10px 7px;
   font-size: 10px;

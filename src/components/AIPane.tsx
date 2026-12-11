@@ -36,6 +36,71 @@ const hostOf = (url: string) => {
 const HISTORY_MSG_CHARS = 3000;
 
 /**
+ * Attachment budgets for `@file` context.
+ *
+ * Bounded twice on purpose. One 5000-line file would otherwise fill the 32 K
+ * window on its own and evict the conversation; and a user who attaches six
+ * files should still get an answer. Every cut is marked in the text, so neither
+ * the model nor the transcript can mistake a truncated file for the whole one.
+ */
+const ATTACH_MAX_FILE = 12_000;
+const ATTACH_MAX_TOTAL = 40_000;
+
+/** Every file path in the workspace tree, for the `@` picker. */
+function flattenFiles(nodes: FileNode[], out: string[] = []): string[] {
+  for (const node of nodes) {
+    if (node.isDir) {
+      if (node.children) flattenFiles(node.children, out);
+    } else {
+      out.push(node.path);
+    }
+  }
+  return out;
+}
+
+/** 1234 -> "1.2K". Tokens are always approximate here, so never show a raw 5-digit number. */
+function fmtTokens(n: number): string {
+  if (n < 1000) return String(n);
+  return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}K`;
+}
+
+/**
+ * Turns `@file` attachments into one read-only context block.
+ *
+ * Reads through the same `/api/fs/read` the editor uses, so the model gets the
+ * bytes on disk — not the unsaved buffer, which would silently disagree with
+ * the compiler. A file that cannot be read says so instead of vanishing: an
+ * attachment the user asked for and did not get is worse than a visible error.
+ */
+async function buildAttachmentBlock(paths: string[]): Promise<string> {
+  if (!paths.length) return '';
+  const parts: string[] = [];
+  let total = 0;
+  for (const file of paths) {
+    if (total >= ATTACH_MAX_TOTAL) {
+      parts.push(`--- ${file} ---\n(not attached: the total attachment budget is already spent)`);
+      continue;
+    }
+    let body: string;
+    try {
+      const res = await api.readFile(file);
+      if (!res?.ok) throw new Error('unreadable');
+      body = String(res.content ?? '');
+    } catch {
+      parts.push(`--- ${file} ---\n(not attached: the file could not be read)`);
+      continue;
+    }
+    const room = Math.min(ATTACH_MAX_FILE, ATTACH_MAX_TOTAL - total);
+    if (body.length > room) {
+      body = `${body.slice(0, room)}\n…[truncated — ${file} is longer than the attachment budget]`;
+    }
+    total += body.length;
+    parts.push(`--- ${file} ---\n${body}`);
+  }
+  return `The user attached these workspace files as read-only context:\n\n${parts.join('\n\n')}`;
+}
+
+/**
  * Where the transcript lives between reloads.
  *
  * The persistence itself moved to `lib/conversations.ts` when the pane grew
@@ -147,6 +212,14 @@ interface ChatMessage {
   permissions?: PermissionItem[];
   /** Small caption: which action produced this, and how long it took. */
   meta?: string;
+  /** When the turn was created. Rendered as a quiet clock in the role row. */
+  at?: number;
+  /**
+   * Workspace files this turn was grounded in (`@file` attachments). Kept on
+   * the message, not just in the composer, so the transcript still says what
+   * the answer was allowed to read after the chips are cleared.
+   */
+  attached?: string[];
   /**
    * What produced this turn. Set on every assistant message, not just failed
    * ones: Regenerate and Edit-prompt replay it, and without it the only way to
@@ -159,6 +232,8 @@ interface ChatMessage {
     diagnostics?: Array<Record<string, unknown>>;
     path?: string;
     text?: string;
+    /** Re-attached on Regenerate, so a replay asks the same grounded question. */
+    attached?: string[];
   };
 }
 
@@ -305,6 +380,18 @@ export function AIPane({
   const { state, dispatch } = useIde();
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
+  /**
+   * `@file` context attachments, in the order they were added.
+   *
+   * The chips are the visible record of what the next turn will be allowed to
+   * read; the contents are fetched at send time (not at attach time) so a file
+   * edited in between is attached in its current state.
+   */
+  const [attached, setAttached] = useState<string[]>([]);
+  /** Text after a trailing `@`, or null when the picker is closed. */
+  const [atQuery, setAtQuery] = useState<string | null>(null);
+  /** Highlighted row in the picker, driven by the arrow keys. */
+  const [atIndex, setAtIndex] = useState(0);
   /**
    * Conversation store — one thread per conversation, all persisted. The store
    * is created once per mount and lives in a ref-like state slot so the pane's
@@ -686,12 +773,13 @@ export function AIPane({
    * replay descriptor, so Regenerate answered "no stored request" for exactly
    * the turn a user most wants to ask again.
    */
-  const begin = (label: string, meta?: string, retry?: ChatMessage['retry']) => {
+  const begin = (label: string, meta?: string, retry?: ChatMessage['retry'], attached?: string[]) => {
     stickToBottomRef.current = true;
+    const now = Date.now();
     setMessages((prev) => [
       ...prev,
-      { id: uid(), role: 'user', content: label },
-      { id: uid(), role: 'assistant', content: '', streaming: true, meta, retry },
+      { id: uid(), role: 'user', content: label, at: now, attached: attached?.length ? attached : undefined },
+      { id: uid(), role: 'assistant', content: '', streaming: true, meta, retry, at: now },
     ]);
     setBusy(true);
     if (state.ai.phase !== 'ready') {
@@ -880,11 +968,53 @@ export function AIPane({
 
   // ---------------------------------------------------------------- chat
 
-  const sendChat = async (raw: string, baseOverride?: ChatMessage[]) => {
+  /** Files the `@` picker offers, best matches first. */
+  const atCandidates = useMemo(() => {
+    if (atQuery === null) return [];
+    const all = flattenFiles(state.tree);
+    const q = atQuery.toLowerCase();
+    const hits = q ? all.filter((p) => p.toLowerCase().includes(q)) : all;
+    // Source files first: an attachment is almost always a .matrix file, and a
+    // plain tree walk buries them under every asset and every folder of test
+    // fixtures. Shorter paths win ties — they are the ones people mean.
+    const rank = (p: string) => (/\.(matrix|mt)$/i.test(p) ? 0 : 1);
+    return hits
+      .slice()
+      .sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b))
+      .slice(0, 8);
+  }, [atQuery, state.tree]);
+
+  /** Replaces the trailing `@query` with a chip and closes the picker. */
+  const attachFile = useCallback((file: string) => {
+    setInput((cur) => cur.replace(/(^|\s)@[\w./-]*$/, '$1').replace(/\s+$/, ''));
+    setAttached((cur) => (cur.includes(file) ? cur : [...cur, file]));
+    setAtQuery(null);
+    setAtIndex(0);
+    taRef.current?.focus();
+  }, []);
+
+  /**
+   * Rough context size for the meter beside the model picker.
+   *
+   * Four characters per token is the standard English approximation and it is
+   * only ever shown with a `≈`. The point is not precision: it is that a user
+   * can watch a 32 K window fill up *before* the model starts forgetting the
+   * top of the conversation.
+   */
+  const contextEstimate = useMemo(() => {
+    const chars = messages.reduce((n, m) => n + m.content.length, 0) + input.length;
+    return Math.ceil(chars / 4);
+  }, [messages, input]);
+
+  const sendChat = async (raw: string, baseOverride?: ChatMessage[], attachOverride?: string[]) => {
     if (!ai || !state.ai.enabled || busy) return;
     const text = raw.trim();
     if (!text) return;
     setInput('');
+    // Attachments ride with the turn that used them, then the composer clears:
+    // a chip that survives a send silently re-attaches to the next question.
+    const files = (attachOverride ?? attached).slice();
+    if (files.length) setAttached([]);
     /**
      * Editing an earlier message replaces that turn and everything after it.
      * Replaying history from the *truncated* list matters: sending the old
@@ -930,7 +1060,14 @@ export function AIPane({
       state.tabs.map((t) => t.path)
     );
     const targetMsgIdx = base.length + 1;
-    begin(text, undefined, { kind: 'chat', prompt: text });
+    begin(text, undefined, { kind: 'chat', prompt: text, attached: files.length ? files : undefined }, files);
+    /**
+     * The attachment contents are read HERE, not when the chip was added: a
+     * file edited between attaching and sending must be attached as it is now,
+     * or the answer is grounded in bytes the user cannot see anywhere.
+     */
+    const attachmentBlock = await buildAttachmentBlock(files);
+    const message = attachmentBlock ? `${text}\n\n${attachmentBlock}` : text;
     // Ground the question in what the user is looking at: the selection when
     // there is one, otherwise the open buffer, plus the project index when the
     // toggle is on. Without this the chat answered from thin air while the
@@ -939,8 +1076,8 @@ export function AIPane({
     const selection = onGetSelection() ?? '';
     cancelRef.current = ai.chat(
       {
-        message: text,
-        messages: boundedHistory.length ? [...boundedHistory, { role: 'user', content: text }] : undefined,
+        message,
+        messages: boundedHistory.length ? [...boundedHistory, { role: 'user', content: message }] : undefined,
         path: target?.path,
         text: selection.trim() ? undefined : target?.text,
         selection: selection.trim() ? selection : undefined,
@@ -984,8 +1121,10 @@ export function AIPane({
               .filter(Boolean)
               .join(' · ') || undefined,
             // Every turn carries what produced it, so it can be regenerated or
-            // its prompt edited without retyping the question.
-            retry: { kind: 'chat', prompt: text },
+            // its prompt edited without retyping the question. The attachment
+            // list is part of that record: replaying the question without the
+            // files would silently ask a different one.
+            retry: { kind: 'chat', prompt: text, attached: files.length ? files : undefined },
           });
           for (const item of permissions) {
             if (item.action.kind === 'write_file' || item.action.kind === 'edit_file') {
@@ -1517,7 +1656,7 @@ export function AIPane({
     }
     const keep = messages.slice(0, Math.max(0, index - 1));
     setMessages(keep);
-    if (replay.kind === 'chat') sendChat(replay.prompt, keep);
+    if (replay.kind === 'chat') sendChat(replay.prompt, keep, replay.attached);
     else if (replay.kind === 'agent') runAgent(replay.prompt);
     else if (replay.kind === 'explain') runExplain(replay.prompt);
     else if (replay.kind === 'diagnose' && replay.diagnostics) runDiagnose(replay.diagnostics, replay.path, replay.text);
@@ -2022,6 +2161,15 @@ export function AIPane({
                     </span>
                   )}
                   {m.meta && <span className="aipane__msg-meta">{m.meta}</span>}
+                  {/* A quiet clock, not a headline: the useful question is
+                      "how long ago did I ask this", and a full date belongs in
+                      the tooltip. Messages restored from storage keep the time
+                      they were actually sent. */}
+                  {m.at && (
+                    <time className="aipane__msg-time" dateTime={new Date(m.at).toISOString()} title={new Date(m.at).toLocaleString()}>
+                      {new Date(m.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </time>
+                  )}
                 </div>
                 {m.proposal ? (
                   <>
@@ -2069,6 +2217,18 @@ export function AIPane({
                 ) : (
                   <>
                     <div className="aipane__msg-text">{m.content}</div>
+                    {/* The transcript keeps the attachment record after the
+                        composer chips are cleared — otherwise the answer reads
+                        as if it were grounded in nothing. */}
+                    {m.attached && m.attached.length > 0 && (
+                      <div className="aipane__chips aipane__chips--sent" data-testid="ai-msg-attached">
+                        {m.attached.map((file) => (
+                          <span key={file} className="aipane__chip" title={`Attached read-only for this turn: ${file}`}>
+                            <span className="aipane__chip-label">{file}</span>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                     {/* Editing an earlier question is the difference between a
                         conversation and a log: a typo, a missing detail or a
                         wrong file is corrected in place. */}
@@ -2312,6 +2472,51 @@ export function AIPane({
               onPointerDown={onComposerDragStart}
               onDoubleClick={() => setComposerFloor(null)}
             />
+            {attached.length > 0 && (
+              <div className="aipane__chips" data-testid="ai-chips">
+                {attached.map((file) => (
+                  <span key={file} className="aipane__chip" title={file}>
+                    <span className="aipane__chip-label">{file}</span>
+                    <button
+                      className="aipane__chip-x"
+                      onClick={() => setAttached((cur) => cur.filter((p) => p !== file))}
+                      title={`Remove ${file}`}
+                      aria-label={`Remove ${file}`}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            {/*
+              In flow, above the textarea, rather than a floating popover:
+              `.aipane__composer` clips its overflow for the rounded corners, so
+              an absolutely positioned list was cut off at the card edge. Capped
+              at five rows with its own scroll, so the transcript keeps most of
+              the pane while the picker is open.
+            */}
+            {atQuery !== null && atCandidates.length > 0 && (
+              <div className="aipane__at" data-testid="ai-at-picker" role="listbox" aria-label="Attach a workspace file">
+                {atCandidates.map((file, i) => (
+                  <button
+                    key={file}
+                    role="option"
+                    aria-selected={i === atIndex}
+                    className={`aipane__at-item${i === atIndex ? ' is-active' : ''}`}
+                    // mousedown + preventDefault: keeps focus in the textarea so
+                    // the user can keep typing straight after picking.
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      attachFile(file);
+                    }}
+                    title={file}
+                  >
+                    {file}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="aipane__input">
               <textarea
                 ref={taRef}
@@ -2321,8 +2526,41 @@ export function AIPane({
                 // Deliberately NOT disabled while a reply streams: drafting the
                 // next message during generation is normal in every chat UI,
                 // and the send button already guards on `busy`.
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setInput(value);
+                  // A trailing `@word` is a file reference being typed. Only the
+                  // end of the box counts — an `@` mid-sentence is just an
+                  // at-sign, and opening a picker there fights the user.
+                  const hit = /(^|\s)@([\w./-]*)$/.exec(value);
+                  setAtQuery(hit ? hit[2] : null);
+                  setAtIndex(0);
+                }}
                 onKeyDown={(e) => {
+                  // The picker owns the keyboard while it is open, or Enter
+                  // would send "@src/ma" instead of completing the filename.
+                  if (atQuery !== null && atCandidates.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setAtIndex((i) => (i + 1) % atCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setAtIndex((i) => (i - 1 + atCandidates.length) % atCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'Enter' || e.key === 'Tab') {
+                      e.preventDefault();
+                      attachFile(atCandidates[atIndex] ?? atCandidates[0]);
+                      return;
+                    }
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setAtQuery(null);
+                      return;
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     sendChat(input);
@@ -2424,6 +2662,29 @@ export function AIPane({
                   Stop
                 </button>
               )}
+              {/*
+                Context meter. Deliberately an estimate with a `≈`: the exact
+                tokenizer is server-side, and a precise-looking number that is
+                off by 30 % would be worse than an honest approximation. It
+                turns warning-coloured before the window is full, which is the
+                only moment the information is actionable.
+              */}
+              <span
+                className={`aipane__meter${
+                  state.ai.ctxTokens && contextEstimate > state.ai.ctxTokens * 0.8 ? ' aipane__meter--high' : ''
+                }`}
+                data-testid="ai-token-meter"
+                title={
+                  `About ${contextEstimate.toLocaleString()} tokens in this conversation (4 characters ≈ 1 token).` +
+                  (state.ai.ctxTokens
+                    ? ` The model's window is ${state.ai.ctxTokens.toLocaleString()} tokens; the oldest turns are trimmed first when it fills.`
+                    : '') +
+                  ' Attachments are counted once sent.'
+                }
+              >
+                ≈ {fmtTokens(contextEstimate)}
+                {state.ai.ctxTokens ? ` / ${fmtTokens(state.ai.ctxTokens)}` : ' tok'}
+              </span>
             </div>
             <div
               className="aipane__footnote"

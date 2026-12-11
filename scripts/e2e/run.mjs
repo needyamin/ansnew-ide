@@ -34,6 +34,7 @@ const SUITES = {
   retry: 'retry.mjs',
   'apply-undo-redo': 'apply-undo-redo.mjs',
   'long-content': 'long-content.mjs',
+  'context-chips': 'context-chips.mjs',
 };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

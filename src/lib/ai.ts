@@ -259,6 +259,9 @@ export function statusToAction(status: AiStatus) {
     errorKind: status.errorKind ?? null,
     hint: status.hint ?? null,
     startupMs: status.startupMs ?? null,
+    // Carried through so the composer can size its meter against the real
+    // window instead of a hard-coded 32 K.
+    ctxTokens: status.ctxTokens ?? null,
   };
 }
 

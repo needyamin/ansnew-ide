@@ -86,6 +86,13 @@ export interface IdeState {
     /** How long the resident engine took to load and verify, in ms. */
     startupMs: number | null;
     /**
+     * The resident model's context window, in tokens — null when no engine is
+     * running. The composer's meter compares the conversation estimate against
+     * this, which is the only way a user can see the window filling up before
+     * the oldest turns start being trimmed.
+     */
+    ctxTokens: number | null;
+    /**
      * Why the engine is not running (`spawn`, `port`, `model`, `memory`,
      * `inference`, `crash`, `timeout`, `config`) and one sentence the user can
      * act on. Kept apart from `lastError` because the UI routes on the class:
@@ -137,6 +144,7 @@ export const initialState: IdeState = {
     startupMs: null,
     errorKind: null,
     hint: null,
+    ctxTokens: null,
     enabled: true,
     preferredChatModelId: null,
     projectContext: false,
@@ -182,6 +190,7 @@ export type Action =
       errorKind?: string | null;
       hint?: string | null;
       startupMs?: number | null;
+      ctxTokens?: number | null;
     }
   | { type: 'toggleAi' }
   | { type: 'toggleAiProjectContext' }
@@ -343,6 +352,7 @@ export function reducer(state: IdeState, action: Action): IdeState {
           startupMs: action.startupMs === undefined ? state.ai.startupMs : action.startupMs,
           errorKind: action.errorKind === undefined ? (action.phase === 'ready' ? null : state.ai.errorKind) : action.errorKind,
           hint: action.hint === undefined ? (action.phase === 'ready' ? null : state.ai.hint) : action.hint,
+          ctxTokens: action.ctxTokens === undefined ? state.ai.ctxTokens : action.ctxTokens,
         },
       };
 
