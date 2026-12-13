@@ -98,3 +98,95 @@ export function hardwareInfo() {
     gpu: 'none usable — bundled llama.cpp build is CPU-only (plan §8 R4)',
   };
 }
+
+/**
+ * Picks the best default local AI model for the current PC's RAM & CPU cores,
+ * or recommends turning Local AI off by default on underpowered machines.
+ */
+export function recommendLocalAi(models = [], hw = hardwareInfo()) {
+  const totalRamBytes = Number(hw?.totalMemoryBytes) || 0;
+  const totalRamGB = Math.round((totalRamBytes / 1024 ** 3) * 10) / 10;
+  const logicalCores = Number(hw?.logicalCores) || 0;
+
+  const minReqForModel = (m) => {
+    const id = String(m?.id || '').toLowerCase();
+    const bytes = Number(m?.bytes ?? m?.manifestBytes ?? 0);
+    if (id.includes('7b') || bytes > 3.2e9) return { minRamGB: 16, minCores: 8 };
+    if (id.includes('9b') || id.includes('bonsai') || bytes > 1.8e9) return { minRamGB: 12, minCores: 6 };
+    return { minRamGB: 6, minCores: 4 };
+  };
+
+  let tier = 'unsupported';
+  let supported = true;
+  let defaultEnabled = true;
+
+  if (totalRamGB < 6 || logicalCores < 4) {
+    tier = 'unsupported';
+    supported = false;
+    defaultEnabled = false;
+  } else if (totalRamGB < 12 || logicalCores < 6) {
+    tier = 'light';
+  } else if (totalRamGB < 16 || logicalCores < 8) {
+    tier = 'balanced';
+  } else {
+    tier = 'performance';
+  }
+
+  const chatModels = (Array.isArray(models) ? models : []).filter((m) => {
+    if (!m || m.backend === 'remote') return false;
+    const tasks = m.tasks ?? [m.task];
+    return tasks.includes('chat');
+  });
+
+  let recommendedModelId = null;
+  if (supported && chatModels.length > 0) {
+    const findBy = (pred) => chatModels.find(pred)?.id ?? null;
+    if (tier === 'performance') {
+      recommendedModelId =
+        findBy((m) => String(m.id).includes('7b')) ??
+        findBy((m) => String(m.id).includes('bonsai') || String(m.id).includes('9b')) ??
+        chatModels[0].id;
+    } else if (tier === 'balanced') {
+      recommendedModelId =
+        findBy((m) => String(m.id).includes('bonsai') || String(m.id).includes('9b')) ??
+        findBy((m) => String(m.id).includes('1.5b')) ??
+        chatModels[0].id;
+    } else {
+      recommendedModelId =
+        findBy((m) => String(m.id).includes('1.5b')) ??
+        chatModels.slice().sort((a, b) => Number(a.bytes ?? a.manifestBytes ?? 0) - Number(b.bytes ?? b.manifestBytes ?? 0))[0].id;
+    }
+  }
+
+  const modelFits = {};
+  for (const m of Array.isArray(models) ? models : []) {
+    if (!m?.id || m.backend === 'remote') continue;
+    const req = minReqForModel(m);
+    if (totalRamGB < req.minRamGB || logicalCores < req.minCores) {
+      modelFits[m.id] = 'heavy';
+    } else if (m.id === recommendedModelId) {
+      modelFits[m.id] = 'recommended';
+    } else {
+      modelFits[m.id] = 'compatible';
+    }
+  }
+
+  const reason = !supported
+    ? `This PC (${totalRamGB} GB RAM, ${logicalCores} threads) is below the 6 GB RAM / 4 threads minimum for smooth local AI. Local AI is turned off by default so the IDE stays fast — add a cloud endpoint (+ API) or enable manually.`
+    : tier === 'light'
+      ? `Light profile (${totalRamGB} GB RAM, ${logicalCores} threads) — Qwen2.5 1.5B fits best without slowing your system.`
+      : tier === 'balanced'
+        ? `Balanced profile (${totalRamGB} GB RAM, ${logicalCores} threads) — Bonsai 9B gives high quality while keeping memory comfortable.`
+        : `Performance profile (${totalRamGB} GB RAM, ${logicalCores} threads) — Qwen2.5 7B unlocks maximum local code & chat quality.`;
+
+  return {
+    supported,
+    defaultEnabled,
+    tier,
+    recommendedModelId,
+    reason,
+    totalRamGB,
+    logicalCores,
+    modelFits,
+  };
+}

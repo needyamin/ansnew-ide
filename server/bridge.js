@@ -14,7 +14,7 @@
  */
 import express from 'express';
 import fs from 'node:fs/promises';
-import { realpathSync, readdirSync, statSync } from 'node:fs';
+import { realpathSync, readdirSync, statSync, watch as fsWatch, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
@@ -25,6 +25,9 @@ import { attachJsonRpcProxy } from './proxy.js';
 import { AiRuntime } from './ai/runtime.js';
 import { reapOrphanedModelServers } from './ai/reap.js';
 import { handleAiSocket, aiSummary } from './ai/socket.js';
+import { getConfig, setConfigOverride } from './ai/config.js';
+import { recommendLocalAi } from './ai/hardware.js';
+import { deleteProvider, isCustomModelId, publicProviders } from './ai/providers.js';
 import { applyPatch } from './ai/patch.js';
 import { createEcosystemManager } from './ecosystem.js';
 import { createToolchainManager } from './toolchain-manager.js';
@@ -219,7 +222,9 @@ app.get('/api/ecosystem/status', async (_req, res) => {
 app.post('/api/ecosystem/create', async (req, res) => {
   try {
     const { mode, name } = req.body || {};
-    res.json(await ecosystem.scaffoldProject({ mode, name }));
+    const out = await ecosystem.scaffoldProject({ mode, name });
+    bindWorkspaceWatcher();
+    res.json(out);
   } catch (err) {
     fail(res, err);
   }
@@ -228,7 +233,9 @@ app.post('/api/ecosystem/create', async (req, res) => {
 app.post('/api/ecosystem/select', async (req, res) => {
   try {
     const { slug } = req.body || {};
-    res.json(await ecosystem.selectProject(slug));
+    const out = await ecosystem.selectProject(slug);
+    bindWorkspaceWatcher();
+    res.json(out);
   } catch (err) {
     fail(res, err);
   }
@@ -537,6 +544,21 @@ app.get('/api/ai/status', async (_req, res) => {
   }
 });
 
+app.post('/api/ai/providers/delete', async (req, res) => {
+  try {
+    const targetId = String(req.body?.providerId ?? '').trim();
+    if (!targetId) throw new Error('providerId is required');
+    const st = aiRuntime.status();
+    const wasResident = st.endpoint?.id === targetId || st.model?.id === targetId;
+    const provider = deleteProvider(targetId);
+    if (wasResident) await aiRuntime.stop();
+    if (getConfig().chatModelId === provider.id) setConfigOverride({ chatModelId: null });
+    res.json({ ok: true, provider, providers: publicProviders(), status: aiRuntime.status(), ...(await aiSummary()) });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
 app.post('/api/ai/patch', async (req, res) => {
   try {
     const { baseline, proposed, hintStart, hintEnd, mode } = req.body || {};
@@ -639,6 +661,105 @@ app.post('/api/fs/delete', async (req, res) => {
   }
 });
 
+const SEARCH_SKIP_DIRS = new Set(['.git', 'node_modules', '.spid3r-data', '.sdk-backup', 'dist', 'build']);
+const MAX_SEARCH_FILE_BYTES = 512 * 1024;
+const MAX_SEARCH_MATCHES = 200;
+const MAX_SEARCH_PER_FILE = 20;
+
+app.get('/api/fs/search', async (req, res) => {
+  try {
+    const query = String(req.query.q ?? '').trim();
+    if (!query) {
+      return res.json({ ok: true, query: '', matches: [] });
+    }
+    const wsRoot = ecosystem.getWorkspaceRoot();
+    const needle = query.toLowerCase();
+    const matches = [];
+
+    async function walk(dir) {
+      if (matches.length >= MAX_SEARCH_MATCHES) return;
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (matches.length >= MAX_SEARCH_MATCHES) return;
+        if (entry.name.startsWith('.') && entry.name !== '.env' && entry.name !== '.env.example') {
+          if (SEARCH_SKIP_DIRS.has(entry.name) || entry.isDirectory()) continue;
+        }
+        if (SEARCH_SKIP_DIRS.has(entry.name)) continue;
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full);
+        } else if (entry.isFile()) {
+          let st;
+          try {
+            st = await fs.stat(full);
+          } catch {
+            continue;
+          }
+          if (st.size > MAX_SEARCH_FILE_BYTES) continue;
+          let buf;
+          try {
+            buf = await fs.readFile(full);
+          } catch {
+            continue;
+          }
+          if (buf.includes(0)) continue; // skip binary files
+          const relPath = path.relative(wsRoot, full).split(path.sep).join('/');
+          const lines = buf.toString('utf8').split(/\r?\n/);
+          let fileHits = 0;
+          for (let i = 0; i < lines.length; i += 1) {
+            const lineText = lines[i];
+            const idx = lineText.toLowerCase().indexOf(needle);
+            if (idx !== -1) {
+              matches.push({
+                path: relPath,
+                line: i + 1,
+                col: idx + 1,
+                text: lineText.slice(0, 260),
+              });
+              fileHits += 1;
+              if (fileHits >= MAX_SEARCH_PER_FILE || matches.length >= MAX_SEARCH_MATCHES) break;
+            }
+          }
+        }
+      }
+    }
+
+    await walk(wsRoot);
+    res.json({ ok: true, query, matches });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/fs/reveal', async (req, res) => {
+  try {
+    const abs = safeResolve(req.body?.path || '.');
+    const rel = path.relative(ecosystem.getWorkspaceRoot(), abs).split(path.sep).join('/') || '.';
+    if (process.env.SPID3R_NO_OPEN !== '1') {
+      const target = existsSync(abs) ? abs : path.dirname(abs);
+      if (process.platform === 'win32') {
+        const child = spawn('explorer.exe', [target], { detached: true, stdio: 'ignore', windowsHide: false });
+        child.unref();
+      } else if (process.platform === 'darwin') {
+        const child = spawn('open', [target], { detached: true, stdio: 'ignore' });
+        child.unref();
+      } else {
+        const child = spawn('xdg-open', [target], { detached: true, stdio: 'ignore' });
+        child.unref();
+      }
+    }
+    res.json({ ok: true, path: rel, abs });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
 // ---------------------------------------------------------------- exec (buffered)
 
 /**
@@ -655,9 +776,11 @@ function buildArgs({ action, file, engine, jit, extra = [] }) {
     case 'run':
       return ['run', `--engine=${eng}`, ...jitFlag, ...extra, file];
     case 'run-prof':
-      return ['run', `--engine=${eng}`, '--prof', ...extra, file];
+      // Opcode profiling requires the VM engine (--tree/--native do not emit opcode tables).
+      return ['run', '--engine=vm', '--prof', ...extra, file];
     case 'run-coverage':
-      return ['run', `--engine=${eng}`, '--coverage', ...extra, file];
+      // Line coverage is supported strictly by the VM engine.
+      return ['run', '--engine=vm', '--coverage', ...extra, file];
     case 'check':
       return ['check', file, '--json'];
     case 'fmt':
@@ -843,9 +966,70 @@ const aiRuntime = new AiRuntime({ onLog: (msg) => console.log(msg) });
 // what Windows delivers on console close (the launcher's window). A hard
 // TerminateProcess bypasses all of them — that residual is recorded in
 // plan §14 Phase 9, and the graceful paths are what the launcher and tests use.
+const fsWatchClients = new Set();
+let activeFsWatcher = null;
+let fsWatchTimer = null;
+let watchedRoot = '';
+
+function shouldIgnoreWatchPath(relPath) {
+  if (!relPath) return false;
+  const normalized = String(relPath).split(/[\\/]/).filter(Boolean);
+  return normalized.some(
+    (seg) => seg === '.git' || seg === 'node_modules' || seg === '.spid3r-data' || seg === '.sdk-backup'
+  );
+}
+
+function broadcastFsChange(relPath) {
+  const payload = JSON.stringify({ type: 'fs:changed', path: relPath || '' });
+  for (const client of fsWatchClients) {
+    if (client.readyState === 1) {
+      client.send(payload);
+    }
+  }
+}
+
+function bindWorkspaceWatcher() {
+  const wsRoot = ecosystem.getWorkspaceRoot();
+  if (watchedRoot === wsRoot && activeFsWatcher) return;
+  if (activeFsWatcher) {
+    try {
+      activeFsWatcher.close();
+    } catch {
+      /* ignore */
+    }
+    activeFsWatcher = null;
+  }
+  watchedRoot = wsRoot;
+  if (!existsSync(wsRoot)) return;
+  try {
+    activeFsWatcher = fsWatch(wsRoot, { recursive: true }, (_eventType, filename) => {
+      const rel = filename ? String(filename).split(path.sep).join('/') : '';
+      if (shouldIgnoreWatchPath(rel)) return;
+      if (fsWatchTimer) clearTimeout(fsWatchTimer);
+      fsWatchTimer = setTimeout(() => {
+        fsWatchTimer = null;
+        broadcastFsChange(rel);
+      }, 250);
+    });
+    activeFsWatcher.on('error', () => {
+      /* keep bridge resilient if directory vanishes */
+    });
+  } catch {
+    activeFsWatcher = null;
+  }
+}
+
 const stopAi = () => {
   aiRuntime.shutdown();
   void ecosystem.stopAllEcosystemServers();
+  if (activeFsWatcher) {
+    try {
+      activeFsWatcher.close();
+    } catch {
+      /* ignore */
+    }
+    activeFsWatcher = null;
+  }
 };
 process.on('exit', stopAi);
 process.on('SIGINT', () => {
@@ -885,7 +1069,7 @@ server.on('upgrade', (req, socket, head) => {
     return;
   }
 
-  if (!['/lsp', '/dap', '/exec', '/term', '/ai'].includes(pathname)) {
+  if (!['/lsp', '/dap', '/exec', '/term', '/ai', '/fs'].includes(pathname)) {
     socket.destroy();
     return;
   }
@@ -915,7 +1099,15 @@ wss.on('connection', (ws, req, pathname) => {
   }
 
   if (pathname === '/term') {
-    handleTermSocket(ws);
+    handleTermSocket(ws, req);
+    return;
+  }
+
+  if (pathname === '/fs') {
+    bindWorkspaceWatcher();
+    fsWatchClients.add(ws);
+    ws.on('close', () => fsWatchClients.delete(ws));
+    ws.on('error', () => fsWatchClients.delete(ws));
     return;
   }
 
@@ -934,6 +1126,13 @@ let chatWarmed = false;
 function warmChatEngine() {
   if (chatWarmed || process.env.SPID3R_NO_WARM === '1') return;
   chatWarmed = true;
+  const cfg = getConfig();
+  const rec = recommendLocalAi();
+  const effectiveEnabled = cfg.localAiEnabled ?? rec.defaultEnabled;
+  if (!effectiveEnabled && !isCustomModelId(cfg.chatModelId)) {
+    console.log(`[ai] warm start skipped: ${rec.reason}`);
+    return;
+  }
   // Wait for the orphan sweep first: spawning an engine while an orphaned one
   // still holds its port and its RAM is the exact duplicate the sweep exists to
   // prevent. The wait is bounded by reap.js's own timeout.
@@ -1030,10 +1229,39 @@ function handleExecSocket(ws, bin) {
  * interactive programs (spid3r repl, spid3r debug) all behave normally.
  * Falls back to a line-based shell if node-pty is unavailable.
  */
-async function handleTermSocket(ws) {
+function resolveShellBinary(shellOpt) {
+  const isWin = process.platform === 'win32';
+  const defaultShell = isWin ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/bash';
+  const requested = String(shellOpt || 'default').toLowerCase();
+  if (isWin) {
+    if (requested === 'powershell') return 'powershell.exe';
+    if (requested === 'cmd') return 'cmd.exe';
+    if (requested === 'bash') {
+      const candidates = [
+        'C:\\Program Files\\Git\\bin\\bash.exe',
+        'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+        'bash.exe',
+      ];
+      return candidates.find((p) => p === 'bash.exe' || existsSync(p)) || defaultShell;
+    }
+    return defaultShell;
+  }
+  if (requested === 'bash') return '/bin/bash';
+  if (requested === 'powershell') return 'pwsh';
+  return defaultShell;
+}
+
+async function handleTermSocket(ws, req) {
   let cwd = ecosystem.getWorkspaceRoot();
   const spid3rEnv = ecosystem.buildSpid3rEnv(cwd);
   const send = (obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
+  let shellOpt = 'default';
+  try {
+    const parsedUrl = new URL(req?.url || '/term', 'http://localhost');
+    shellOpt = parsedUrl.searchParams.get('shell') || 'default';
+  } catch {
+    shellOpt = 'default';
+  }
 
   let pty = null;
   try {
@@ -1052,23 +1280,39 @@ async function handleTermSocket(ws) {
   // dead socket would spawn a PTY that nobody can ever kill.
   if (ws.readyState !== 1) return;
 
-  const isWin = process.platform === 'win32';
-  const shell = isWin ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/bash';
+  const defaultShell = process.platform === 'win32' ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/bash';
+  const requestedShell = resolveShellBinary(shellOpt);
 
   let proc;
   try {
-    proc = pty.spawn(shell, [], {
+    proc = pty.spawn(requestedShell, [], {
       name: 'xterm-256color',
       cols: 100,
       rows: 24,
       cwd,
       env: { ...process.env, TERM: 'xterm-256color', ...spid3rEnv },
     });
-  } catch (err) {
-    // A bad COMSPEC or a missing ConPTY must not take the whole bridge down.
-    send({ type: 'stderr', data: `terminal unavailable: ${err.message}\n` });
-    send({ type: 'ready', cwd, pty: false });
-    return handleLineShell(ws);
+  } catch (firstErr) {
+    if (requestedShell !== defaultShell) {
+      try {
+        proc = pty.spawn(defaultShell, [], {
+          name: 'xterm-256color',
+          cols: 100,
+          rows: 24,
+          cwd,
+          env: { ...process.env, TERM: 'xterm-256color', ...spid3rEnv },
+        });
+      } catch (err) {
+        send({ type: 'stderr', data: `terminal unavailable: ${err.message}\n` });
+        send({ type: 'ready', cwd, pty: false });
+        return handleLineShell(ws);
+      }
+    } else {
+      // A bad COMSPEC or a missing ConPTY must not take the whole bridge down.
+      send({ type: 'stderr', data: `terminal unavailable: ${firstErr.message}\n` });
+      send({ type: 'ready', cwd, pty: false });
+      return handleLineShell(ws);
+    }
   }
 
   send({ type: 'ready', cwd, pty: true });
@@ -1200,6 +1444,7 @@ server.listen(PORT, HOST, async () => {
   // Resolve the toolchain version once, in the background, so the health
   // endpoint never has to spawn anything (see /api/info).
   primeSpid3rVersion();
+  bindWorkspaceWatcher();
   const { bin, source } = resolveSpid3rBin();
   await fs.mkdir(DEFAULT_WORKSPACE_ROOT, { recursive: true }).catch(() => {});
   console.log(`\n  Spid3r Studio bridge`);

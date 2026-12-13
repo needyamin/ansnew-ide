@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AiClient, type AiModelInfo } from '../lib/ai';
+import { AiClient, type AiModelInfo, type DownloadProgress, type ProviderInfo } from '../lib/ai';
 import { api, type SdkEntryStatus, type SdkManagerState, type StorageOverviewResponse } from '../lib/api';
 import { Codicon } from './icons';
 
@@ -36,6 +36,8 @@ export function StorageHubModal({
   const [storage, setStorage] = useState<StorageOverviewResponse | null>(null);
   const [sdkState, setSdkState] = useState<SdkManagerState | null>(null);
   const [models, setModels] = useState<AiModelInfo[]>([]);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [confirmProviderId, setConfirmProviderId] = useState<string | null>(null);
   const [modelsDir, setModelsDir] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,8 +53,12 @@ export function StorageHubModal({
   const [linkVersions, setLinkVersions] = useState<Record<string, string>>({ appstudio: '', spid3r_web: '' });
   const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
 
-  // Two-step model delete confirm
+  // Two-step model delete confirm + inline verify/download state
   const [confirmModelId, setConfirmModelId] = useState<string | null>(null);
+  const [modelVerdicts, setModelVerdicts] = useState<Record<string, string>>({});
+  const [downloadingModelId, setDownloadingModelId] = useState<string | null>(null);
+  const [dlProgress, setDlProgress] = useState<DownloadProgress | null>(null);
+  const cancelDlRef = useRef<(() => void) | null>(null);
 
   const refreshAll = useCallback(async () => {
     try {
@@ -65,6 +71,7 @@ export function StorageHubModal({
       setSdkState(sdk);
       if (mdl) {
         setModels(mdl.models);
+        setProviders(mdl.providers ?? []);
         setModelsDir(mdl.dir);
       }
       setError(null);
@@ -268,6 +275,74 @@ export function StorageHubModal({
       },
       onCancelled: () => setBusy(null),
     });
+  };
+
+  const handleVerifyModel = async (m: AiModelInfo) => {
+    if (!ai) return;
+    setModelVerdicts((v) => ({ ...v, [m.id]: 'hashing SHA-256…' }));
+    try {
+      const res = await ai.verifyModel(m.id);
+      setModelVerdicts((v) => ({
+        ...v,
+        [m.id]: res.ok
+          ? 'SHA-256 matches the manifest'
+          : `mismatch — ${res.reason ?? `${res.actual?.slice(0, 12)}… vs ${res.expected?.slice(0, 12)}…`}`,
+      }));
+    } catch (err) {
+      setModelVerdicts((v) => ({ ...v, [m.id]: `verify failed: ${(err as Error).message}` }));
+    }
+  };
+
+  const handleDownloadModel = (m: AiModelInfo) => {
+    if (!ai || downloadingModelId) return;
+    setDownloadingModelId(m.id);
+    setDlProgress({ phase: 'downloading', receivedBytes: 0, totalBytes: m.manifestBytes });
+    const handle = ai.download(m.id, {
+      onProgress: (p) => setDlProgress(p),
+      onDone: (res) => {
+        setDownloadingModelId(null);
+        setDlProgress(null);
+        cancelDlRef.current = null;
+        window.dispatchEvent(new Event('spid3r:ai-models-changed'));
+        onToast(`${m.id} installed and verified (${fmtBytes(res.bytes)})`, 'success');
+        void refreshAll();
+      },
+      onError: (msg) => {
+        setDownloadingModelId(null);
+        setDlProgress(null);
+        cancelDlRef.current = null;
+        onToast(`Download failed: ${msg}`, 'error');
+        void refreshAll();
+      },
+      onCancelled: () => {
+        setDownloadingModelId(null);
+        setDlProgress(null);
+        cancelDlRef.current = null;
+        onToast('Download cancelled — partial file preserved.', 'info');
+      },
+    });
+    cancelDlRef.current = handle.cancel;
+  };
+
+  const handleDeleteProvider = async (p: ProviderInfo) => {
+    if (confirmProviderId !== p.id) {
+      setConfirmProviderId(p.id);
+      setTimeout(() => setConfirmProviderId(null), 5000);
+      return;
+    }
+    setConfirmProviderId(null);
+    setBusy(`del-provider:${p.id}`);
+    try {
+      const res = await api.deleteAiProvider(p.id);
+      setProviders((res.providers as unknown as ProviderInfo[]) ?? []);
+      window.dispatchEvent(new Event('spid3r:ai-models-changed'));
+      onToast(`Deleted ${p.label}`, 'success');
+      void refreshAll();
+    } catch (err) {
+      onToast(`Delete failed: ${(err as Error).message}`, 'error');
+    } finally {
+      setBusy(null);
+    }
   };
 
   const sdkList: SdkEntryStatus[] = sdkState ? [sdkState.sdks.appstudio, sdkState.sdks.spid3r_web] : [];
@@ -478,6 +553,36 @@ export function StorageHubModal({
                   </button>
                 </div>
               </div>
+              {providers.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <div className="runview__section-title" style={{ marginBottom: 6 }}>
+                    CUSTOM APIs ({providers.length})
+                  </div>
+                  {providers.map((p) => (
+                    <div key={p.id} className="model-row" style={{ marginBottom: 6 }}>
+                      <div className="model-row__main">
+                        <div className="model-row__title">
+                          {p.label}
+                          <span className="model-row__badge">api</span>
+                        </div>
+                        <div className="model-row__meta">
+                          {p.model} · {p.hasKey ? `key ${p.keyHint}` : 'no key'}
+                        </div>
+                      </div>
+                      <div className="model-row__actions">
+                        <button
+                          className="mini"
+                          style={confirmProviderId === p.id ? { color: 'var(--error)' } : undefined}
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleDeleteProvider(p)}
+                        >
+                          {confirmProviderId === p.id ? 'confirm delete' : 'Delete'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -598,6 +703,36 @@ export function StorageHubModal({
                   )}
                 </div>
               ))}
+              {providers.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <div className="runview__section-title" style={{ marginBottom: 6 }}>
+                    CUSTOM APIs ({providers.length})
+                  </div>
+                  {providers.map((p) => (
+                    <div key={p.id} className="model-row" style={{ marginBottom: 6 }}>
+                      <div className="model-row__main">
+                        <div className="model-row__title">
+                          {p.label}
+                          <span className="model-row__badge">api</span>
+                        </div>
+                        <div className="model-row__meta">
+                          {p.model} · {p.hasKey ? `key ${p.keyHint}` : 'no key'}
+                        </div>
+                      </div>
+                      <div className="model-row__actions">
+                        <button
+                          className="mini"
+                          style={confirmProviderId === p.id ? { color: 'var(--error)' } : undefined}
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleDeleteProvider(p)}
+                        >
+                          {confirmProviderId === p.id ? 'confirm delete' : 'Delete'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
 
@@ -625,8 +760,13 @@ export function StorageHubModal({
               </div>
 
               {models
-                .filter((m) => !m.id.startsWith('custom:'))
-                .map((m) => (
+                .filter((m) => m.backend !== 'remote' && !m.id.startsWith('custom:'))
+                .map((m) => {
+                const isDl = downloadingModelId === m.id;
+                const dlPct = dlProgress?.totalBytes
+                  ? Math.min(100, Math.round(((dlProgress.receivedBytes ?? 0) / dlProgress.totalBytes) * 100))
+                  : null;
+                return (
                 <div key={m.id} className="model-row">
                   <div className="model-row__main">
                     <div className="model-row__title">
@@ -638,31 +778,84 @@ export function StorageHubModal({
                       {fmtBytes(m.present ? m.sizeBytes : m.manifestBytes)} · ctx {m.contextTokens} ·{' '}
                       {m.present ? 'installed' : 'not installed'}
                     </div>
+                    {modelVerdicts[m.id] && <div className="model-row__verdict">{modelVerdicts[m.id]}</div>}
+                    {isDl && dlProgress && (
+                      <div className="progress">
+                        <div className="progress__bar" style={{ width: `${dlPct ?? 8}%` }} />
+                        <span className="progress__label">
+                          {dlProgress.phase === 'verifying'
+                            ? 'verifying SHA-256…'
+                            : `${dlPct != null ? `${dlPct}%` : fmtBytes(dlProgress.receivedBytes)} of ${fmtBytes(dlProgress.totalBytes)}`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                   <div className="model-row__actions">
                     {m.present ? (
-                      <button
-                        className="mini"
-                        style={confirmModelId === m.id ? { color: 'var(--error)' } : undefined}
-                        disabled={Boolean(busy)}
-                        onClick={() => void handleDeleteModel(m)}
-                      >
-                        {confirmModelId === m.id ? 'confirm delete' : 'Delete'}
+                      <>
+                        <button
+                          className="mini"
+                          disabled={Boolean(busy) || Boolean(downloadingModelId) || !ai}
+                          onClick={() => void handleVerifyModel(m)}
+                        >
+                          Verify
+                        </button>
+                        <button
+                          className="mini"
+                          style={confirmModelId === m.id ? { color: 'var(--error)' } : undefined}
+                          disabled={Boolean(busy) || Boolean(downloadingModelId)}
+                          onClick={() => void handleDeleteModel(m)}
+                        >
+                          {confirmModelId === m.id ? 'confirm delete' : 'Delete'}
+                        </button>
+                      </>
+                    ) : isDl ? (
+                      <button className="mini" onClick={() => cancelDlRef.current?.()}>
+                        Cancel
                       </button>
                     ) : (
                       <button
                         className="mini mini--primary"
-                        onClick={() => {
-                          onClose();
-                          onOpenModelDownloader();
-                        }}
+                        disabled={Boolean(busy) || Boolean(downloadingModelId) || !ai}
+                        onClick={() => handleDownloadModel(m)}
                       >
                         Download
                       </button>
                     )}
                   </div>
                 </div>
-              ))}
+                );
+              })}
+              {providers.length > 0 && (
+                <div style={{ marginTop: 8 }}>
+                  <div className="runview__section-title" style={{ marginBottom: 6 }}>
+                    CUSTOM APIs ({providers.length})
+                  </div>
+                  {providers.map((p) => (
+                    <div key={p.id} className="model-row" style={{ marginBottom: 6 }}>
+                      <div className="model-row__main">
+                        <div className="model-row__title">
+                          {p.label}
+                          <span className="model-row__badge">api</span>
+                        </div>
+                        <div className="model-row__meta">
+                          {p.model} · {p.hasKey ? `key ${p.keyHint}` : 'no key'}
+                        </div>
+                      </div>
+                      <div className="model-row__actions">
+                        <button
+                          className="mini"
+                          style={confirmProviderId === p.id ? { color: 'var(--error)' } : undefined}
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleDeleteProvider(p)}
+                        >
+                          {confirmProviderId === p.id ? 'confirm delete' : 'Delete'}
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </>
           )}
         </div>

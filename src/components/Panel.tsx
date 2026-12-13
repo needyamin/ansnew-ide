@@ -72,6 +72,12 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
     }
   };
 
+  const [terminalOpened, setTerminalOpened] = useState(() => state.panelTab === 'terminal');
+
+  useEffect(() => {
+    if (state.panelTab === 'terminal') setTerminalOpened(true);
+  }, [state.panelTab]);
+
   const hidden = !state.panelVisible;
 
   const tabs: Array<{ id: PanelTab; label: string; count?: number }> = [
@@ -136,9 +142,11 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
           />
         )}
         {state.panelTab === 'output' && <Output />}
-        <div style={{ display: state.panelTab === 'terminal' ? 'block' : 'none', height: '100%' }}>
-          <TerminalPane />
-        </div>
+        {terminalOpened && (
+          <div style={{ display: state.panelTab === 'terminal' ? 'block' : 'none', height: '100%' }}>
+            <TerminalManager visible={!hidden && state.panelTab === 'terminal'} />
+          </div>
+        )}
         {state.panelTab === 'preview' && <PreviewPane />}
         {state.panelTab === 'bytecode' && <Bytecode />}
         {state.panelTab === 'profile' && <Profile />}
@@ -159,83 +167,110 @@ function Problems({
   onDiagnose: (d: Diagnostic & { path: string }) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [filter, setFilter] = useState('');
 
-  if (diagnostics.length === 0) {
-    return <div className="empty">No problems have been detected in the workspace.</div>;
-  }
+  const q = filter.trim().toLowerCase();
+  const visible = q
+    ? diagnostics.filter(
+        (d) =>
+          d.path.toLowerCase().includes(q) ||
+          d.message.toLowerCase().includes(q) ||
+          String(d.code || '').toLowerCase().includes(q)
+      )
+    : diagnostics;
 
   const byFile = new Map<string, Array<Diagnostic & { path: string }>>();
-  for (const d of diagnostics) {
+  for (const d of visible) {
     const list = byFile.get(d.path) || [];
     list.push(d);
     byFile.set(d.path, list);
   }
 
   return (
-    <div className="problems">
-      {[...byFile.entries()].map(([path, list]) => {
-        const isCollapsed = Boolean(collapsed[path]);
-        const parts = path.split('/');
-        const fileName = parts.pop() || path;
-        const dirPath = parts.join('/');
-        return (
-          <div key={path}>
-            <div
-              className="problems__group"
-              onClick={() => setCollapsed((cur) => ({ ...cur, [path]: !cur[path] }))}
-            >
-              <Codicon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={14} />
-              <span style={{ color: '#519ABA', display: 'grid', placeItems: 'center' }}>
-                <Codicon name="file-code" size={14} />
-              </span>
-              <span className="problems__group-name">{fileName}</span>
-              {dirPath && <span className="problems__group-dir">{dirPath}</span>}
-              <span className="panel__count">{list.length}</span>
-            </div>
-            {!isCollapsed &&
-              list.map((d, i) => {
-                const iconName = d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info';
-                const iconColor =
-                  d.severity === 'error' ? 'var(--error)' : d.severity === 'warning' ? 'var(--warning)' : 'var(--info)';
-                const srcLabel = d.source === 'check' ? 'spid3r' : 'lsp';
-                return (
-                  <div key={`${path}-${i}`} className="problem" onClick={() => onSelect(d)}>
-                    <span className="problem__icon" style={{ color: iconColor }}>
-                      <Codicon name={iconName} size={14} />
-                    </span>
-                    <span className="problem__msg" title={d.help ? `${d.message} — ${d.help}` : d.message}>
-                      {d.message}
-                    </span>
-                    <span
-                      className="problem__src"
-                      title={
-                        d.source === 'check'
-                          ? 'Reported by the compiler check pass'
-                          : 'Reported by the language server'
-                      }
-                    >
-                      {srcLabel}
-                      {d.code ? `(${d.code})` : ''}
-                    </span>
-                    <span className="problem__loc">
-                      [Ln {d.line}, Col {d.col}]
-                    </span>
-                    <button
-                      className="problem__ai"
-                      title="Explain this diagnostic with the local AI"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDiagnose(d);
-                      }}
-                    >
-                      <Codicon name="sparkle" size={13} />
-                    </button>
-                  </div>
-                );
-              })}
-          </div>
-        );
-      })}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="panel__toolbar" data-testid="problems-toolbar">
+        <input
+          className="vsinput panel__filter"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Filter problems (file, message, code)…"
+          aria-label="Filter problems"
+        />
+        <span className="panel__toolbar-meta">
+          {visible.length} / {diagnostics.length}
+        </span>
+      </div>
+      {diagnostics.length === 0 ? (
+        <div className="empty">No problems have been detected in the workspace.</div>
+      ) : visible.length === 0 ? (
+        <div className="empty">No problems match &ldquo;{filter}&rdquo;.</div>
+      ) : (
+        <div className="problems" style={{ flex: 1, overflow: 'auto' }}>
+          {[...byFile.entries()].map(([path, list]) => {
+            const isCollapsed = Boolean(collapsed[path]);
+            const parts = path.split('/');
+            const fileName = parts.pop() || path;
+            const dirPath = parts.join('/');
+            return (
+              <div key={path}>
+                <div
+                  className="problems__group"
+                  onClick={() => setCollapsed((cur) => ({ ...cur, [path]: !cur[path] }))}
+                >
+                  <Codicon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={14} />
+                  <span style={{ color: '#519ABA', display: 'grid', placeItems: 'center' }}>
+                    <Codicon name="file-code" size={14} />
+                  </span>
+                  <span className="problems__group-name">{fileName}</span>
+                  {dirPath && <span className="problems__group-dir">{dirPath}</span>}
+                  <span className="panel__count">{list.length}</span>
+                </div>
+                {!isCollapsed &&
+                  list.map((d, i) => {
+                    const iconName = d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info';
+                    const iconColor =
+                      d.severity === 'error' ? 'var(--error)' : d.severity === 'warning' ? 'var(--warning)' : 'var(--info)';
+                    const srcLabel = d.source === 'check' ? 'spid3r' : 'lsp';
+                    return (
+                      <div key={`${path}-${i}`} className="problem" onClick={() => onSelect(d)}>
+                        <span className="problem__icon" style={{ color: iconColor }}>
+                          <Codicon name={iconName} size={14} />
+                        </span>
+                        <span className="problem__msg" title={d.help ? `${d.message} — ${d.help}` : d.message}>
+                          {d.message}
+                        </span>
+                        <span
+                          className="problem__src"
+                          title={
+                            d.source === 'check'
+                              ? 'Reported by the compiler check pass'
+                              : 'Reported by the language server'
+                          }
+                        >
+                          {srcLabel}
+                          {d.code ? `(${d.code})` : ''}
+                        </span>
+                        <span className="problem__loc">
+                          [Ln {d.line}, Col {d.col}]
+                        </span>
+                        <button
+                          className="problem__ai"
+                          title="Explain this diagnostic with the local AI"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDiagnose(d);
+                          }}
+                        >
+                          <Codicon name="sparkle" size={13} />
+                        </button>
+                      </div>
+                    );
+                  })}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -372,44 +407,228 @@ function PreviewPane() {
 function Output() {
   const { state, dispatch } = useIde();
   const ref = useRef<HTMLDivElement>(null);
+  const [filter, setFilter] = useState('');
+  const [copied, setCopied] = useState(false);
+
+  const q = filter.trim().toLowerCase();
+  const visible = q ? state.output.filter((l) => l.text.toLowerCase().includes(q)) : state.output;
 
   useEffect(() => {
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [state.output]);
+  }, [state.output, filter]);
+
+  const handleCopyAll = async () => {
+    const raw = visible.map((l) => (l.kind === 'command' ? `$ ${l.text}` : l.text)).join('\n');
+    try {
+      await navigator.clipboard.writeText(raw);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
+    } catch {
+      /* clipboard permission denied */
+    }
+  };
 
   return (
-    <div ref={ref} style={{ height: '100%', overflow: 'auto' }}>
-      <div className="output">
-        {state.output.length === 0 && <span className="output__meta">No output yet. Run a file to see results.</span>}
-        {state.output.map((line, i) => (
-          <div key={i} className={`output__line--${line.kind}`}>
-            {line.kind === 'command' ? '$ ' : ''}
-            {line.text}
-          </div>
-        ))}
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="panel__toolbar" data-testid="output-toolbar">
+        <input
+          className="vsinput panel__filter"
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+          placeholder="Filter output lines…"
+          aria-label="Filter output"
+        />
+        <button className="mini" onClick={() => void handleCopyAll()} disabled={visible.length === 0}>
+          {copied ? 'Copied' : 'Copy All'}
+        </button>
+        <button className="mini" onClick={() => dispatch({ type: 'clearOutput' })} disabled={state.output.length === 0}>
+          Clear
+        </button>
       </div>
-      {state.output.length > 0 && (
-        <div style={{ padding: '0 12px 10px' }}>
-          <button className="btn" onClick={() => dispatch({ type: 'clearOutput' })}>
-            Clear
-          </button>
+      <div ref={ref} style={{ flex: 1, overflow: 'auto' }}>
+        <div className="output">
+          {state.output.length === 0 && <span className="output__meta">No output yet. Run a file to see results.</span>}
+          {state.output.length > 0 && visible.length === 0 && (
+            <span className="output__meta">No output lines match &ldquo;{filter}&rdquo;.</span>
+          )}
+          {visible.map((line, i) => (
+            <div key={i} className={`output__line--${line.kind}`}>
+              {line.kind === 'command' ? '$ ' : ''}
+              {line.text}
+            </div>
+          ))}
         </div>
-      )}
+      </div>
     </div>
   );
 }
 
 // ------------------------------------------------------------------ terminal
 
-function TerminalPane() {
+type ShellKind = 'default' | 'powershell' | 'cmd' | 'bash';
+
+interface TermSession {
+  id: number;
+  title: string;
+  shell: ShellKind;
+  clearCount: number;
+}
+
+function TerminalManager({ visible }: { visible: boolean }) {
+  const nextIdRef = useRef(2);
+  const [selectedShell, setSelectedShell] = useState<ShellKind>('default');
+  const [sessions, setSessions] = useState<TermSession[]>([{ id: 1, title: 'Terminal 1', shell: 'default', clearCount: 0 }]);
+  const [activeId, setActiveId] = useState(1);
+
+  const addTerminal = () => {
+    const id = nextIdRef.current++;
+    const shellLabel =
+      selectedShell === 'powershell' ? 'PowerShell' : selectedShell === 'cmd' ? 'CMD' : selectedShell === 'bash' ? 'Git Bash' : 'Terminal';
+    setSessions((prev) => [...prev, { id, title: `${shellLabel} ${id}`, shell: selectedShell, clearCount: 0 }]);
+    setActiveId(id);
+  };
+
+  const killTerminal = (id: number) => {
+    setSessions((prev) => {
+      if (prev.length <= 1) {
+        const nextId = nextIdRef.current++;
+        setActiveId(nextId);
+        return [{ id: nextId, title: `Terminal ${nextId}`, shell: selectedShell, clearCount: 0 }];
+      }
+      const next = prev.filter((s) => s.id !== id);
+      if (activeId === id) setActiveId(next[next.length - 1].id);
+      return next;
+    });
+  };
+
+  const clearActive = () => {
+    setSessions((prev) => prev.map((s) => (s.id === activeId ? { ...s, clearCount: s.clearCount + 1 } : s)));
+  };
+
+  return (
+    <div className="term-mgr" data-testid="terminal-manager">
+      <div className="term-mgr__bar">
+        <div className="term-mgr__tabs">
+          {sessions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`term-mgr__tab${s.id === activeId ? ' is-active' : ''}`}
+              onClick={() => setActiveId(s.id)}
+              title={`${s.title} (${s.shell})`}
+            >
+              <Codicon name="terminal" size={12} />
+              <span>{s.title}</span>
+              {sessions.length > 1 && (
+                <span
+                  className="term-mgr__tab-x"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    killTerminal(s.id);
+                  }}
+                  title="Close Terminal"
+                >
+                  ×
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        <div className="term-mgr__controls">
+          <select
+            className="vsselect term-mgr__shell"
+            value={selectedShell}
+            onChange={(e) => setSelectedShell(e.target.value as ShellKind)}
+            aria-label="Shell profile"
+            title="Shell profile for new terminals"
+          >
+            <option value="default">Default Shell</option>
+            <option value="powershell">PowerShell</option>
+            <option value="cmd">Command Prompt</option>
+            <option value="bash">Git Bash</option>
+          </select>
+          <button type="button" className="mini" onClick={addTerminal} title="New Terminal">
+            + New Terminal
+          </button>
+          <button type="button" className="mini" onClick={clearActive} title="Clear Active Terminal">
+            Clear
+          </button>
+          <button type="button" className="mini" onClick={() => killTerminal(activeId)} title="Kill Active Terminal">
+            Kill
+          </button>
+        </div>
+      </div>
+      <div className="term-mgr__panes">
+        {sessions.map((s) => (
+          <div key={s.id} style={{ display: s.id === activeId ? 'block' : 'none', height: '100%' }}>
+            <TerminalPane shell={s.shell} visible={visible && s.id === activeId} clearSignal={s.clearCount} />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+let activeTerminalInstance: XTerm | null = null;
+const pendingTerminalWrites: string[] = [];
+
+function normalizeTerminalText(data: string): string {
+  return data.replace(/\r\n/g, '\n').replace(/\r/g, '\n').replace(/\n/g, '\r\n');
+}
+
+export function writeToTerminal(data: string): void {
+  if (!data) return;
+  const normalized = normalizeTerminalText(data);
+  if (activeTerminalInstance) {
+    activeTerminalInstance.write(normalized);
+    return;
+  }
+  pendingTerminalWrites.push(normalized);
+  if (pendingTerminalWrites.length > 500) pendingTerminalWrites.shift();
+}
+
+function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visible: boolean; clearSignal: number }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
+  const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const modeRef = useRef<'pty' | 'line'>('pty');
+  const readyRef = useRef(false);
   const [, setMode] = useState<'pty' | 'line'>('pty');
 
   useEffect(() => {
-    if (!hostRef.current) return;
+    if (clearSignal > 0) {
+      termRef.current?.clear();
+    }
+  }, [clearSignal]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (termRef.current && readyRef.current) {
+      activeTerminalInstance = termRef.current;
+      while (pendingTerminalWrites.length > 0) {
+        activeTerminalInstance.write(pendingTerminalWrites.shift()!);
+      }
+    }
+    const id = requestAnimationFrame(() => {
+      try {
+        fitRef.current?.fit();
+        const t = termRef.current;
+        const ws = wsRef.current;
+        if (t && modeRef.current === 'pty' && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: t.cols, rows: t.rows }));
+        }
+      } catch {
+        /* ignore */
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [visible]);
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    let disposed = false;
 
     const term = new XTerm({
       fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
@@ -434,25 +653,69 @@ function TerminalPane() {
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.open(hostRef.current);
-    fit.fit();
+    term.open(host);
+    (host as unknown as { __xterm?: XTerm }).__xterm = term;
+    fitRef.current = fit;
     termRef.current = term;
 
-    const ws = new WebSocket(wsUrl('/term'));
+    const ws = new WebSocket(wsUrl(`/term?shell=${encodeURIComponent(shell)}`));
     wsRef.current = ws;
 
+    let flushTimer: number | null = null;
+    const activateAndFlush = () => {
+      if (disposed) return;
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      readyRef.current = true;
+      activeTerminalInstance = term;
+      while (pendingTerminalWrites.length > 0) {
+        term.write(pendingTerminalWrites.shift()!);
+      }
+    };
+    const scheduleActivate = (delayMs: number) => {
+      if (readyRef.current || disposed) return;
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
+      flushTimer = window.setTimeout(activateAndFlush, delayMs);
+    };
+    // Safety fallback in case line-mode or a silent shell emits no initial stdout burst.
+    scheduleActivate(700);
+
+    const safeFit = () => {
+      if (disposed || !host.isConnected || host.clientWidth === 0 || host.clientHeight === 0) return;
+      try {
+        fit.fit();
+        if (modeRef.current === 'pty' && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+        }
+      } catch {
+        /* host hidden or xterm renderer still initializing */
+      }
+    };
+
+    const initFitRaf = requestAnimationFrame(safeFit);
+
     ws.onmessage = (ev) => {
+      if (disposed) return;
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
         case 'ready':
           modeRef.current = msg.pty ? 'pty' : 'line';
           setMode(msg.pty ? 'pty' : 'line');
           term.writeln(`\x1b[90mSpid3r Studio terminal — ${msg.cwd}\x1b[0m`);
-          if (!msg.pty) term.writeln('\x1b[33m(line mode: node-pty unavailable)\x1b[0m');
-          term.writeln('');
+          if (!msg.pty) {
+            term.writeln('\x1b[33m(line mode: node-pty unavailable)\x1b[0m');
+            term.writeln('');
+            activateAndFlush();
+          } else {
+            term.writeln('');
+            scheduleActivate(450);
+          }
           break;
         case 'stdout':
           term.write(msg.data);
+          if (!readyRef.current) scheduleActivate(100);
           break;
         case 'stderr':
           term.write(`\x1b[31m${msg.data}\x1b[0m`);
@@ -490,27 +753,30 @@ function TerminalPane() {
       }
     });
 
-    const onResize = () => {
-      try {
-        fit.fit();
-        if (modeRef.current === 'pty' && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-        }
-      } catch {
-        /* host hidden */
-      }
-    };
-    const observer = new ResizeObserver(onResize);
-    observer.observe(hostRef.current);
-    window.addEventListener('resize', onResize);
+    const observer = new ResizeObserver(safeFit);
+    observer.observe(host);
+    window.addEventListener('resize', safeFit);
 
     return () => {
+      disposed = true;
+      cancelAnimationFrame(initFitRaf);
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
       observer.disconnect();
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', safeFit);
+      if (activeTerminalInstance === term) activeTerminalInstance = null;
+      termRef.current = null;
+      fitRef.current = null;
+      wsRef.current = null;
       ws.close();
-      term.dispose();
+      requestAnimationFrame(() => {
+        try {
+          term.dispose();
+        } catch {
+          /* already disposed */
+        }
+      });
     };
-  }, []);
+  }, [shell]);
 
   return <div ref={hostRef} className="terminal" />;
 }

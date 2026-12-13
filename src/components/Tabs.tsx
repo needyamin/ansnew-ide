@@ -18,6 +18,7 @@ interface Props {
   onCloseActive: () => void;
   onOpenPreview: () => void;
   onOpenWizard: () => void;
+  onSplitEditor: () => void;
 }
 
 function fileIconColor(name: string): string {
@@ -47,6 +48,7 @@ export function Tabs({
   onCloseActive,
   onOpenPreview,
   onOpenWizard,
+  onSplitEditor,
 }: Props) {
   const { state } = useIde();
   const [openMenu, setOpenMenu] = useState<'run' | 'more' | null>(null);
@@ -173,6 +175,15 @@ export function Tabs({
               </button>
             </div>
           )}
+
+          <button
+            type="button"
+            className={`editor-actions__btn${state.splitPath ? ' is-active' : ''}`}
+            onClick={onSplitEditor}
+            title={state.splitPath ? 'Close Split Editor' : 'Split Editor Right'}
+          >
+            <Codicon name="split-horizontal" size={15} />
+          </button>
 
           <button
             type="button"

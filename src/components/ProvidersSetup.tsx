@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiClient, type ProbeResult, type ProviderInfo } from '../lib/ai';
+import { api } from '../lib/api';
 
 /**
  * Custom AI endpoints — "bring your own API".
@@ -43,6 +44,7 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
   const [testing, setTesting] = useState(false);
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   /** Why the last switch failed — kept on screen, not only in a toast. */
   const [switchError, setSwitchError] = useState<string | null>(null);
   const deleteTimer = useRef<number | null>(null);
@@ -96,12 +98,15 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
    * verdict 150 ms later only buries that verdict.
    */
   const useForChat = (p: ProviderInfo) => {
-    if (!ai) return;
+    if (!ai) {
+      setError('AI bridge is connecting — try again in a moment.');
+      return;
+    }
     setSwitchError(null);
     ai.selectModel(p.id, {
       onDone: () => {
         reconcile();
-        onToast(`Chat model: ${p.label}`, 'success');
+        onToast(`Active: ${p.label}`, 'success');
       },
       onError: (message) => {
         setSwitchError(message);
@@ -112,7 +117,11 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
   };
 
   const save = () => {
-    if (!ai || saving) return;
+    if (saving) return;
+    if (!ai) {
+      setError('AI bridge is connecting — try again in a moment.');
+      return;
+    }
     setSaving(true);
     setError(null);
     ai.saveProvider(
@@ -124,20 +133,15 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
           setProviders(res.providers ?? []);
           setForm(EMPTY);
           setProbe(null);
-          window.dispatchEvent(new Event('spid3r:ai-models-changed'));
+          reconcile();
           if (!saved) {
-            onToast('Endpoint saved.', 'success');
+            onToast('API saved.', 'success');
             return;
           }
           onToast(`${saved.label} saved.`, 'success');
-          // Adding an endpoint is intent to use it. If chat already runs on
-          // another custom endpoint, leave that choice alone.
           if (!String(activeId ?? '').startsWith('custom:')) {
             ai.selectModel(saved.id, {
-              onDone: () => {
-                reconcile();
-                onToast(`Chat model: ${saved.label}`, 'success');
-              },
+              onDone: () => reconcile(),
               onError: (message) => {
                 setSwitchError(message);
                 reconcile();
@@ -155,14 +159,18 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
   };
 
   const test = () => {
-    if (!ai || testing) return;
+    if (testing) return;
+    if (!ai) {
+      setProbe({ ok: false, error: 'AI bridge is connecting.' });
+      return;
+    }
     setTesting(true);
     setProbe(null);
     setError(null);
     ai.testProvider({ ...form }, {
       onDone: (res) => {
         setTesting(false);
-        setProbe(res.probe ?? { ok: false, error: 'no verdict returned' });
+        setProbe(res.probe ?? { ok: false, error: 'No response' });
       },
       onError: (message) => {
         setTesting(false);
@@ -177,33 +185,35 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
     deleteTimer.current = window.setTimeout(() => setConfirmDeleteId(null), 5000);
   };
 
-  const remove = (p: ProviderInfo) => {
-    if (!ai) return;
+  const remove = async (p: ProviderInfo) => {
+    if (deletingId) return;
     setConfirmDeleteId(null);
     if (deleteTimer.current) window.clearTimeout(deleteTimer.current);
-    ai.deleteProvider(p.id, {
-      onDone: (res) => {
-        setProviders(res.providers ?? []);
-        window.dispatchEvent(new Event('spid3r:ai-models-changed'));
-        onToast(`${p.label} removed.`, 'success');
-      },
-      onError: (message) => onToast(message, 'error'),
-    });
+    setDeletingId(p.id);
+    setError(null);
+    try {
+      const res = await api.deleteAiProvider(p.id);
+      setProviders((res.providers as unknown as ProviderInfo[]) ?? []);
+      reconcile();
+      onToast(`${p.label} deleted.`, 'success');
+    } catch (err) {
+      const message = (err as Error).message;
+      setError(message);
+      onToast(message, 'error');
+    } finally {
+      setDeletingId(null);
+    }
   };
 
   const canSave = Boolean(form.baseUrl.trim() && form.model.trim()) && !saving;
-  const activeIsCustom = String(activeId ?? '').startsWith('custom:');
 
   return (
     <div className="scrim" onClick={onClose}>
       <div className="modal modal--providers" onClick={(e) => e.stopPropagation()} data-testid="providers-setup">
         <div className="modal__head">
           <div>
-            <div className="modal__title">AI providers</div>
-            <div className="modal__sub">
-              Chat and Explain can run on any OpenAI-compatible endpoint you own. Generate, Refactor and inline completion still need
-              local weights.
-            </div>
+            <div className="modal__title">Custom API</div>
+            <div className="modal__sub">Add an OpenAI-compatible API for chat.</div>
           </div>
           <button className="mini" onClick={onClose}>
             Close
@@ -214,31 +224,43 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
           {switchError && <div className="modal__error">{switchError}</div>}
           {providers.map((p) => {
             const isActive = activeId === p.id;
+            const isDeleting = deletingId === p.id;
             return (
               <div key={p.id} className="model-row">
                 <div className="model-row__main">
                   <div className="model-row__title">
                     {p.label}
-                    <span className="model-row__badge">api</span>
-                    {isActive && <span className="model-row__badge model-row__badge--active">in use</span>}
+                    {isActive && <span className="model-row__badge model-row__badge--active">Active</span>}
                   </div>
                   <div className="model-row__meta">
                     {hostOf(p.baseUrl)} · {p.model}
-                  </div>
-                  <div className="model-row__note">
-                    {p.hasKey ? `key ${p.keyHint}` : 'no key'} · requests leave this machine only while this endpoint is selected
+                    {p.hasKey ? ` · ${p.keyHint}` : ''}
                   </div>
                 </div>
                 <div className="model-row__actions">
-                  <button className="mini" onClick={() => useForChat(p)} disabled={isActive} title="Use this endpoint for Chat and Explain">
-                    {isActive ? 'in use' : 'Use for chat'}
+                  <button className="mini" onClick={() => useForChat(p)} disabled={isActive || isDeleting}>
+                    {isActive ? 'Active' : 'Use'}
                   </button>
-                  {confirmDeleteId === p.id ? (
-                    <button className="mini" style={{ color: 'var(--error)' }} onClick={() => remove(p)} title="Second click removes the endpoint and its stored key">
-                      confirm delete
+                  {isDeleting ? (
+                    <button className="mini" disabled>
+                      Removing…
+                    </button>
+                  ) : confirmDeleteId === p.id ? (
+                    <button
+                      className="mini"
+                      style={{ color: 'var(--error)' }}
+                      onClick={() => remove(p)}
+                      title="Confirm delete"
+                    >
+                      Confirm
                     </button>
                   ) : (
-                    <button className="mini" onClick={() => beginConfirmDelete(p.id)} title="Remove this endpoint and its stored key">
+                    <button
+                      className="mini"
+                      disabled={Boolean(deletingId)}
+                      onClick={() => beginConfirmDelete(p.id)}
+                      title="Delete endpoint"
+                    >
                       Delete
                     </button>
                   )}
@@ -247,15 +269,10 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
             );
           })}
 
-          {!providers.length && !error && (
-            <div className="empty">
-              No custom API yet. Add any OpenAI-compatible endpoint: base URL, API key, and the exact model id your server expects. Chat
-              and Explain will use it — inline completion and Generate still need a local model.
-            </div>
-          )}
+          {!providers.length && !error && <div className="empty">No custom API added.</div>}
 
           <div className="provider-form">
-            <div className="provider-form__title">Add an endpoint</div>
+            <div className="provider-form__title">Add API</div>
             <div className="provider-form__grid">
               <label className="provider-form__field">
                 <span>Name</span>
@@ -268,11 +285,11 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
                 />
               </label>
               <label className="provider-form__field">
-                <span>Model</span>
+                <span>Model ID</span>
                 <input
                   value={form.model}
                   onChange={(e) => set({ model: e.target.value })}
-                  placeholder="qwen2.5-coder-1.5b"
+                  placeholder="gpt-4o-mini"
                   spellCheck={false}
                   aria-label="Model id"
                 />
@@ -288,37 +305,30 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
                 />
               </label>
               <label className="provider-form__field provider-form__field--wide">
-                <span>API key</span>
+                <span>API Key</span>
                 <input
                   type="password"
                   value={form.apiKey}
                   onChange={(e) => set({ apiKey: e.target.value })}
-                  placeholder="optional — leave empty for endpoints on your network"
+                  placeholder="Optional"
                   spellCheck={false}
                   autoComplete="off"
                   aria-label="API key"
                 />
               </label>
             </div>
-            <div className="provider-form__hint">
-              Paste the URL you would curl, with or without <code>/chat/completions</code> — it is normalized on save.
-            </div>
             <div className="provider-form__actions">
               <button className="mini" onClick={test} disabled={testing || !form.baseUrl.trim() || !form.model.trim()}>
-                {testing ? 'testing…' : 'Test'}
+                {testing ? 'Testing…' : 'Test'}
               </button>
               <button className="mini mini--primary" onClick={save} disabled={!canSave}>
-                {saving ? 'saving…' : 'Save'}
+                {saving ? 'Saving…' : 'Save'}
               </button>
             </div>
             {probe && (
               <div className={`provider-form__verdict${probe.ok ? ' provider-form__verdict--ok' : ' provider-form__verdict--bad'}`}>
                 {probe.ok
-                  ? `Connected in ${probe.latencyMs ?? '?'} ms — one-token reply received.${
-                      probe.modelFound === false
-                        ? ` That server does not list “${form.model}”, so the model id may be wrong.`
-                        : ''
-                    }`
+                  ? `Connected (${probe.latencyMs ?? '?'} ms)${probe.modelFound === false ? ` — model “${form.model}” not listed` : ''}`
                   : probe.error}
               </div>
             )}
@@ -327,16 +337,9 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
         </div>
 
         <div className="modal__foot">
-          <span className="modal__path">
-            {activeIsCustom
-              ? 'Chat is on a custom endpoint — inline completion still runs locally.'
-              : // Not a hard-coded path: SPID3R_AI_CONFIG can move the file, so
-                // naming one would be wrong on a machine that sets it.
-                'Keys are stored unencrypted in Spid3r’s local config file (gitignored).'}{' '}
-            <button className="linkbtn" onClick={onOpenModels}>
-              Local models
-            </button>
-          </span>
+          <button className="linkbtn" onClick={onOpenModels}>
+            Local models
+          </button>
         </div>
       </div>
     </div>

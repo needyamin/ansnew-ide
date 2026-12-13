@@ -64,6 +64,18 @@ export interface AiStatus {
   } | null;
 }
 
+export interface AiHardwareRecommendation {
+  supported: boolean;
+  defaultEnabled: boolean;
+  effectiveLocalAiEnabled?: boolean;
+  tier: 'unsupported' | 'light' | 'balanced' | 'performance';
+  recommendedModelId: string | null;
+  reason: string;
+  totalRamGB: number;
+  logicalCores: number;
+  modelFits: Record<string, 'recommended' | 'compatible' | 'heavy'>;
+}
+
 export interface AiModelInfo {
   id: string;
   task: string;
@@ -76,6 +88,8 @@ export interface AiModelInfo {
   present: boolean;
   /** Ready to serve — the weights are on disk. */
   usable?: boolean;
+  recommended?: boolean;
+  fit?: 'recommended' | 'compatible' | 'heavy' | null;
   sizeBytes: number;
   /** Size declared by the manifest — known before anything is downloaded. */
   manifestBytes?: number;
@@ -642,10 +656,18 @@ export class AiClient {
    *
    * `retries: 0` gives explicit user-triggered commands the fast-fail behaviour.
    */
-  static fetchStatus(opts: { retries?: number } = {}): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
+  static fetchStatus(opts: { retries?: number } = {}): Promise<{
+    status: AiStatus;
+    models: AiModelInfo[];
+    recommendation?: AiHardwareRecommendation;
+  }> {
     const rounds = 1 + (opts.retries ?? 3);
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    const attempt = async (): Promise<{ status: AiStatus; models: AiModelInfo[] }> => {
+    const attempt = async (): Promise<{
+      status: AiStatus;
+      models: AiModelInfo[];
+      recommendation?: AiHardwareRecommendation;
+    }> => {
       try {
         return await AiClient.wsStatusOnce(8000);
       } catch {
@@ -672,7 +694,11 @@ export class AiClient {
   }
 
   /** One WebSocket status attempt: open → ask → answer, bounded. */
-  private static wsStatusOnce(timeoutMs: number): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
+  private static wsStatusOnce(timeoutMs: number): Promise<{
+    status: AiStatus;
+    models: AiModelInfo[];
+    recommendation?: AiHardwareRecommendation;
+  }> {
     return new Promise((resolve, reject) => {
       let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
@@ -691,7 +717,7 @@ export class AiClient {
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'status') {
-          done(() => resolve({ status: msg.status, models: msg.models }));
+          done(() => resolve({ status: msg.status, models: msg.models, recommendation: msg.recommendation }));
         } else if (msg.type === 'error') {
           done(() => reject(new Error(msg.message)));
         }
@@ -703,12 +729,16 @@ export class AiClient {
   }
 
   /** REST fallback for the status probe — no WebSocket state involved. */
-  private static async restStatus(timeoutMs: number): Promise<{ status: AiStatus; models: AiModelInfo[] }> {
+  private static async restStatus(timeoutMs: number): Promise<{
+    status: AiStatus;
+    models: AiModelInfo[];
+    recommendation?: AiHardwareRecommendation;
+  }> {
     const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(timeoutMs) });
     if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
     const body = await res.json();
     if (!body?.ok || !body?.status) throw new Error('REST status payload malformed');
-    return { status: body.status, models: body.models ?? [] };
+    return { status: body.status, models: body.models ?? [], recommendation: body.recommendation };
   }
 
   /** One-shot workspace index — the real file list the model is grounded in. */

@@ -54,7 +54,7 @@ fn main() {
         let risky = 10 / 0;
         println(string(risky));
     } catch err {
-        println("caught: division by zero");
+        println("caught: division by zero (" + string(err) + ")");
     }
 
     return 0;

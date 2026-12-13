@@ -73,11 +73,13 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders,
   /** The named-model auto-download fires once per mount, whatever the outcome. */
   const autoStartedRef = useRef(false);
 
+  const isLocalModel = (m: AiModelInfo) => m.backend !== 'remote' && !m.id.startsWith('custom:');
+
   const refresh = useCallback(() => {
     setLoading(true);
     AiClient.fetchModels()
       .then((res) => {
-        setModels(res.models);
+        setModels(res.models.filter(isLocalModel));
         setDir(res.dir);
         setError(null);
       })
@@ -134,7 +136,8 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders,
         rateRef.current = null;
         setRateBps(0);
         cancelRef.current = null;
-        setModels(result.models.length ? result.models : models);
+        const localList = result.models.filter(isLocalModel);
+        setModels(localList.length ? localList : models);
         window.dispatchEvent(new Event('spid3r:ai-models-changed'));
         onToast(`${model.id} installed and verified (${mb(result.bytes)}).`, 'success');
         refresh();
@@ -174,7 +177,8 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders,
     ai.deleteModel(model.id, {
       onDone: (result) => {
         setBusyId(null);
-        setModels(result.models.length ? result.models : models);
+        const localList = result.models.filter(isLocalModel);
+        setModels(localList.length ? localList : models);
         window.dispatchEvent(new Event('spid3r:ai-models-changed'));
         onToast(`${model.id} deleted — freed ${gb(result.deleted?.freedBytes ?? model.manifestBytes)}.`, 'success');
         refresh();
@@ -258,6 +262,10 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders,
                 <div className="model-row__main">
                   <div className="model-row__title">
                     {m.id}
+                    {m.recommended && <span className="model-row__badge model-row__badge--active">Recommended</span>}
+                    {m.fit === 'heavy' && (
+                      <span className="model-row__badge model-row__badge--gated">Heavy for this PC</span>
+                    )}
                     <span className="model-row__badge">{(m.tasks ?? [m.task]).join(' + ')}</span>
                     {m.quant && <span className="model-row__badge">{m.quant}</span>}
                     <span className={`model-row__badge${licence.gated ? ' model-row__badge--gated' : ''}`}>{licence.short}</span>

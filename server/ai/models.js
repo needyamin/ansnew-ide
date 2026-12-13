@@ -20,6 +20,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { getActiveModelsDir } from '../storage-manager.js';
+import { recommendLocalAi } from './hardware.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -115,6 +116,13 @@ export async function modelForTask(task, preferredId = null) {
   if (preferredId) {
     const preferred = candidates.find((m) => m.id === preferredId);
     if (preferred && (await usable(preferred))) return preferred;
+  }
+  if (task === 'chat') {
+    const rec = recommendLocalAi(manifest.models);
+    if (rec.recommendedModelId) {
+      const smart = candidates.find((m) => m.id === rec.recommendedModelId);
+      if (smart && (await usable(smart))) return smart;
+    }
   }
   for (const entry of candidates) {
     if (await usable(entry)) return entry;
@@ -284,7 +292,18 @@ export async function deleteModel(modelId, { modelsDir = getModelsDir() } = {}) 
     const st = await fs.stat(t).catch(() => null);
     if (!st) continue;
     freedBytes += st.isDirectory() ? await treeSize(t) : st.size;
-    await fs.rm(t, { recursive: true, force: true });
+    let lastErr = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        await fs.rm(t, { recursive: true, force: true });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+    if (lastErr) throw lastErr;
   }
   return { freedBytes };
 }

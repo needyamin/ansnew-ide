@@ -220,12 +220,21 @@ export interface EcosystemSwitchResponse {
   activeFile: string | null;
 }
 
+export interface SearchMatch {
+  path: string;
+  line: number;
+  col: number;
+  text: string;
+}
+
 export interface EcosystemActionResponse {
   ok: boolean;
   code: number;
   stdout: string;
   stderr: string;
   launched?: boolean;
+  artifactDir?: string;
+  artifactAbs?: string;
 }
 
 export interface EcosystemServerResponse {
@@ -254,6 +263,12 @@ export const api = {
   rename: (from: string, to: string) => post<{ ok: boolean }>('/api/fs/rename', { from, to }),
 
   remove: (path: string) => post<{ ok: boolean }>('/api/fs/delete', { path }),
+
+  search: (q: string) =>
+    get<{ ok: boolean; query: string; matches: SearchMatch[] }>(`/api/fs/search?q=${encodeURIComponent(q)}`),
+
+  revealPath: (path: string) =>
+    post<{ ok: boolean; path: string; abs: string }>('/api/fs/reveal', { path }),
 
   exec: (body: { action: string; file?: string; engine?: string; jit?: string; extra?: string[] }) =>
     post<ExecResult>('/api/exec', body),
@@ -361,6 +376,9 @@ export const api = {
 
   toolchainDelete: (version?: string) => post<ToolchainActionResponse>('/api/toolchain/delete', { version }),
 
+  deleteAiProvider: (providerId: string) =>
+    post<{ ok: boolean; providers?: Array<Record<string, unknown>> }>('/api/ai/providers/delete', { providerId }),
+
   aiPatch: async (body: { baseline: string; proposed: string; hintStart?: number; hintEnd?: number; mode?: string }) => {
     const res = await fetch('/api/ai/patch', {
       method: 'POST',
@@ -400,6 +418,7 @@ export function streamExec(
   handlers: StreamHandlers
 ): { kill: () => void; close: () => void } {
   const ws = new WebSocket(wsUrl('/exec'));
+  let exited = false;
 
   ws.onopen = () => ws.send(JSON.stringify({ type: 'start', ...request }));
   ws.onmessage = (ev) => {
@@ -415,8 +434,28 @@ export function streamExec(
         handlers.onStderr?.(msg.data);
         break;
       case 'exit':
+        exited = true;
         handlers.onExit?.(msg.code, msg.durationMs);
+        try {
+          ws.close();
+        } catch {
+          /* already closing */
+        }
         break;
+    }
+  };
+  ws.onerror = () => {
+    if (!exited) {
+      exited = true;
+      handlers.onStderr?.('Execution connection error — is the bridge running?\n');
+      handlers.onExit?.(-1);
+    }
+  };
+  ws.onclose = () => {
+    if (!exited) {
+      exited = true;
+      handlers.onStderr?.('Execution connection closed unexpectedly.\n');
+      handlers.onExit?.(-1);
     }
   };
 

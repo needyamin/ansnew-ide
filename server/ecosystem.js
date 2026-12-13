@@ -513,7 +513,15 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       const args = ['run', studioMt, 'build', appAbs, '--target', target];
       if (release) args.push('--release');
       const r = await runSpid3rBuffered(args, { cwd: appStudioSdk, env, timeout: 180000 });
-      return { ok: r.code === 0, ...r };
+      const candidates = [
+        path.join(appAbs, 'build', target),
+        path.join(appAbs, 'build'),
+        path.join(appAbs, 'dist'),
+      ];
+      const artifactAbs = candidates.find((p) => existsSync(p)) || candidates[0];
+      const rel = path.relative(ws, artifactAbs).split(path.sep).join('/');
+      const artifactDir = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : artifactAbs;
+      return { ok: r.code === 0, ...r, artifactDir, artifactAbs };
     }
 
     if (action === 'studio-run-desktop' || action === 'studio-gui') {
@@ -559,6 +567,13 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       const args = ['run', 'magic', subcommand];
       if (subcommand === 'build' && release) args.push('--release');
       const r = await runSpid3rBuffered(args, { cwd: webAbs, env, timeout: 120000 });
+      if (subcommand === 'build') {
+        const candidates = [path.join(webAbs, 'build'), path.join(webAbs, 'dist')];
+        const artifactAbs = candidates.find((p) => existsSync(p)) || candidates[0];
+        const rel = path.relative(ws, artifactAbs).split(path.sep).join('/');
+        const artifactDir = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : artifactAbs;
+        return { ok: r.code === 0, ...r, artifactDir, artifactAbs };
+      }
       return { ok: r.code === 0, ...r };
     }
 

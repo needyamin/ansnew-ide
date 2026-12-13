@@ -22,6 +22,7 @@
     "test:storage": "node scripts/test-storage-hub.mjs",
     "test:toolchain": "node scripts/test-toolchain-manager.mjs",
     "test:patch": "node scripts/test-exact-patch.mjs",
+    "test:hardware": "node scripts/test-hardware-select.mjs",
     "ecosystem:sync": "node scripts/sync-ecosystem.mjs",
     "test:live": "node scripts/run-verify.mjs scripts/phase14/live-qwen.mjs",
     "test:e2e": "node scripts/e2e/run.mjs all",

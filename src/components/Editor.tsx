@@ -1,10 +1,88 @@
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import * as monaco from 'monaco-editor';
 import { SPID3R_LANGUAGE } from '../lib/monaco-setup';
 import { recordSuggestionAccepted } from '../lib/completion';
 import { pathToUri } from '../lib/uri';
-import { useIde } from '../state/ide';
+import { useIde, type OpenTab } from '../state/ide';
 import { Codicon, IconBigLogo } from './icons';
+
+let quickFixRegistered = false;
+function ensureQuickFixProvider() {
+  if (quickFixRegistered) return;
+  quickFixRegistered = true;
+
+  monaco.editor.registerCommand('spid3r.aiQuickFix', (_accessor, payload) => {
+    if (payload) {
+      window.dispatchEvent(new CustomEvent('spid3r:ai-quickfix', { detail: payload }));
+    }
+  });
+
+  monaco.languages.registerCodeActionProvider(SPID3R_LANGUAGE, {
+    provideCodeActions(model, _range, context) {
+      const actions: monaco.languages.CodeAction[] = [];
+      const relPath = model.uri.path.replace(/^\/+/, '');
+      for (const m of context.markers) {
+        const unused = /unused variable ['‘]?([A-Za-z_][A-Za-z0-9_]*)['’]?/i.exec(m.message);
+        if (unused && unused[1] && !unused[1].startsWith('_')) {
+          const varName = unused[1];
+          const textInRange = model.getValueInRange(m);
+          const editRange =
+            textInRange === varName
+              ? m
+              : (() => {
+                  const line = model.getLineContent(m.startLineNumber);
+                  const idx = line.indexOf(varName, Math.max(0, m.startColumn - 1));
+                  if (idx === -1) return null;
+                  return new monaco.Range(m.startLineNumber, idx + 1, m.startLineNumber, idx + 1 + varName.length);
+                })();
+          if (editRange) {
+            actions.push({
+              title: `Prefix '${varName}' with '_'`,
+              kind: 'quickfix',
+              diagnostics: [m],
+              isPreferred: true,
+              edit: {
+                edits: [
+                  {
+                    resource: model.uri,
+                    textEdit: { range: editRange, text: `_${varName}` },
+                    versionId: model.getVersionId(),
+                  },
+                ],
+              },
+            });
+          }
+        }
+        actions.push({
+          title: 'Ask Spid3r AI to fix this',
+          kind: 'quickfix',
+          diagnostics: [m],
+          command: {
+            id: 'spid3r.aiQuickFix',
+            title: 'Ask Spid3r AI to fix this',
+            arguments: [
+              {
+                severity: m.severity === monaco.MarkerSeverity.Error ? 'error' : 'warning',
+                code: String(m.code || ''),
+                phase: 'semantic',
+                lint: null,
+                message: m.message,
+                file: relPath,
+                path: relPath,
+                line: m.startLineNumber,
+                col: m.startColumn,
+                len: m.endColumn - m.startColumn,
+                help: null,
+                source: 'lsp',
+              },
+            ],
+          },
+        });
+      }
+      return { actions, dispose: () => {} };
+    },
+  });
+}
 
 export function isSpid3rSource(path: string | null | undefined): boolean {
   if (!path) return false;
@@ -52,11 +130,31 @@ export function Editor({
   onContentChange,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const splitHostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const splitEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const viewStatesRef = useRef<Map<string, monaco.editor.ICodeEditorViewState | null>>(new Map());
   const currentPathRef = useRef<string | null>(null);
   const { state, dispatch } = useIde();
+
+  const getOrCreateModel = useCallback(
+    (tab: OpenTab) => {
+      let model = modelsRef.current.get(tab.path);
+      if (!model || model.isDisposed()) {
+        model = monaco.editor.createModel(tab.content, languageForPath(tab.path), monaco.Uri.parse(pathToUri(tab.path)));
+        modelsRef.current.set(tab.path, model);
+        const modelPath = tab.path;
+        model.onDidChangeContent(() => {
+          const value = model!.getValue();
+          dispatch({ type: 'setTabContent', path: modelPath, content: value });
+          cbRef.current.onContentChange(modelPath, value);
+        });
+      }
+      return model;
+    },
+    [dispatch]
+  );
 
   // Callbacks are read through refs so the editor is created exactly once and
   // never needs to be torn down when a handler identity changes.
@@ -65,6 +163,7 @@ export function Editor({
 
   useEffect(() => {
     if (!hostRef.current) return;
+    ensureQuickFixProvider();
 
     const editor = monaco.editor.create(hostRef.current, {
       theme: 'spid3r-dark',
@@ -154,6 +253,12 @@ export function Editor({
     return () => {
       ro.disconnect();
       sub.dispose();
+      if (splitEditorRef.current) {
+        splitEditorRef.current.setModel(null);
+        splitEditorRef.current.dispose();
+        splitEditorRef.current = null;
+      }
+      editor.setModel(null);
       editor.dispose();
       modelsRef.current.forEach((m) => m.dispose());
       modelsRef.current.clear();
@@ -181,22 +286,7 @@ export function Editor({
       viewStatesRef.current.set(currentPathRef.current, editor.saveViewState());
     }
 
-    let model = modelsRef.current.get(tab.path);
-    if (!model || model.isDisposed()) {
-      model = monaco.editor.createModel(tab.content, languageForPath(tab.path), monaco.Uri.parse(pathToUri(tab.path)));
-      modelsRef.current.set(tab.path, model);
-
-      // Capture the path by value: the model outlives this closure, and a rename
-      // would otherwise leave the listener writing to the old path.
-      const modelPath = tab.path;
-      model.onDidChangeContent(() => {
-        const value = model!.getValue();
-        dispatch({ type: 'setTabContent', path: modelPath, content: value });
-        // Without this the server only ever sees the file as it was on open,
-        // so diagnostics, hover and formatting all describe stale text.
-        cbRef.current.onContentChange(modelPath, value);
-      });
-    }
+    const model = getOrCreateModel(tab);
 
     editor.setModel(model);
     const vs = viewStatesRef.current.get(tab.path);
@@ -205,7 +295,46 @@ export function Editor({
 
     // Focus after the model swap so typing lands in the right buffer.
     requestAnimationFrame(() => editor.focus());
-  }, [state.activePath, state.tabs, dispatch]);
+  }, [state.activePath, state.tabs, dispatch, getOrCreateModel]);
+
+  // Split editor lifecycle (F18)
+  useEffect(() => {
+    const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
+    if (!splitTab || !splitHostRef.current) {
+      if (splitEditorRef.current) {
+        splitEditorRef.current.setModel(null);
+        splitEditorRef.current.dispose();
+        splitEditorRef.current = null;
+      }
+      return;
+    }
+
+    if (!splitEditorRef.current) {
+      const currentTheme = document.documentElement.getAttribute('data-theme') === 'light' ? 'spid3r-light' : 'spid3r-dark';
+      splitEditorRef.current = monaco.editor.create(splitHostRef.current, {
+        theme: currentTheme,
+        automaticLayout: true,
+        fontSize: 13.5,
+        fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
+        lineHeight: 19,
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        smoothScrolling: true,
+        bracketPairColorization: { enabled: true },
+        tabSize: 4,
+        insertSpaces: true,
+        detectIndentation: false,
+        fixedOverflowWidgets: true,
+        padding: { top: 8, bottom: 8 },
+        overviewRulerBorder: false,
+      });
+    }
+
+    const model = getOrCreateModel(splitTab);
+    if (splitEditorRef.current.getModel() !== model) {
+      splitEditorRef.current.setModel(model);
+    }
+  }, [state.splitPath, state.tabs, getOrCreateModel]);
 
   // Keep models in sync when a tab is closed or renamed elsewhere.
   useEffect(() => {
@@ -254,10 +383,44 @@ export function Editor({
   }, []);
 
   const activeTab = state.tabs.find((t) => t.path === state.activePath);
+  const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
 
   return (
     <div className="editorwrap">
-      <div ref={hostRef} className="editor-host" style={{ display: activeTab ? 'block' : 'none' }} />
+      {activeTab && splitTab ? (
+        <div className="editor-split" data-testid="editor-split">
+          <div className="editor-split__primary">
+            <div ref={hostRef} className="editor-host" />
+          </div>
+          <div className="editor-split__secondary">
+            <div className="editor-split__head">
+              <select
+                className="vsselect editor-split__select"
+                value={splitTab.path}
+                onChange={(e) => dispatch({ type: 'setSplitPath', path: e.target.value })}
+                aria-label="Split editor file"
+              >
+                {state.tabs.map((t) => (
+                  <option key={t.path} value={t.path}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                className="iconbtn"
+                title="Close Split Editor"
+                onClick={() => dispatch({ type: 'setSplitPath', path: null })}
+              >
+                <Codicon name="close" size={14} />
+              </button>
+            </div>
+            <div ref={splitHostRef} className="editor-host editor-host--split" />
+          </div>
+        </div>
+      ) : (
+        <div ref={hostRef} className="editor-host" style={{ display: activeTab ? 'block' : 'none' }} />
+      )}
       {!activeTab && <Welcome onOpenWizard={onOpenWizard} />}
     </div>
   );

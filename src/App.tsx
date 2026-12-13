@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import * as monaco from 'monaco-editor';
 import { Editor, isSpid3rSource, languageForPath } from './components/Editor';
 import { Explorer } from './components/Explorer';
-import { Panel } from './components/Panel';
+import { Panel, writeToTerminal } from './components/Panel';
 import { StatusBar } from './components/StatusBar';
 import { Tabs } from './components/Tabs';
 import { AIPane } from './components/AIPane';
@@ -13,7 +13,7 @@ import { EcosystemView } from './components/EcosystemView';
 import { SplashScreen } from './components/SplashScreen';
 import { EcosystemWizard } from './components/EcosystemWizard';
 import { Codicon, IconFileCode } from './components/icons';
-import { IdeContext, initialState, reducer, type SidebarView } from './state/ide';
+import { IdeContext, initialState, loadIdeSession, reducer, saveIdeSession, type SidebarView } from './state/ide';
 import { setupMonaco, applyTheme } from './lib/monaco-setup';
 import { LspClient, pathToUri } from './lib/lsp';
 import { uriToPath } from './lib/uri';
@@ -30,6 +30,7 @@ import { ModelSetup } from './components/ModelSetup';
 import { ProvidersSetup } from './components/ProvidersSetup';
 import { StorageHubModal, type StorageHubTab } from './components/StorageHubModal';
 import { ToolchainSetupModal } from './components/ToolchainSetupModal';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
 import {
   api,
@@ -43,6 +44,7 @@ import {
   type EcosystemMode,
   type EcosystemProjectMeta,
   type EcosystemSwitchResponse,
+  type SearchMatch,
 } from './lib/api';
 
 interface Toast {
@@ -61,7 +63,8 @@ export function App() {
   const [booted, setBooted] = useState(false);
 
   const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-  const forceWizard = Boolean(searchParams?.has('wizard'));
+  const wizardParam = searchParams?.get('wizard');
+  const forceWizard = wizardParam === '1' || (Boolean(searchParams?.has('wizard')) && wizardParam !== '0');
   const forceSplash = Boolean(searchParams?.has('splash'));
   const isAutomated =
     typeof navigator !== 'undefined' && Boolean(navigator.webdriver) && !forceSplash && !forceWizard;
@@ -70,8 +73,11 @@ export function App() {
   const [ecoProjects, setEcoProjects] = useState<EcosystemProjectMeta[]>([]);
   const [ecoBusy, setEcoBusy] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [contentMatches, setContentMatches] = useState<SearchMatch[]>([]);
+  const [searchBusy, setSearchBusy] = useState(false);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [manageOpen, setManageOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const manageRef = useRef<HTMLDivElement>(null);
 
   const openPalette = useCallback((mode: 'commands' | 'files', initialQuery = '') => {
@@ -246,12 +252,27 @@ export function App() {
         const eco = await api.ecosystemStatus().catch(() => null);
         if (eco && !cancelled) {
           setEcoProjects(eco.projects);
+          let activeEco = eco.active;
+          const savedSession = loadIdeSession();
+          if (
+            savedSession?.slug &&
+            savedSession.slug !== activeEco.slug &&
+            !forceWizard &&
+            eco.projects.some((p) => p.slug === savedSession.slug)
+          ) {
+            try {
+              const switched = await api.ecosystemSelect({ slug: savedSession.slug });
+              activeEco = switched.project;
+            } catch {
+              /* fall back to bridge default */
+            }
+          }
           dispatch({
             type: 'setEcosystem',
             patch: {
-              mode: eco.active.mode,
-              projectName: eco.active.name,
-              slug: eco.active.slug,
+              mode: activeEco.mode,
+              projectName: activeEco.name,
+              slug: activeEco.slug,
               webServerUrl: eco.servers.web.url || null,
               mobilePreviewUrl: eco.servers.mobilePreview.url || null,
               previewUrl: eco.servers.web.url
@@ -261,6 +282,48 @@ export function App() {
                   : null,
             },
           });
+          if (savedSession) {
+            if (savedSession.sidebarView) dispatch({ type: 'setSidebarView', view: savedSession.sidebarView });
+            if (typeof savedSession.sidebarVisible === 'boolean' && !isNarrow) {
+              dispatch({ type: 'setSidebarVisible', visible: savedSession.sidebarVisible });
+            }
+            if (savedSession.panelTab) dispatch({ type: 'setPanelTab', tab: savedSession.panelTab });
+            if (typeof savedSession.panelVisible === 'boolean') {
+              dispatch({ type: 'setPanelVisible', visible: savedSession.panelVisible });
+            }
+            if (typeof savedSession.aiChatVisible === 'boolean') {
+              dispatch({ type: 'setAiChatVisible', visible: savedSession.aiChatVisible });
+            }
+            if (typeof savedSession.aiChatWidth === 'number') {
+              dispatch({ type: 'setAiChatWidth', width: savedSession.aiChatWidth });
+            }
+            if (Array.isArray(savedSession.tabs) && savedSession.tabs.length > 0) {
+              for (const rel of savedSession.tabs) {
+                try {
+                  const fileRes = await api.readFile(rel);
+                  const name = rel.split('/').pop() || rel;
+                  dispatch({
+                    type: 'openTab',
+                    tab: {
+                      path: rel,
+                      name,
+                      content: fileRes.content,
+                      savedContent: fileRes.content,
+                      language: languageForPath(rel),
+                    },
+                  });
+                } catch {
+                  /* skip deleted file from prior session */
+                }
+              }
+              if (savedSession.activePath) {
+                dispatch({ type: 'activateTab', path: savedSession.activePath });
+              }
+              if (savedSession.splitPath) {
+                dispatch({ type: 'setSplitPath', path: savedSession.splitPath });
+              }
+            }
+          }
         }
       } catch (err) {
         toast(`Bridge unreachable: ${(err as Error).message}`, 'error');
@@ -324,7 +387,7 @@ export function App() {
       // probe self-heals the moment the bridge appears, so the chip flips to
       // ready without any user action. Cheap: one short REST/WS round trip
       // every few seconds while offline.
-      const probeStatus = async (): Promise<{ status: any; models: any[] } | null> => {
+      const probeStatus = async (): Promise<{ status: any; models: any[]; recommendation?: any } | null> => {
         try {
           return await AiClient.fetchStatus({ retries: 0 });
         } catch {
@@ -333,16 +396,23 @@ export function App() {
       };
       (async () => {
         let attempts = 0;
+        let appliedHwDefault = false;
         for (;;) {
           const result = await probeStatus();
           if (cancelled) return;
           if (result) {
-            const { status, models } = result;
+            const { status, models, recommendation } = result;
             dispatch(statusToAction(status));
-            // First run (plan §14 Phase 8): no weights on disk means the
-            // assistant cannot work at all — offer the download instead of
-            // letting every action fail with "model not found".
-            if (!models.some((m) => m.present)) openSetup();
+            if (recommendation) {
+              dispatch({ type: 'setAiRecommendation', recommendation });
+            }
+            if (!appliedHwDefault) {
+              appliedHwDefault = true;
+              const activeIsRemote = Boolean(status.model?.id?.startsWith('custom:') || status.preferredChatModelId?.startsWith('custom:'));
+              if (recommendation && recommendation.effectiveLocalAiEnabled === false && !activeIsRemote) {
+                dispatch({ type: 'setAiEnabled', enabled: false, autoDisabled: true });
+              }
+            }
             // Belt and braces: the socket's own reconnect + status push is the
             // fast path, but a slow REST poll keeps the chip honest even if a
             // reconnect frame is ever lost. 15 s costs one ~3 ms request.
@@ -406,6 +476,68 @@ export function App() {
     };
     window.addEventListener('spid3r:toolchain-changed', onToolchainChanged);
     return () => window.removeEventListener('spid3r:toolchain-changed', onToolchainChanged);
+  }, []);
+
+  // Persist workspace session & layout (F16)
+  useEffect(() => {
+    if (!booted) return;
+    saveIdeSession({
+      slug: state.ecosystem.slug,
+      tabs: state.tabs.map((t) => t.path),
+      activePath: state.activePath,
+      splitPath: state.splitPath,
+      sidebarView: state.sidebarView,
+      sidebarVisible: state.sidebarVisible,
+      panelTab: state.panelTab,
+      panelVisible: state.panelVisible,
+      aiChatVisible: state.aiChatVisible,
+      aiChatWidth: state.aiChatWidth,
+    });
+  }, [
+    booted,
+    state.ecosystem.slug,
+    state.tabs,
+    state.activePath,
+    state.splitPath,
+    state.sidebarView,
+    state.sidebarVisible,
+    state.panelTab,
+    state.panelVisible,
+    state.aiChatVisible,
+    state.aiChatWidth,
+  ]);
+
+  // Live filesystem watcher (F17)
+  useEffect(() => {
+    let closed = false;
+    let ws: WebSocket | null = null;
+    let timer: number | null = null;
+    let reconnectTimer: number | null = null;
+    const connect = () => {
+      if (closed) return;
+      try {
+        ws = new WebSocket(wsUrl('/fs'));
+        ws.onmessage = () => {
+          if (timer) window.clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            window.dispatchEvent(new Event('spid3r:fs-changed'));
+          }, 250);
+        };
+        ws.onclose = () => {
+          if (!closed) reconnectTimer = window.setTimeout(connect, 3000);
+        };
+        ws.onerror = () => ws?.close();
+      } catch {
+        /* ignore offline ws */
+      }
+    };
+    connect();
+    return () => {
+      closed = true;
+      if (timer) window.clearTimeout(timer);
+      if (reconnectTimer) window.clearTimeout(reconnectTimer);
+      ws?.close();
+    };
   }, []);
 
   const openFile = useCallback(
@@ -666,6 +798,7 @@ export function App() {
     execRef.current = null;
     dispatch({ type: 'setRunning', running: false });
     pushOutput([{ kind: 'info', text: '— stopped —' }]);
+    writeToTerminal('\r\n\x1b[33m— stopped —\x1b[0m\r\n');
   }, [pushOutput]);
 
   const runActive = useCallback(
@@ -685,18 +818,15 @@ export function App() {
         dispatch({ type: 'markSaved', path: tab.path, content: tab.content });
       }
 
-      const engine = stateRef.current.engine;
+      const engine = withProfile ? 'vm' : stateRef.current.engine;
       const jit = stateRef.current.jit;
+      const cmdText = `spid3r run --engine=${engine}${engine === 'vm' && !withProfile ? ` --jit=${jit}` : ''}${withProfile ? ' --prof' : ''} ${tab.path}`;
 
       dispatch({ type: 'setRunning', running: true });
       dispatch({ type: 'setPanelVisible', visible: true });
-      dispatch({ type: 'setPanelTab', tab: 'output' });
-      pushOutput([
-        {
-          kind: 'command',
-          text: `spid3r run --engine=${engine}${engine === 'vm' && !withProfile ? ` --jit=${jit}` : ''}${withProfile ? ' --prof' : ''} ${tab.path}`,
-        },
-      ]);
+      dispatch({ type: 'setPanelTab', tab: withProfile ? 'output' : 'terminal' });
+      pushOutput([{ kind: 'command', text: cmdText }]);
+      writeToTerminal(`\r\n\x1b[36m$ ${cmdText}\x1b[0m\r\n`);
 
       // Captured locally rather than read back from state: the final chunk may
       // land after the exit event, and state updates are asynchronous.
@@ -723,10 +853,12 @@ export function App() {
           onStdout: (chunk) => {
             captured += chunk;
             emitLines(chunk, 'stdout');
+            writeToTerminal(chunk);
           },
           onStderr: (chunk) => {
             captured += chunk;
             emitLines(chunk, 'stderr');
+            writeToTerminal(`\x1b[31m${chunk}\x1b[0m`);
           },
           onExit: (code, durationMs) => {
             if (runId !== runIdRef.current) return; // superseded by Stop or a new run
@@ -740,10 +872,18 @@ export function App() {
                 text: `Process exited with code ${code}${durationMs ? ` in ${durationMs}ms` : ''}`,
               },
             ]);
+            writeToTerminal(
+              code === 0
+                ? `\x1b[32m✓ Process exited with code ${code}${durationMs ? ` in ${durationMs}ms` : ''}\x1b[0m\r\n`
+                : `\x1b[31m✕ Process exited with code ${code}${durationMs ? ` in ${durationMs}ms` : ''}\x1b[0m\r\n`
+            );
 
             if (withProfile) {
               const prof = parseProfile(captured);
-              if (prof.rows.length) dispatch({ type: 'setProfile', profile: prof });
+              if (prof.rows.length) {
+                dispatch({ type: 'setProfile', profile: prof });
+                dispatch({ type: 'setPanelTab', tab: 'profile' });
+              }
             }
           },
         }
@@ -1315,6 +1455,15 @@ export function App() {
     []
   );
 
+  useEffect(() => {
+    const onQuickFix = (e: Event) => {
+      const detail = (e as CustomEvent<Diagnostic & { path: string }>).detail;
+      if (detail) diagnoseProblem(detail);
+    };
+    window.addEventListener('spid3r:ai-quickfix', onQuickFix);
+    return () => window.removeEventListener('spid3r:ai-quickfix', onQuickFix);
+  }, [diagnoseProblem]);
+
   const debugActive = useCallback(() => {
     dispatch({ type: 'setPanelVisible', visible: true });
     dispatch({ type: 'setPanelTab', tab: 'output' });
@@ -1472,6 +1621,32 @@ export function App() {
       requestAnimationFrame(() => searchInputRef.current?.focus());
     }
   }, [state.sidebarVisible, state.sidebarView]);
+
+  useEffect(() => {
+    if (!state.sidebarVisible || state.sidebarView !== 'search') return;
+    const q = searchQuery.trim();
+    if (!q) {
+      setContentMatches([]);
+      setSearchBusy(false);
+      return;
+    }
+    let cancelled = false;
+    setSearchBusy(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.search(q);
+        if (!cancelled) setContentMatches(res.matches);
+      } catch {
+        if (!cancelled) setContentMatches([]);
+      } finally {
+        if (!cancelled) setSearchBusy(false);
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [searchQuery, state.sidebarVisible, state.sidebarView]);
 
   useEffect(() => {
     if (!manageOpen) return;
@@ -1958,6 +2133,12 @@ export function App() {
         },
       },
       {
+        id: 'help.shortcuts',
+        title: 'Preferences: Keyboard Shortcuts',
+        group: 'Preferences',
+        run: () => setShortcutsOpen(true),
+      },
+      {
         id: 'help.about',
         title: 'Help: About Spid3r Studio',
         group: 'Help',
@@ -2174,6 +2355,16 @@ export function App() {
       .slice(0, 80);
   }, [files, searchQuery]);
 
+  const groupedContentMatches = useMemo(() => {
+    const map = new Map<string, SearchMatch[]>();
+    for (const m of contentMatches) {
+      const list = map.get(m.path) || [];
+      list.push(m);
+      map.set(m.path, list);
+    }
+    return Array.from(map.entries());
+  }, [contentMatches]);
+
   const errorCount = useMemo(
     () => Object.values(state.diagnostics).flat().filter((d) => d.severity === 'error').length,
     [state.diagnostics]
@@ -2341,7 +2532,7 @@ export function App() {
                     className="menu__item"
                     onClick={() => {
                       setManageOpen(false);
-                      openPalette('commands');
+                      setShortcutsOpen(true);
                     }}
                   >
                     <span className="menu__check" />
@@ -2435,33 +2626,98 @@ export function App() {
                       className="vsinput"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search files by name"
-                      aria-label="Search files by name"
+                      placeholder="Search across files (code & names)"
+                      aria-label="Search across files"
                     />
                   </div>
                   <div className="sidebar__scroll">
-                    {searchMatches.length === 0 ? (
+                    {!searchQuery.trim() ? (
+                      searchMatches.length === 0 ? (
+                        <div className="empty">No files in workspace.</div>
+                      ) : (
+                        <div className="tree" tabIndex={0}>
+                          {searchMatches.map((f) => {
+                            const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+                            return (
+                              <div
+                                key={f.path}
+                                className={`tree__row${state.activePath === f.path ? ' tree__row--selected' : ''}`}
+                                style={{ paddingLeft: 12 }}
+                                onClick={() => openFile(f.path, f.name)}
+                                title={f.path}
+                              >
+                                <span className="tree__icon" style={{ color: '#519ABA' }}>
+                                  <IconFileCode size={14} />
+                                </span>
+                                <span className="tree__name">{f.name}</span>
+                                {dir && <span className="searchview__dir">{dir}</span>}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )
+                    ) : searchBusy ? (
+                      <div className="empty">Searching workspace…</div>
+                    ) : groupedContentMatches.length === 0 && searchMatches.length === 0 ? (
                       <div className="empty">No results found.</div>
                     ) : (
-                      <div className="tree" tabIndex={0}>
-                        {searchMatches.map((f) => {
-                          const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+                      <div className="searchview__results" data-testid="search-results">
+                        <div className="searchview__summary">
+                          {contentMatches.length} {contentMatches.length === 1 ? 'result' : 'results'} in {groupedContentMatches.length} {groupedContentMatches.length === 1 ? 'file' : 'files'}
+                        </div>
+                        {groupedContentMatches.map(([filePath, list]) => {
+                          const fileName = filePath.split('/').pop() || filePath;
                           return (
-                            <div
-                              key={f.path}
-                              className={`tree__row${state.activePath === f.path ? ' tree__row--selected' : ''}`}
-                              style={{ paddingLeft: 12 }}
-                              onClick={() => openFile(f.path, f.name)}
-                              title={f.path}
-                            >
-                              <span className="tree__icon" style={{ color: '#519ABA' }}>
-                                <IconFileCode size={14} />
-                              </span>
-                              <span className="tree__name">{f.name}</span>
-                              {dir && <span className="searchview__dir">{dir}</span>}
+                            <div key={filePath} className="searchview__group">
+                              <div
+                                className="searchview__file"
+                                onClick={() => openFile(filePath, fileName)}
+                                title={filePath}
+                              >
+                                <IconFileCode size={13} />
+                                <span className="searchview__filename">{filePath}</span>
+                                <span className="panel__count">{list.length}</span>
+                              </div>
+                              {list.map((m, idx) => (
+                                <button
+                                  key={`${m.line}:${m.col}:${idx}`}
+                                  type="button"
+                                  className="searchview__hit"
+                                  onClick={async () => {
+                                    await openFile(m.path, fileName);
+                                    requestAnimationFrame(() =>
+                                      window.dispatchEvent(
+                                        new CustomEvent('spid3r:reveal', { detail: { path: m.path, line: m.line, column: m.col } })
+                                      )
+                                    );
+                                  }}
+                                  title={`${m.path}:${m.line}:${m.col}`}
+                                >
+                                  <span className="searchview__line">{m.line}</span>
+                                  <span className="searchview__snippet">{m.text.trim()}</span>
+                                </button>
+                              ))}
                             </div>
                           );
                         })}
+                        {searchMatches.length > 0 && groupedContentMatches.length === 0 && (
+                          <div className="tree" tabIndex={0}>
+                            {searchMatches.map((f) => (
+                              <div
+                                key={f.path}
+                                className="tree__row"
+                                style={{ paddingLeft: 12 }}
+                                onClick={() => openFile(f.path, f.name)}
+                                title={f.path}
+                              >
+                                <span className="tree__icon" style={{ color: '#519ABA' }}>
+                                  <IconFileCode size={14} />
+                                </span>
+                                <span className="tree__name">{f.name}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -2566,6 +2822,14 @@ export function App() {
                 dispatch({ type: 'setPanelTab', tab: 'preview' });
               }}
               onOpenWizard={() => setWizardOpen(true)}
+              onSplitEditor={() => {
+                if (state.splitPath) {
+                  dispatch({ type: 'setSplitPath', path: null });
+                } else {
+                  const fallback = state.tabs.find((t) => t.path !== state.activePath)?.path ?? state.activePath;
+                  if (fallback) dispatch({ type: 'setSplitPath', path: fallback });
+                }
+              }}
             />
             <Breadcrumbs path={state.activePath} folderName={folderName} />
             {booted && !state.spid3rAvailable && !toolchainBannerDismissed && (
@@ -2749,6 +3013,8 @@ export function App() {
           onToast={toast}
         />
       )}
+
+      {shortcutsOpen && <KeyboardShortcutsModal onClose={() => setShortcutsOpen(false)} />}
 
       {providersOpen && (
         <ProvidersSetup

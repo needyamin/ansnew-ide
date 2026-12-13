@@ -4,6 +4,7 @@
  * component-local useState calls.
  */
 import { createContext, useContext } from 'react';
+import type { AiHardwareRecommendation } from '../lib/ai';
 import type { Diagnostic, EcosystemMode } from '../lib/api';
 
 /**
@@ -56,6 +57,7 @@ export interface IdeState {
   tree: FileNode[];
   tabs: OpenTab[];
   activePath: string | null;
+  splitPath: string | null;
   engine: Engine;
   jit: JitMode;
   sidebarView: SidebarView;
@@ -101,6 +103,8 @@ export interface IdeState {
     errorKind: string | null;
     hint: string | null;
     enabled: boolean;
+    autoDisabledByHardware: boolean;
+    aiRecommendation: AiHardwareRecommendation | null;
     /** Persisted chat-model preference (null = manifest default). */
     preferredChatModelId: string | null;
     /**
@@ -130,6 +134,7 @@ export const initialState: IdeState = {
   tree: [],
   tabs: [],
   activePath: null,
+  splitPath: null,
   engine: 'vm',
   jit: 'auto',
   sidebarView: 'explorer',
@@ -155,6 +160,8 @@ export const initialState: IdeState = {
     hint: null,
     ctxTokens: null,
     enabled: true,
+    autoDisabledByHardware: false,
+    aiRecommendation: null,
     preferredChatModelId: null,
     projectContext: false,
   },
@@ -179,6 +186,7 @@ export type Action =
   | { type: 'openTab'; tab: OpenTab }
   | { type: 'closeTab'; path: string }
   | { type: 'activateTab'; path: string }
+  | { type: 'setSplitPath'; path: string | null }
   | { type: 'setTabContent'; path: string; content: string }
   | { type: 'markSaved'; path: string; content: string }
   | { type: 'setEngine'; engine: Engine }
@@ -211,6 +219,8 @@ export type Action =
       ctxTokens?: number | null;
     }
   | { type: 'toggleAi' }
+  | { type: 'setAiEnabled'; enabled: boolean; autoDisabled?: boolean }
+  | { type: 'setAiRecommendation'; recommendation: AiHardwareRecommendation | null }
   | { type: 'toggleAiProjectContext' }
   | { type: 'requestAi'; kind: AiRequestKind; payload: Record<string, unknown> }
   | { type: 'consumeAiRequest' }
@@ -254,11 +264,15 @@ export function reducer(state: IdeState, action: Action): IdeState {
       // a file that is no longer open and clicking the row 404s.
       const diagnostics = { ...state.diagnostics };
       delete diagnostics[action.path];
-      return { ...state, tabs, activePath, diagnostics };
+      const splitPath = state.splitPath === action.path ? null : state.splitPath;
+      return { ...state, tabs, activePath, splitPath, diagnostics };
     }
 
     case 'activateTab':
       return { ...state, activePath: action.path };
+
+    case 'setSplitPath':
+      return { ...state, splitPath: action.path };
 
     case 'setTabContent':
       return {
@@ -290,6 +304,7 @@ export function reducer(state: IdeState, action: Action): IdeState {
           t.path === action.from ? { ...t, path: action.to, name: action.name } : t
         ),
         activePath: state.activePath === action.from ? action.to : state.activePath,
+        splitPath: state.splitPath === action.from ? action.to : state.splitPath,
         diagnostics,
       };
     }
@@ -377,7 +392,27 @@ export function reducer(state: IdeState, action: Action): IdeState {
       };
 
     case 'toggleAi':
-      return { ...state, ai: { ...state.ai, enabled: !state.ai.enabled } };
+      return {
+        ...state,
+        ai: {
+          ...state.ai,
+          enabled: !state.ai.enabled,
+          autoDisabledByHardware: state.ai.enabled ? state.ai.autoDisabledByHardware : false,
+        },
+      };
+
+    case 'setAiEnabled':
+      return {
+        ...state,
+        ai: {
+          ...state.ai,
+          enabled: action.enabled,
+          autoDisabledByHardware: Boolean(action.autoDisabled && !action.enabled),
+        },
+      };
+
+    case 'setAiRecommendation':
+      return { ...state, ai: { ...state.ai, aiRecommendation: action.recommendation } };
 
     case 'toggleAiProjectContext':
       return { ...state, ai: { ...state.ai, projectContext: !state.ai.projectContext } };
@@ -410,6 +445,7 @@ export function reducer(state: IdeState, action: Action): IdeState {
         tree: [],
         tabs: [],
         activePath: null,
+        splitPath: null,
         diagnostics: {},
         coverage: [],
         profile: { instructions: 0, rows: [] },
@@ -454,4 +490,38 @@ export function useIde() {
 
 export function isDirty(tab: OpenTab): boolean {
   return tab.content !== tab.savedContent;
+}
+
+const IDE_SESSION_KEY = 'spid3r.ide.session.v1';
+
+export interface IdeSessionSnapshot {
+  slug?: string;
+  tabs?: string[];
+  activePath?: string | null;
+  splitPath?: string | null;
+  sidebarView?: SidebarView;
+  sidebarVisible?: boolean;
+  panelTab?: PanelTab;
+  panelVisible?: boolean;
+  aiChatVisible?: boolean;
+  aiChatWidth?: number;
+}
+
+export function loadIdeSession(): IdeSessionSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(IDE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as IdeSessionSnapshot) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveIdeSession(snapshot: IdeSessionSnapshot): void {
+  try {
+    window.localStorage.setItem(IDE_SESSION_KEY, JSON.stringify(snapshot));
+  } catch {
+    /* quota/storage blocked */
+  }
 }

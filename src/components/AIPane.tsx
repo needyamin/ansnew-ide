@@ -1846,7 +1846,9 @@ export function AIPane({
    */
   const preferred = chatCandidates.some((m) => m.id === state.ai.preferredChatModelId)
     ? state.ai.preferredChatModelId
-    : (chatCandidates.find((m) => m.usable !== false && m.present)?.id ?? null);
+    : (chatCandidates.find((m) => m.recommended && m.usable !== false && m.present)?.id ??
+      chatCandidates.find((m) => m.usable !== false && m.present)?.id ??
+      null);
   /**
    * Whether chat is currently on a user-supplied endpoint. Drives three
    * honesty fixes: the footnote must not claim "nothing leaves this machine",
@@ -2104,7 +2106,32 @@ export function AIPane({
         </div>
       )}
 
-      {!state.ai.enabled && <div className="empty">AI is disabled. The IDE works fine without it — enable to use the assistant.</div>}
+      {!state.ai.enabled && state.ai.autoDisabledByHardware && (
+        <div className="aipane__alert" role="status" data-testid="ai-hardware-disabled">
+          <div className="aipane__alert-body">
+            <div className="aipane__alert-title">Local AI turned off by default</div>
+            <div className="aipane__alert-hint">
+              {state.ai.aiRecommendation?.reason ||
+                'This PC has limited RAM/CPU for local GGUF inference. Use a fast cloud endpoint (+ API) or enable manually.'}
+            </div>
+          </div>
+          <div className="aipane__alert-actions">
+            <button className="mini" onClick={onOpenProviders}>
+              + API
+            </button>
+            <button
+              className="mini mini--primary"
+              onClick={() => dispatch({ type: 'setAiEnabled', enabled: true, autoDisabled: false })}
+            >
+              Enable Anyway
+            </button>
+          </div>
+        </div>
+      )}
+
+      {!state.ai.enabled && !state.ai.autoDisabledByHardware && (
+        <div className="empty">AI is disabled. The IDE works fine without it — enable to use the assistant.</div>
+      )}
 
       {state.ai.enabled && (
         <>
@@ -2485,10 +2512,10 @@ export function AIPane({
               className="mini"
               disabled={busy}
               onClick={fixProblems}
-              title="Send this file's compiler diagnostics to the assistant"
+              title="Fix problems — send this file's compiler diagnostics to the assistant"
             >
               <Codicon name="tools" size={14} />
-              <span>Fix problems{problemCount ? ` (${problemCount})` : ''}</span>
+              <span>Fix{problemCount ? ` (${problemCount})` : ''}</span>
             </button>
             {busy && (
               <button className="mini" onClick={stopGeneration}>

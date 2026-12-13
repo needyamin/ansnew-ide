@@ -27,6 +27,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
   const [entityName, setEntityName] = useState('Post');
   const [sdkState, setSdkState] = useState<SdkManagerState | null>(null);
   const [sdkBusy, setSdkBusy] = useState<string | null>(null);
+  const [lastArtifact, setLastArtifact] = useState<{ label: string; dir: string } | null>(null);
 
   const eco = state.ecosystem;
   const showAppStudio = eco.mode === 'mobile' || eco.mode === 'native' || eco.mode === 'combined';
@@ -74,6 +75,10 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
       if (res.stdout) appendLog(res.stdout, 'stdout');
       if (res.stderr) appendLog(res.stderr, res.ok ? 'info' : 'stderr');
       appendLog(res.ok ? `✓ ${label} succeeded` : `✕ ${label} exited with code ${res.code}`, res.ok ? 'success' : 'error');
+      if (res.ok && res.artifactDir) {
+        setLastArtifact({ label, dir: res.artifactDir });
+        appendLog(`Artifact output: ${res.artifactDir}`, 'info');
+      }
       onToast(res.ok ? `${label} completed` : `${label} failed (code ${res.code})`, res.ok ? 'success' : 'error');
       if (refreshAfter) {
         await onRefreshTree();
@@ -251,14 +256,42 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
           </button>
         </div>
 
+        {lastArtifact && (
+          <div className="ecoview__artifact" data-testid="eco-artifact-banner">
+            <div className="ecoview__artifact-meta">
+              <strong>Build ready:</strong> {lastArtifact.label} &rarr; <code>{lastArtifact.dir}</code>
+            </div>
+            <button
+              className="vsbutton vsbutton--secondary"
+              onClick={async () => {
+                try {
+                  await api.revealPath(lastArtifact.dir);
+                  await onRefreshTree();
+                  onToast(`Opened build folder: ${lastArtifact.dir}`, 'info');
+                } catch (err) {
+                  onToast(`Could not reveal folder: ${(err as Error).message}`, 'error');
+                }
+              }}
+            >
+              <Codicon name="folder-opened" size={13} />
+              <span>Reveal Build Folder</span>
+            </button>
+          </div>
+        )}
+
         <div className="runview__section">
           <div className="runview__section-title">
-            APPSTUDIO {showAppStudio ? '(ACTIVE)' : '(AVAILABLE)'}
+            APPSTUDIO {showAppStudio ? '(ACTIVE)' : '(INACTIVE)'}
           </div>
+          {!showAppStudio && (
+            <div className="ecoview__hint">
+              Create or switch to a Mobile, Native Desktop, or Full Ecosystem project above to enable AppStudio actions.
+            </div>
+          )}
           <div className="ecoview__actions">
             <button
               className={`vsbutton${eco.mobilePreviewUrl ? ' vsbutton--danger' : ''}`}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !showAppStudio}
               onClick={() => void toggleServer('mobile-preview')}
             >
               <Codicon name={eco.mobilePreviewUrl ? 'debug-stop' : 'device-mobile'} size={14} />
@@ -266,7 +299,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             </button>
             <button
               className="vsbutton vsbutton--secondary"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !showAppStudio}
               onClick={() => void runAction('Run Native Desktop Window', { action: 'studio-run-desktop' })}
             >
               <Codicon name="vm" size={14} />
@@ -274,7 +307,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             </button>
             <button
               className="vsbutton vsbutton--secondary"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !showAppStudio}
               onClick={() => void runAction('AppStudio Arch Check', { action: 'studio-check' })}
             >
               <Codicon name="check-all" size={14} />
@@ -282,36 +315,36 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             </button>
 
             <label className="ecoview__toggle">
-              <input type="checkbox" checked={release} onChange={(e) => setRelease(e.target.checked)} />
+              <input type="checkbox" checked={release} disabled={!showAppStudio} onChange={(e) => setRelease(e.target.checked)} />
               <span>Release build (--release)</span>
             </label>
 
             <div className="ecoview__grid2">
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
-                onClick={() => void runAction('Build Android', { action: 'studio-build', target: 'android', release })}
+                disabled={Boolean(busy) || !showAppStudio}
+                onClick={() => void runAction('Build Android', { action: 'studio-build', target: 'android', release }, true)}
               >
                 <span>Android APK</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
-                onClick={() => void runAction('Build iOS', { action: 'studio-build', target: 'ios', release })}
+                disabled={Boolean(busy) || !showAppStudio}
+                onClick={() => void runAction('Build iOS', { action: 'studio-build', target: 'ios', release }, true)}
               >
                 <span>iOS .ipa</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
-                onClick={() => void runAction('Build Desktop', { action: 'studio-build', target: 'desktop', release })}
+                disabled={Boolean(busy) || !showAppStudio}
+                onClick={() => void runAction('Build Desktop', { action: 'studio-build', target: 'desktop', release }, true)}
               >
                 <span>Desktop</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
-                onClick={() => void runAction('Build Web PWA', { action: 'studio-build', target: 'web', release })}
+                disabled={Boolean(busy) || !showAppStudio}
+                onClick={() => void runAction('Build Web PWA', { action: 'studio-build', target: 'web', release }, true)}
               >
                 <span>Web PWA</span>
               </button>
@@ -321,12 +354,17 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
 
         <div className="runview__section">
           <div className="runview__section-title">
-            SPID3RWEB v2.0 {showWeb ? '(ACTIVE)' : '(AVAILABLE)'}
+            SPID3RWEB v2.0 {showWeb ? '(ACTIVE)' : '(INACTIVE)'}
           </div>
+          {!showWeb && (
+            <div className="ecoview__hint">
+              Create or switch to a Website or Full Ecosystem project above to enable Spid3rWeb &amp; Magic CLI actions.
+            </div>
+          )}
           <div className="ecoview__actions">
             <button
               className={`vsbutton${eco.webServerUrl ? ' vsbutton--danger' : ''}`}
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !showWeb}
               onClick={() => void toggleServer('web')}
             >
               <Codicon name={eco.webServerUrl ? 'debug-stop' : 'globe'} size={14} />
@@ -334,7 +372,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             </button>
             <button
               className="vsbutton vsbutton--secondary"
-              disabled={Boolean(busy)}
+              disabled={Boolean(busy) || !showWeb}
               onClick={() => void runAction('Spid3rWeb Task API Demo', { action: 'magic-task-demo' })}
             >
               <Codicon name="play" size={14} />
@@ -343,28 +381,28 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             <div className="ecoview__grid2">
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || !showWeb}
                 onClick={() => void runAction('Magic route:list', { action: 'magic-cmd', subcommand: 'route:list' })}
               >
                 <span>Routes</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || !showWeb}
                 onClick={() => void runAction('Magic migrate', { action: 'magic-cmd', subcommand: 'migrate' })}
               >
                 <span>Migrate DB</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || !showWeb}
                 onClick={() => void runAction('Magic test', { action: 'magic-cmd', subcommand: 'test' })}
               >
                 <span>Web Tests</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
-                disabled={Boolean(busy)}
+                disabled={Boolean(busy) || !showWeb}
                 onClick={() => void runAction('Magic doctor', { action: 'magic-cmd', subcommand: 'doctor' })}
               >
                 <span>Web Doctor</span>
@@ -376,6 +414,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
               <input
                 className="vsinput"
                 value={entityName}
+                disabled={!showWeb}
                 onChange={(e) => setEntityName(e.target.value)}
                 placeholder="Entity name (e.g. Post)"
                 aria-label="Magic generator name"
@@ -383,7 +422,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
               <div className="ecoview__grid2">
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || !showWeb}
                   onClick={() =>
                     void runAction(
                       `make:controller ${entityName}`,
@@ -396,7 +435,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                 </button>
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || !showWeb}
                   onClick={() =>
                     void runAction(
                       `make:model ${entityName}`,
@@ -409,7 +448,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                 </button>
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || !showWeb}
                   onClick={() =>
                     void runAction(
                       `make:middleware ${entityName}`,
@@ -422,7 +461,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                 </button>
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy)}
+                  disabled={Boolean(busy) || !showWeb}
                   onClick={() =>
                     void runAction(
                       `make:service ${entityName}`,

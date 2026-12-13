@@ -64,7 +64,7 @@ import {
   isCustomModelId,
   normalizeBaseUrl,
 } from './providers.js';
-import { hardwareInfo } from './hardware.js';
+import { hardwareInfo, recommendLocalAi } from './hardware.js';
 import {
   buildAgentMessages,
   buildDiagnoseMessages,
@@ -171,7 +171,13 @@ let validateCounter = 0;
  */
 export async function listAllModels() {
   const local = await listModels();
-  return [...local, ...listProviders().map(remoteModelInfo)];
+  const rec = recommendLocalAi(local);
+  const decorated = local.map((m) => ({
+    ...m,
+    recommended: m.id === rec.recommendedModelId,
+    fit: rec.modelFits[m.id] ?? null,
+  }));
+  return [...decorated, ...listProviders().map(remoteModelInfo)];
 }
 
 /**
@@ -657,7 +663,17 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
     switch (msg.type) {
       case 'status': {
-        send({ type: 'status', status: runtime.status(), models: await listAllModels(), hardware: hardwareInfo() });
+        const hw = hardwareInfo();
+        const models = await listAllModels();
+        const rec = recommendLocalAi(models, hw);
+        const cfg = getConfig();
+        send({
+          type: 'status',
+          status: runtime.status(),
+          models,
+          hardware: hw,
+          recommendation: { ...rec, effectiveLocalAiEnabled: cfg.localAiEnabled ?? rec.defaultEnabled },
+        });
         return;
       }
 
@@ -1309,14 +1325,17 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           if (downloadingModels.has(modelId)) {
             throw new Error(`${modelId} is downloading — cancel the transfer before deleting it`);
           }
-          // The resident engine holds the GGUF open; on Windows a delete under
-          // an open handle fails messily instead of cleanly, so refuse while
-          // this model is loaded and let the user switch first.
           const status = runtime.status();
           if (status.model?.id === modelId && (status.phase === 'ready' || status.phase === 'starting')) {
-            throw new Error(`${modelId} is currently loaded — switch to another model first, then delete`);
+            // Stop the resident model first so Windows releases the GGUF file handle cleanly.
+            await runtime.stop();
+            await new Promise((r) => setTimeout(r, 150));
+          }
+          if (getConfig().chatModelId === modelId) {
+            setConfigOverride({ chatModelId: null });
           }
           const deleted = await deleteModel(modelId);
+          send({ type: 'status', status: runtime.status() });
           send({ type: 'done', id, modelId, deleted, models: await listAllModels() });
         } catch (err) {
           send({ type: 'error', id, modelId, message: err.message });
@@ -1373,10 +1392,13 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       case 'providerDelete': {
         const id = String(msg.id ?? '');
         try {
-          const wasResident = runtime.status().endpoint?.id === String(msg.providerId ?? '');
-          const provider = deleteProvider(msg.providerId);
+          const targetId = String(msg.providerId ?? '');
+          const st = runtime.status();
+          const wasResident = st.endpoint?.id === targetId || st.model?.id === targetId;
+          const provider = deleteProvider(targetId);
           if (wasResident) await runtime.stop();
           if (getConfig().chatModelId === provider.id) setConfigOverride({ chatModelId: null });
+          send({ type: 'status', status: runtime.status() });
           send({ type: 'done', id, provider, providers: publicProviders(), models: await listAllModels() });
         } catch (err) {
           send({ type: 'error', id, message: err.message });
@@ -1752,7 +1774,17 @@ export function sanitizeChatMessages(supplied) {
 
 /** Convenience for the REST surface. */
 export async function aiSummary() {
-  return { models: await listAllModels(), dir: getModelsDir(), hardware: hardwareInfo(), providers: publicProviders() };
+  const hw = hardwareInfo();
+  const models = await listAllModels();
+  const rec = recommendLocalAi(models, hw);
+  const cfg = getConfig();
+  return {
+    models,
+    dir: getModelsDir(),
+    hardware: hw,
+    recommendation: { ...rec, effectiveLocalAiEnabled: cfg.localAiEnabled ?? rec.defaultEnabled },
+    providers: publicProviders(),
+  };
 }
 
 // modelForTask is used indirectly through runtime.ensureStarted; keeping the

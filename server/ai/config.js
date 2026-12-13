@@ -124,6 +124,11 @@ const DEFAULTS = {
    */
   chatModelId: null,
   /**
+   * Auto-enable policy for Local AI: `null` = decide automatically from PC RAM & CPU cores
+   * (`hardware.js:recommendLocalAi`), `true` = force enabled, `false` = disabled.
+   */
+  localAiEnabled: null,
+  /**
    * User-supplied OpenAI-compatible endpoints. Owned by providers.js; declared
    * here so `getConfig()` always hands back an array, never undefined.
    */
