@@ -213,10 +213,42 @@ export interface CompletionResult {
   provider?: ProviderInfo;
   /** Present on a `providerTest` reply. */
   probe?: ProbeResult;
+  /** Autonomous Mission Orchestrator results (Phases 5-6). */
+  runId?: string;
+  missionStatus?: string;
+  checkpointId?: string | null;
+  finalCheckpointId?: string | null;
+  checkpoints?: MissionCheckpoint[];
+  events?: MissionEvent[];
+  runs?: Array<Record<string, unknown>>;
+  rollback?: { ok: boolean; checkpointId: string; restoredFiles: string[]; deletedFiles: string[] };
+}
+
+export interface MissionCheckpoint {
+  checkpointId: string;
+  stepId?: string | null;
+  label?: string;
+  fileCount?: number;
+  createdAt?: string;
+}
+
+export interface MissionEvent {
+  ts?: number;
+  id?: string;
+  runId?: string;
+  state: string;
+  playbook?: string;
+  actor?: string | null;
+  tier?: number | null;
+  step?: { id: string; index?: number; total?: number; file?: string } | null;
+  gate?: Record<string, unknown> | null;
+  checkpointId?: string | null;
+  message?: string;
 }
 
 export interface CompleteHandlers {
   onToken?: (delta: string) => void;
+  onMissionEvent?: (event: MissionEvent) => void;
   onDone?: (result: CompletionResult) => void;
   onError?: (message: string) => void;
   onCancelled?: () => void;
@@ -319,6 +351,7 @@ export class AiClient {
    * measured total time and would abort a long stream that was working fine.
    */
   private static readonly SILENCE_MS = 90000;
+  private static readonly MISSION_SILENCE_MS = 300000;
   /**
    * How long each retry stage may take to produce an ack. Short on purpose:
    * when the main socket stalls, recovery happens within seconds; when the
@@ -412,6 +445,14 @@ export class AiClient {
       providers: msg.providers,
       provider: msg.provider,
       probe: msg.probe,
+      runId: msg.runId,
+      missionStatus: msg.missionStatus,
+      checkpointId: msg.checkpointId,
+      finalCheckpointId: msg.finalCheckpointId,
+      checkpoints: msg.checkpoints,
+      events: msg.events,
+      runs: msg.runs,
+      rollback: msg.rollback,
     };
   }
 
@@ -549,6 +590,14 @@ export class AiClient {
         if (this.watchdogs.has(String(msg.id))) {
           this.acked.add(String(msg.id));
           this.touch(String(msg.id));
+        }
+        return;
+      }
+      if (msg.type === 'mission_event') {
+        const id = msg.id != null ? String(msg.id) : '';
+        if (id) {
+          this.touch(id);
+          this.pending.get(id)?.onMissionEvent?.(msg as MissionEvent);
         }
         return;
       }
@@ -693,6 +742,14 @@ export class AiClient {
     this.retryCount.delete(id);
   }
 
+  private silenceTimeoutFor(id: string): number {
+    const reqType = this.sent.get(id)?.type;
+    if (reqType === 'mission_start' || reqType === 'mission_resume') {
+      return AiClient.MISSION_SILENCE_MS;
+    }
+    return AiClient.SILENCE_MS;
+  }
+
   private sendViaDedicatedSocket(id: string, message: Record<string, unknown>): void {
     this.closeDedicatedSocket(id);
     let dws: WebSocket;
@@ -735,6 +792,11 @@ export class AiClient {
           this.acked.add(id);
           this.touch(id);
         }
+        return;
+      }
+      if (msg.type === 'mission_event' && String(msg.id) === id) {
+        this.touch(id);
+        this.pending.get(id)?.onMissionEvent?.(msg as MissionEvent);
         return;
       }
       if (msg.type === 'cancelled' && String(msg.id) === id) {
@@ -808,7 +870,7 @@ export class AiClient {
   /** Restarts the timer after a frame proves the request is alive. */
   private touch(id: string) {
     if (!this.watchdogs.has(id)) return;
-    this.armWatchdog(id, AiClient.SILENCE_MS);
+    this.armWatchdog(id, this.silenceTimeoutFor(id));
   }
 
   /**
@@ -1269,6 +1331,40 @@ export class AiClient {
     handlers: CompleteHandlers
   ): { cancel: () => void } {
     return this.request('diagnose', request, handlers);
+  }
+
+  /** Starts a 9-state Never-Give-Up Dual-Master Mission (Bonsai 9B + Qwen2.5 7B). */
+  missionStart(
+    request: {
+      goal: string;
+      task?: string;
+      profile?: 'balanced' | 'max';
+      path?: string;
+      text?: string;
+      runEngines?: boolean;
+      maxHealAttempts?: number;
+    },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('mission_start', request, handlers);
+  }
+
+  missionResume(
+    request: { runId: string; goal?: string; task?: string; profile?: 'balanced' | 'max'; path?: string; text?: string },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('mission_resume', request, handlers);
+  }
+
+  missionRollback(
+    request: { runId: string; checkpointId?: string },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('mission_rollback', request, handlers);
+  }
+
+  missionList(handlers: CompleteHandlers): { cancel: () => void } {
+    return this.request('mission_list', {}, handlers);
   }
 
   cancel(id: string): void {

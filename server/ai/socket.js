@@ -53,6 +53,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, getModelsDir } from './models.js';
+import { DualModelPool } from './model-pool.js';
+import { AutonomousOrchestrator } from './orchestrator.js';
+import { MemoryStore } from './memory-store.js';
 import {
   listProviders,
   publicProviders,
@@ -160,6 +163,10 @@ const ACKED_TYPES = new Set([
   'providerTest',
   'selectModel',
   'start',
+  'mission_start',
+  'mission_resume',
+  'mission_rollback',
+  'mission_list',
 ]);
 
 let validateCounter = 0;
@@ -187,7 +194,7 @@ export async function listAllModels() {
  * @param {import('./runtime.js').AiRuntime} runtime
  * @param {{ workspaceRoot: string, spid3rBin: string | null }} scope
  */
-export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
+export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPool = null } = {}) {
   let open = true;
   const send = (obj) => {
     if (!open || ws.readyState !== 1) return;
@@ -222,6 +229,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
   pingTimer.unref?.();
   /** downloadId → AbortController. Cancelling frees the socket, not the file. */
   const downloads = new Map();
+  /** missionId -> AbortController owned by THIS socket. */
+  const ownedMissions = new Map();
   /** modelIds with a transfer in flight — a delete must not race a download. */
   const downloadingModels = new Set();
   /**
@@ -265,6 +274,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     open = false;
     clearInterval(pingTimer);
     cancelOwned();
+    for (const ac of ownedMissions.values()) ac.abort();
+    ownedMissions.clear();
     // A closed tab must not keep a 1 GB transfer alive; the .part stays, so
     // reopening the IDE resumes rather than restarts.
     for (const ac of downloads.values()) ac.abort();
@@ -274,6 +285,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     open = false;
     clearInterval(pingTimer);
     cancelOwned();
+    for (const ac of ownedMissions.values()) ac.abort();
+    ownedMissions.clear();
     for (const ac of downloads.values()) ac.abort();
     downloads.clear();
   });
@@ -1777,7 +1790,108 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       }
 
       case 'cancel': {
-        runtime.cancel(String(msg.id ?? ''));
+        const targetId = String(msg.id ?? '');
+        const mAc = ownedMissions.get(targetId);
+        if (mAc) mAc.abort();
+        runtime.cancel(targetId);
+        return;
+      }
+
+      case 'mission_cancel': {
+        const targetId = String(msg.id ?? '');
+        ownedMissions.get(targetId)?.abort();
+        return;
+      }
+
+      case 'mission_list': {
+        const id = String(msg.id ?? '');
+        try {
+          const store = new MemoryStore(workspaceRoot);
+          const runs = await store.listRuns();
+          send({ type: 'done', id, text: '', runs: runs.slice(0, 12) });
+        } catch (err) {
+          send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      case 'mission_rollback': {
+        const id = String(msg.id ?? '');
+        try {
+          const pool = modelPool ?? new DualModelPool({ onLog: (m) => console.log(m) });
+          const orchestrator = new AutonomousOrchestrator({
+            workspaceRoot,
+            spid3rBin,
+            modelPool: pool,
+            onLog: (m) => console.log(m),
+          });
+          const rb = await orchestrator.rollbackMission(String(msg.runId ?? ''), msg.checkpointId ? String(msg.checkpointId) : null);
+          send({ type: 'done', id, text: `Rolled back to checkpoint ${rb.checkpointId}`, checkpointId: rb.checkpointId, rollback: rb });
+        } catch (err) {
+          send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      case 'mission_start':
+      case 'mission_resume': {
+        const id = String(msg.id ?? '');
+        const ac = new AbortController();
+        ownedMissions.set(id, ac);
+        let lastEvt = {
+          state: 'INTAKE_AND_GROUND',
+          actor: 'orchestrator',
+          message: 'Mission running…',
+        };
+        const heartbeat = setInterval(() => {
+          if (!open || ac.signal.aborted) return;
+          send({ type: 'mission_event', id, ...lastEvt, heartbeat: true });
+        }, 10000);
+        heartbeat.unref?.();
+        try {
+          const pool = modelPool ?? new DualModelPool({ onLog: (m) => console.log(m) });
+          const orchestrator = new AutonomousOrchestrator({
+            workspaceRoot,
+            spid3rBin,
+            modelPool: pool,
+            onLog: (m) => console.log(m),
+          });
+          const out = await orchestrator.runMission({
+            goal: String(msg.goal ?? msg.instruction ?? '').trim(),
+            taskType: msg.task ? String(msg.task) : 'multifile',
+            profile: msg.profile ? String(msg.profile) : 'max',
+            openPath: typeof msg.path === 'string' ? msg.path : null,
+            openText: typeof msg.text === 'string' ? msg.text : '',
+            runEngines: Boolean(msg.runEngines),
+            maxHealAttempts: Number(msg.maxHealAttempts ?? getConfig().maxHealAttempts ?? 4),
+            resumeRunId: msg.type === 'mission_resume' && msg.runId ? String(msg.runId) : null,
+            signal: ac.signal,
+            onEvent: (evt) => {
+              lastEvt = evt;
+              send({ type: 'mission_event', id, ...evt });
+            },
+          });
+          send({
+            type: 'done',
+            id,
+            text: out.text ?? '',
+            runId: out.runId,
+            missionStatus: out.status,
+            checkpointId: out.checkpointId ?? null,
+            finalCheckpointId: out.finalCheckpointId ?? null,
+            checkpoints: out.checkpoints ?? [],
+            proposals: out.proposals ?? [],
+            files: out.proposals?.length ?? 0,
+            valid: Boolean(out.ok),
+            events: out.events ?? [],
+          });
+        } catch (err) {
+          if (err.name === 'AbortError') send({ type: 'cancelled', id });
+          else send({ type: 'error', id, message: err.message });
+        } finally {
+          clearInterval(heartbeat);
+          ownedMissions.delete(id);
+        }
         return;
       }
 

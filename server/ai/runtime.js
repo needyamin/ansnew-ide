@@ -21,7 +21,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { modelForTask, pathForModel, getModelsDir } from './models.js';
+import { modelForTask, loadManifest, pathForModel, getModelsDir } from './models.js';
 import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf, describeEndpointHttp } from './providers.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
@@ -115,8 +115,11 @@ function findFreePort(startPort) {
 }
 
 export class AiRuntime {
-  constructor({ onLog = () => {} } = {}) {
+  constructor({ onLog = () => {}, portStart = PORT_SCAN_START, threadsOverride = null, ctxTokensOverride = null } = {}) {
     this.onLog = onLog;
+    this.portStart = Number(portStart) > 0 ? Number(portStart) : PORT_SCAN_START;
+    this.threadsOverride = threadsOverride != null ? Number(threadsOverride) : null;
+    this.ctxTokensOverride = ctxTokensOverride != null ? Number(ctxTokensOverride) : null;
     this.child = null;
     this.phase = 'stopped'; // stopped | starting | ready | error
     this.modelEntry = null;
@@ -339,6 +342,43 @@ export class AiRuntime {
       return this.ensureStarted(task);
     }
 
+    this.startingPromise = this.#prepareAndStart(entry).finally(() => {
+      this.startingPromise = null;
+      this.startingFor = null;
+    });
+    this.startingFor = entry.id;
+    return this.startingPromise;
+  }
+
+  /**
+   * Starts a specific manifest model by exact `modelId` without mutating
+   * persisted user config (`config.local.json`). Used by DualModelPool so
+   * Architect (Bonsai 9B) and Coder (Qwen2.5 7B) slots stay isolated.
+   */
+  async ensureModelStarted(modelId, { ctxTokensOverride = null } = {}) {
+    if (!modelId) throw new Error('modelId is required');
+    if (ctxTokensOverride != null) {
+      this.ctxTokensOverride = Number(ctxTokensOverride);
+    }
+    const manifest = await loadManifest();
+    const entry = (manifest.models ?? []).find((m) => m.id === modelId);
+    if (!entry) throw new Error(`unknown manifest model: ${modelId}`);
+    const weightPath = pathForModel(entry);
+    if (!fs.existsSync(weightPath) || fs.statSync(weightPath).size <= 0) {
+      throw new Error(`weights missing for ${modelId} (expected at ${weightPath})`);
+    }
+    if (this.phase === 'ready' && this.modelEntry?.id === entry.id) {
+      if (this.#childAlive()) {
+        this.lastUsed = Date.now();
+        return this.status();
+      }
+      this.#clearEngineState();
+    }
+    if (this.startingPromise) {
+      if (this.startingFor === entry.id) return this.startingPromise;
+      await this.startingPromise.catch(() => {});
+      return this.ensureModelStarted(modelId, { ctxTokensOverride });
+    }
     this.startingPromise = this.#prepareAndStart(entry).finally(() => {
       this.startingPromise = null;
       this.startingFor = null;
@@ -652,8 +692,9 @@ export class AiRuntime {
     this.gatewayModelId = null;
 
     const cfg = getConfig();
-    const threads = cfg.threads ?? defaultThreads();
-    const ctxTokens = entry.contextTokens || cfg.contextTokens;
+    const threads = this.threadsOverride ?? cfg.threads ?? defaultThreads();
+    const rawCtx = entry.contextTokens || cfg.contextTokens;
+    const ctxTokens = this.ctxTokensOverride ? Math.min(rawCtx, this.ctxTokensOverride) : rawCtx;
     const timeoutMs = Number(cfg.startupTimeoutMs) > 0 ? Number(cfg.startupTimeoutMs) : STARTUP_TIMEOUT_MS;
     const maxAttempts = Math.max(1, Number(cfg.startupAttempts) || 1);
 
@@ -698,12 +739,12 @@ export class AiRuntime {
 
     let port;
     try {
-      port = await findFreePort(PORT_SCAN_START);
+      port = await findFreePort(this.portStart);
     } catch (err) {
       return fail({
         kind: 'port',
         message: err.message,
-        hint: `every port from ${PORT_SCAN_START} to ${PORT_SCAN_START + PORT_SCAN_ATTEMPTS} is held — orphaned engines from a crashed window are the usual cause; close other Spid3r Studio windows`,
+        hint: `every port from ${this.portStart} to ${this.portStart + PORT_SCAN_ATTEMPTS} is held — orphaned engines from a crashed window are the usual cause; close other Spid3r Studio windows`,
       });
     }
     const apiKey = randomBytes(24).toString('base64url');
@@ -1016,6 +1057,43 @@ export class AiRuntime {
   }
 
   /**
+   * Starts a specific manifest model by exact `modelId` without mutating
+   * persisted user config (`config.local.json`). Used by DualModelPool so
+   * Architect (Bonsai 9B) and Coder (Qwen2.5 7B) slots stay isolated.
+   */
+  async ensureModelStarted(modelId, { ctxTokensOverride = null } = {}) {
+    if (!modelId) throw new Error('modelId is required');
+    if (ctxTokensOverride != null) {
+      this.ctxTokensOverride = Number(ctxTokensOverride);
+    }
+    const manifest = await loadManifest();
+    const entry = (manifest.models ?? []).find((m) => m.id === modelId);
+    if (!entry) throw new Error(`unknown manifest model: ${modelId}`);
+    const weightPath = pathForModel(entry);
+    if (!fs.existsSync(weightPath) || fs.statSync(weightPath).size <= 0) {
+      throw new Error(`weights missing for ${modelId} (expected at ${weightPath})`);
+    }
+    if (this.phase === 'ready' && this.modelEntry?.id === entry.id) {
+      if (this.#childAlive()) {
+        this.lastUsed = Date.now();
+        return this.status();
+      }
+      this.#clearEngineState();
+    }
+    if (this.startingPromise) {
+      if (this.startingFor === entry.id) return this.startingPromise;
+      await this.startingPromise.catch(() => {});
+      return this.ensureModelStarted(modelId, { ctxTokensOverride });
+    }
+    this.startingPromise = this.#prepareAndStart(entry).finally(() => {
+      this.startingPromise = null;
+      this.startingFor = null;
+    });
+    this.startingFor = entry.id;
+    return this.startingPromise;
+  }
+
+  /**
    * Stops the inference server and waits for the OS to release it.
    *
    * Awaited on purpose: `stop → start` must not race a half-dead child, or the
@@ -1119,6 +1197,11 @@ export class AiRuntime {
     maxTokens = 128,
     temperature = 0.0,
     onToken = () => {},
+    onReasoning = () => {},
+    chatTemplateKwargs = null,
+    jsonSchema = null,
+    schemaName = 'spid3r_schema',
+    grammar = null,
     continueOnLength = false,
     maxContinuations = 0,
     continuationBudgetChars = 12000,
@@ -1150,6 +1233,7 @@ export class AiRuntime {
     const t0 = performance.now();
     let ttfb = null;
     let text = '';
+    let reasoning = '';
     let usage = null;
     let completionTokens = 0;
     let pieces = 0;
@@ -1167,6 +1251,10 @@ export class AiRuntime {
           throw new Error('a custom endpoint serves chat only — inline completion and code generation need local weights');
         }
         const outputCap = { max_tokens: maxTokens };
+        const mergedTemplateKwargs =
+          this.modelEntry?.chatTemplateKwargs || chatTemplateKwargs
+            ? { ...(this.modelEntry?.chatTemplateKwargs ?? {}), ...(chatTemplateKwargs ?? {}) }
+            : null;
         const body = isChat
           ? {
               messages:
@@ -1185,29 +1273,30 @@ export class AiRuntime {
                 : {
                     cache_prompt: true,
                     stream_options: { include_usage: true },
-                    /**
-                     * Per-model template switch, driven by the manifest.
-                     *
-                     * Qwen3.5-based checkpoints (the ternary Bonsai) think by
-                     * default. llama-server routes that into `reasoning_content`,
-                     * a field this bridge does not read, so `content` stays empty
-                     * for as long as the model thinks. Measured on
-                     * Ternary-Bonsai-2-9B-Q2_0 with a 200-token budget: the reply
-                     * was `content: ""` with `finish_reason: "length"` — the user
-                     * would see a blank answer. The same request with
-                     * `enable_thinking: false` returns "OK" and `finish: stop`.
-                     *
-                     * Sent only when the entry asks for it, because a template
-                     * that does not define the variable is not guaranteed to
-                     * tolerate it. Turn it back on per model once the pane can
-                     * render a reasoning stream.
-                     */
-                    ...(this.modelEntry?.chatTemplateKwargs
-                      ? { chat_template_kwargs: this.modelEntry.chatTemplateKwargs }
+                    ...(mergedTemplateKwargs ? { chat_template_kwargs: mergedTemplateKwargs } : {}),
+                    ...(jsonSchema
+                      ? {
+                          response_format: {
+                            type: 'json_schema',
+                            json_schema: {
+                              name: schemaName || 'spid3r_schema',
+                              strict: true,
+                              schema: jsonSchema,
+                            },
+                          },
+                        }
                       : {}),
+                    ...(grammar ? { grammar } : {}),
                   }),
             }
-          : { prompt, ...outputCap, temperature, stream: true, cache_prompt: true };
+          : {
+              prompt,
+              ...outputCap,
+              temperature,
+              stream: true,
+              cache_prompt: true,
+              ...(!remote && grammar ? { grammar } : {}),
+            };
         const url = remote ? this.remote.chatUrl : `${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`;
         const headers = { 'Content-Type': 'application/json' };
         // An endpoint on the LAN may need no auth at all; sending an empty
@@ -1335,6 +1424,12 @@ export class AiRuntime {
             // Why generation stopped. `length` means the token cap cut it off,
             // which is the only signal that a continuation is owed.
             if (choice?.finish_reason) finishReason = choice.finish_reason;
+            const rDelta = choice?.delta?.reasoning_content ?? '';
+            if (rDelta) {
+              if (ttfb === null) ttfb = performance.now() - t0;
+              reasoning += rDelta;
+              onReasoning(rDelta);
+            }
             const delta = choice?.delta?.content ?? choice?.text ?? '';
             if (obj.usage) {
               usage = obj.usage;
@@ -1384,19 +1479,22 @@ export class AiRuntime {
         );
       }
 
-      // A reply cut off inside a fence leaves the block unparseable. Closing it
-      // keeps the partial code readable and lets the caller's parse check give
-      // an honest verdict instead of "no code found".
-      text = sealFence(text);
+      const isConstrained = Boolean(jsonSchema || grammar);
+      if (!isConstrained) {
+        text = sealFence(text);
+      }
 
-      /**
-       * A small model that loses the thread repeats itself until the budget
-       * runs out. The request still succeeds — HTTP 200, tokens streamed, a
-       * `done` frame — so without this the pane presented a stutter as a
-       * finished answer. Cutting at the first repeat keeps the useful prefix
-       * and marks the cut so the user (and the caller) can see it.
-       */
-      const loop = cutLoop(text);
+      let validParsedJson = false;
+      if (isConstrained) {
+        try {
+          JSON.parse(text.trim());
+          validParsedJson = true;
+        } catch {
+          validParsedJson = false;
+        }
+      }
+
+      const loop = validParsedJson ? { cut: false, text, removedChars: 0 } : cutLoop(text);
       if (loop.cut) {
         text = loop.text;
         this.onLog(
@@ -1432,7 +1530,18 @@ export class AiRuntime {
       const genMs = totalMs - (ttfb ?? totalMs);
       const genTokPerSec = genMs > 0 ? Math.round((genTokens / (genMs / 1000)) * 10) / 10 : null;
       this.lastPerf = { ...this.lastPerf, genTokens, genTokPerSec };
-      return { text, ttfbMs: this.lastPerf.ttfbMs, totalMs, genTokens, genTokPerSec, finishReason, continuations, incomplete, loopCut: loop.cut };
+      return {
+        text,
+        reasoning,
+        ttfbMs: this.lastPerf.ttfbMs,
+        totalMs,
+        genTokens,
+        genTokPerSec,
+        finishReason,
+        continuations,
+        incomplete,
+        loopCut: loop.cut,
+      };
     } catch (err) {
       // Surface why a request never answered — a silent hang is the worst
       // failure mode this pane has had, and it is invisible in the log alone.

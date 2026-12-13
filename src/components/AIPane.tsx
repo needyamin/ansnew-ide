@@ -1,5 +1,13 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { AiClient, shortModelName, statusToAction, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
+import {
+  AiClient,
+  shortModelName,
+  statusToAction,
+  type AgentProposal,
+  type AiModelInfo,
+  type MissionEvent,
+  type Proposal,
+} from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
 import { ConversationStore, deriveTitle, type Conversation } from '../lib/conversations';
@@ -412,6 +420,17 @@ export function AIPane({
   /** Model id currently being switched to, so the dropdown can wait. */
   const [switchingModel, setSwitchingModel] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [missionState, setMissionState] = useState<{
+    active: boolean;
+    runId: string | null;
+    status: string;
+    state: string;
+    actor: string | null;
+    message: string;
+    checkpointId: string | null;
+    events: MissionEvent[];
+    expanded: boolean;
+  } | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   /** The pane's own box — the composer's height budget is relative to it. */
   const paneRef = useRef<HTMLDivElement>(null);
@@ -1374,6 +1393,103 @@ export function AIPane({
     );
   };
 
+  // ------------------------------------------------------------ autonomous dual-master mission
+
+  const runMission = (instruction: string) => {
+    if (!ai || !state.ai.enabled || busy) return;
+    const text = instruction.trim();
+    if (!text) {
+      onToast('Describe the engineering mission in the prompt box first.', 'warning');
+      return;
+    }
+    setInput('');
+    const target = onGetTarget();
+    begin(text, 'mission · Bonsai 9B + Qwen2.5 7B', { kind: 'agent', prompt: text });
+    setMissionState({
+      active: true,
+      runId: null,
+      status: 'running',
+      state: 'INTAKE_AND_GROUND',
+      actor: 'orchestrator',
+      message: 'Initializing Dual-Master Mission…',
+      checkpointId: null,
+      events: [],
+      expanded: true,
+    });
+    cancelRef.current = ai.missionStart(
+      {
+        goal: text,
+        task: 'multifile',
+        profile: 'max',
+        path: target?.path,
+        text: target?.text,
+      },
+      {
+        onMissionEvent: (evt) => {
+          setMissionState((prev) => ({
+            active: evt.state !== 'COMPLETED' && evt.state !== 'ESCALATED' && evt.state !== 'CANCELLED',
+            runId: evt.runId ?? prev?.runId ?? null,
+            status: evt.state === 'COMPLETED' ? 'completed' : evt.state === 'ESCALATED' ? 'escalated' : 'running',
+            state: evt.state,
+            actor: evt.actor ?? prev?.actor ?? null,
+            message: evt.message ?? prev?.message ?? '',
+            checkpointId: evt.checkpointId ?? prev?.checkpointId ?? null,
+            events: [...(prev?.events ?? []).slice(-11), evt],
+            expanded: prev?.expanded ?? true,
+          }));
+        },
+        onDone: (result) => {
+          const all = result.proposals ?? [];
+          const usable = all.filter((p) => !p.error);
+          setMissionState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  active: false,
+                  runId: result.runId ?? prev.runId,
+                  status: result.missionStatus ?? (result.valid ? 'completed' : 'done'),
+                  checkpointId: result.checkpointId ?? prev.checkpointId,
+                }
+              : prev
+          );
+          finishMessage({
+            content: result.text.trim() || 'Autonomous mission finished.',
+            agentProposals: all.length ? all : undefined,
+            agentStatus: Object.fromEntries(usable.map((p) => [p.path, 'applied' as ProposalStatus])),
+            meta: `mission · ${usable.length} verified file${usable.length === 1 ? '' : 's'}`,
+          });
+          settle();
+        },
+        onError: (message) => {
+          setMissionState((prev) => (prev ? { ...prev, active: false, status: 'error', message } : prev));
+          finishMessage({ content: message, error: true });
+          settle();
+        },
+        onCancelled: () => {
+          setMissionState((prev) => (prev ? { ...prev, active: false, status: 'cancelled', message: 'Cancelled.' } : prev));
+          finishMessage({ content: 'Mission cancelled.' });
+          settle();
+        },
+      }
+    ).cancel;
+  };
+
+  const rollbackMission = (runId: string, checkpointId?: string | null) => {
+    if (!ai || !runId || busy) return;
+    ai.missionRollback(
+      { runId, checkpointId: checkpointId ?? undefined },
+      {
+        onDone: (res) => {
+          onToast(res.text || `Rolled back to ${res.checkpointId}`, 'success');
+          setMissionState((prev) =>
+            prev ? { ...prev, status: 'rolled_back', message: res.text || 'Rolled back cleanly' } : prev
+          );
+        },
+        onError: (err) => onToast(`Rollback failed: ${err}`, 'error'),
+      }
+    );
+  };
+
   // ------------------------------------------------------ explain / diagnose
 
   const runExplain = (question?: string) => {
@@ -2135,6 +2251,64 @@ export function AIPane({
 
       {state.ai.enabled && (
         <>
+          {missionState && (
+            <div className="aipane__mission" data-testid="ai-mission-timeline">
+              <div className="aipane__mission-head">
+                <span className="aipane__mission-badge">{missionState.state}</span>
+                <span className="aipane__mission-actor">
+                  {missionState.actor === 'ternary-bonsai-2-9b-q2_0'
+                    ? 'Bonsai 9B'
+                    : missionState.actor === 'qwen2.5-coder-7b-q4km'
+                      ? 'Qwen2.5 7B'
+                      : missionState.actor || 'Orchestrator'}
+                </span>
+                <div style={{ flex: 1 }} />
+                {missionState.runId && missionState.checkpointId && !missionState.active && (
+                  <button
+                    type="button"
+                    className="mini"
+                    data-testid="ai-mission-rollback"
+                    onClick={() => rollbackMission(missionState.runId!, missionState.checkpointId)}
+                    title="Restore files to the pre-mission checkpoint snapshot"
+                  >
+                    Rollback
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="mini"
+                  onClick={() =>
+                    setMissionState((prev) => (prev ? { ...prev, expanded: !prev.expanded } : prev))
+                  }
+                >
+                  {missionState.expanded ? 'Hide' : 'Details'}
+                </button>
+                {!missionState.active && (
+                  <button
+                    type="button"
+                    className="iconbtn iconbtn--sm"
+                    aria-label="Dismiss mission timeline"
+                    onClick={() => setMissionState(null)}
+                  >
+                    <Codicon name="close" size={12} />
+                  </button>
+                )}
+              </div>
+              {missionState.message && (
+                <div className="aipane__mission-msg">{missionState.message}</div>
+              )}
+              {missionState.expanded && missionState.events.length > 0 && (
+                <div className="aipane__mission-steps">
+                  {missionState.events.slice(-6).map((evt, idx) => (
+                    <div key={`${evt.ts ?? idx}-${evt.state}`} className="aipane__mission-step">
+                      <span className="aipane__mission-step-state">{evt.state}</span>
+                      <span className="aipane__mission-step-msg">{evt.message}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           <div
             className="aipane__list"
             ref={listRef}
@@ -2503,6 +2677,16 @@ export function AIPane({
             >
               <Codicon name="files" size={14} />
               <span>Multi-file</span>
+            </button>
+            <button
+              className="mini"
+              disabled={busy}
+              data-testid="ai-mission-btn"
+              onClick={() => runMission(input)}
+              title="Run 9-state Never-Give-Up Dual-Master Mission (Bonsai 9B planner/critic + Qwen2.5 7B coder + checkpoints)"
+            >
+              <Codicon name="rocket" size={14} />
+              <span>Mission</span>
             </button>
             <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
               <Codicon name="comment-discussion" size={14} />

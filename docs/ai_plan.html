@@ -1,0 +1,1460 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spid3r Studio AI Engineering Blueprint — Bonsai 9B &amp; Qwen2.5 7B Autonomous Architecture</title>
+  <style>
+    :root {
+      --bg: #141414;
+      --bg-sidebar: #181818;
+      --bg-surface: #1f1f1f;
+      --bg-elevated: #252526;
+      --bg-code: #16181c;
+      --fg: #d4d4d4;
+      --fg-strong: #ffffff;
+      --fg-dim: #a0a0a0;
+      --border: #2c2c2c;
+      --border-strong: #3e3e42;
+      --accent: #0078d4;
+      --accent-fg: #4ea8ff;
+      --accent-soft: rgba(0, 120, 212, 0.16);
+      --green: #89d185;
+      --green-bg: rgba(137, 209, 133, 0.14);
+      --amber: #e2b93b;
+      --amber-bg: rgba(226, 185, 59, 0.15);
+      --cyan: #4ec9b0;
+      --cyan-bg: rgba(78, 201, 176, 0.14);
+      --red: #f48771;
+      --red-bg: rgba(244, 135, 113, 0.15);
+      --purple: #c586c0;
+      --purple-bg: rgba(197, 134, 192, 0.16);
+      --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+      --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+
+    [data-theme="light"] {
+      --bg: #f6f7f9;
+      --bg-sidebar: #eef0f3;
+      --bg-surface: #ffffff;
+      --bg-elevated: #f1f3f5;
+      --bg-code: #f5f7fa;
+      --fg: #2f3337;
+      --fg-strong: #111315;
+      --fg-dim: #57606a;
+      --border: #dfe3e8;
+      --border-strong: #c8cfd6;
+      --accent: #005fb8;
+      --accent-fg: #005fb8;
+      --accent-soft: rgba(0, 95, 184, 0.10);
+      --green: #1e6b29;
+      --green-bg: rgba(30, 107, 41, 0.12);
+      --amber: #8a5600;
+      --amber-bg: rgba(180, 118, 0, 0.12);
+      --cyan: #0a6e63;
+      --cyan-bg: rgba(10, 110, 99, 0.11);
+      --red: #b42318;
+      --red-bg: rgba(180, 35, 24, 0.10);
+      --purple: #6f2c91;
+      --purple-bg: rgba(111, 44, 145, 0.10);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--ui);
+      font-size: 14px;
+      line-height: 1.58;
+      overflow-x: hidden;
+    }
+    a { color: var(--accent-fg); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent-fg);
+      outline-offset: 2px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 12.2px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--fg-strong);
+      word-break: break-word;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border-strong);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand__badge {
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .brand__title {
+      font-weight: 700;
+      font-size: 15px;
+      color: var(--fg-strong);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .topbar__controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      max-width: 540px;
+      min-width: 0;
+      justify-content: flex-end;
+    }
+    .search-box {
+      flex: 1;
+      min-width: 120px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      color: var(--fg-strong);
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-size: 13px;
+    }
+    .btn {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--fg-strong);
+      padding: 6px 11px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent-fg); }
+    .btn--menu { display: none; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 272px minmax(0, 1fr);
+      max-width: 1460px;
+      margin: 0 auto;
+      min-height: calc(100vh - 56px);
+    }
+
+    .sidebar {
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 16px 14px;
+      position: sticky;
+      top: 53px;
+      height: calc(100vh - 53px);
+      overflow-y: auto;
+    }
+    .nav-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--fg-dim);
+      margin: 14px 8px 6px;
+    }
+    .nav-label:first-child { margin-top: 0; }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 10px;
+      border-radius: 5px;
+      color: var(--fg);
+      font-size: 12.8px;
+      margin-bottom: 2px;
+    }
+    .nav-link:hover, .nav-link.active {
+      background: var(--bg-elevated);
+      text-decoration: none;
+      color: var(--fg-strong);
+    }
+    .nav-pill {
+      font-size: 10.5px;
+      font-family: var(--mono);
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      padding: 0 6px;
+      border-radius: 10px;
+      color: var(--fg-dim);
+      flex-shrink: 0;
+    }
+
+    main.content {
+      padding: 26px 32px 68px;
+      min-width: 0;
+    }
+    .hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 22px 24px;
+      margin-bottom: 22px;
+    }
+    .hero__eyebrow {
+      display: inline-flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 25px;
+      line-height: 1.25;
+      color: var(--fg-strong);
+      font-weight: 750;
+    }
+    .hero p {
+      margin: 0 0 16px;
+      color: var(--fg-dim);
+      max-width: 900px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 10px;
+    }
+    .kpi {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 12px;
+    }
+    .kpi__num {
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--fg-strong);
+      font-family: var(--mono);
+    }
+    .kpi__lbl {
+      font-size: 11.5px;
+      color: var(--fg-dim);
+      margin-top: 2px;
+    }
+
+    section.doc-sec {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 20px 22px;
+      margin-bottom: 18px;
+    }
+    section.doc-sec.hidden { display: none; }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 18.5px;
+      color: var(--fg-strong);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    h3 {
+      margin: 18px 0 8px;
+      font-size: 14.5px;
+      color: var(--cyan);
+      font-weight: 700;
+    }
+    p { margin: 8px 0; }
+    ul, ol { margin: 8px 0; padding-left: 20px; }
+    li { margin: 4px 0; }
+
+    .badge {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+    .b-blue { background: var(--accent-soft); color: var(--accent-fg); }
+    .b-green { background: var(--green-bg); color: var(--green); }
+    .b-amber { background: var(--amber-bg); color: var(--amber); }
+    .b-cyan { background: var(--cyan-bg); color: var(--cyan); }
+    .b-red { background: var(--red-bg); color: var(--red); }
+    .b-purple { background: var(--purple-bg); color: var(--purple); }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 12px 14px;
+    }
+    .card h4 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      color: var(--fg-strong);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .card p, .card ul {
+      margin: 0;
+      font-size: 12.6px;
+      color: var(--fg-dim);
+    }
+    .card ul { margin-top: 6px; padding-left: 16px; }
+
+    .callout {
+      border-left: 3px solid var(--accent);
+      background: var(--accent-soft);
+      padding: 10px 14px;
+      border-radius: 0 6px 6px 0;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+    .callout--warn {
+      border-left-color: var(--amber);
+      background: var(--amber-bg);
+    }
+    .callout--ok {
+      border-left-color: var(--green);
+      background: var(--green-bg);
+    }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 10px 0;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.7px;
+    }
+    th {
+      text-align: left;
+      background: var(--bg-elevated);
+      color: var(--fg-strong);
+      font-weight: 650;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+    td {
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .diagram-box {
+      background: var(--bg-code);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 12px;
+      margin: 12px 0;
+      overflow-x: auto;
+    }
+    .diagram-box svg {
+      display: block;
+      width: 100%;
+      min-width: 680px;
+      max-width: 100%;
+      height: auto;
+    }
+    .diagram-ascii {
+      background: var(--bg-code);
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 12px 14px;
+      font-family: var(--mono);
+      font-size: 11.8px;
+      line-height: 1.45;
+      overflow-x: auto;
+      white-space: pre;
+      color: var(--fg-strong);
+      margin: 10px 0;
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 10px 0;
+    }
+    pre.code {
+      margin: 0;
+      background: var(--bg-code);
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 12px 14px;
+      padding-right: 68px;
+      font-family: var(--mono);
+      font-size: 12px;
+      overflow-x: auto;
+      color: var(--fg-strong);
+      line-height: 1.48;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--fg-strong);
+      border-radius: 4px;
+      font-size: 11px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent-fg); }
+
+    /* Interactive Dual-Model Simulator */
+    .sim-panel {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 16px;
+      margin: 12px 0;
+    }
+    .sim-controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .field label {
+      font-size: 11.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--fg-dim);
+    }
+    .field select {
+      background: var(--bg-surface);
+      color: var(--fg-strong);
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      padding: 7px 10px;
+      font-size: 13px;
+      font-family: var(--ui);
+    }
+    .sim-output {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+    }
+    .meter-bar {
+      height: 12px;
+      width: 100%;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      display: flex;
+      margin: 6px 0;
+    }
+    .meter-seg-a { background: var(--accent); height: 100%; }
+    .meter-seg-b { background: var(--cyan); height: 100%; }
+    .meter-seg-c { background: var(--green); height: 100%; }
+    .meter-seg-d { background: var(--amber); height: 100%; }
+    .meter-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      font-size: 11.5px;
+      color: var(--fg-dim);
+    }
+    .dot {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      border-radius: 2px;
+      margin-right: 4px;
+      vertical-align: middle;
+    }
+
+    footer {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 16px 32px 28px;
+      border-top: 1px solid var(--border);
+      color: var(--fg-dim);
+      font-size: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .btn--menu { display: inline-block; }
+      .sidebar {
+        display: none;
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border-strong);
+      }
+      .sidebar.open { display: block; }
+      main.content { padding: 16px 14px 48px; }
+      section.doc-sec { padding: 16px 14px; }
+      .hero { padding: 16px 14px; }
+      h1 { font-size: 21px; }
+      .topbar { padding: 10px 12px; }
+      .topbar__controls { width: 100%; max-width: none; }
+      footer { padding: 16px 14px 24px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__badge">SPID3R AI v2</span>
+      <span class="brand__title">Dual-Master Autonomous Engineering Blueprint</span>
+    </div>
+    <div class="topbar__controls">
+      <button type="button" class="btn btn--menu" id="tocToggle" aria-expanded="false" aria-controls="sidebarNav">Sections</button>
+      <input type="search" id="sectionSearch" class="search-box" placeholder="Filter sections (press /)..." aria-label="Filter blueprint sections" />
+      <button type="button" class="btn" id="themeToggle" aria-label="Toggle Light and Dark theme">Light Mode</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar" id="sidebarNav" aria-label="Architecture Plan Sections">
+      <div class="nav-label">Core Architecture</div>
+      <a class="nav-link" href="#overview"><span>1. Thesis &amp; System Overview</span><span class="nav-pill">SYS</span></a>
+      <a class="nav-link" href="#dual-models"><span>2. Dual-Master Model Pool</span><span class="nav-pill">9B+7B</span></a>
+      <a class="nav-link" href="#orchestration"><span>3. Never-Give-Up FSM</span><span class="nav-pill">9-STATE</span></a>
+      <a class="nav-link" href="#memory"><span>4. 4-Tier Hierarchical Memory</span><span class="nav-pill">MEM</span></a>
+      <a class="nav-link" href="#context"><span>5. Context &amp; Token Engineering</span><span class="nav-pill">CTX</span></a>
+
+      <div class="nav-label">Verification &amp; Tasks</div>
+      <a class="nav-link" href="#verification"><span>6. 6-Layer Verification &amp; BoN</span><span class="nav-pill">GATE</span></a>
+      <a class="nav-link" href="#simulator"><span>7. Interactive Mode Simulator</span><span class="nav-pill">LIVE</span></a>
+      <a class="nav-link" href="#playbooks"><span>8. 6 Engineering Playbooks</span><span class="nav-pill">OPS</span></a>
+
+      <div class="nav-label">Spid3r Integration</div>
+      <a class="nav-link" href="#integration"><span>9. Codebase Integration Map</span><span class="nav-pill">REPO</span></a>
+      <a class="nav-link" href="#roadmap"><span>10. Phased Delivery Roadmap</span><span class="nav-pill">P1–P6</span></a>
+    </nav>
+
+    <main class="content" id="main-content">
+      <div class="hero">
+        <div class="hero__eyebrow">
+          <span class="badge b-blue">Bonsai 9B Llama · ternary-bonsai-2-9b-q2_0</span>
+          <span class="badge b-cyan">Qwen2.5 7B · qwen2.5-coder-7b-q4km</span>
+          <span class="badge b-green">100% Local · llama-server b12977</span>
+          <span class="badge b-amber">Accuracy-First Test-Time Compute</span>
+        </div>
+        <h1>Dual-Master Autonomous AI Software Engineering Architecture</h1>
+        <p>
+          A complete engineering blueprint for orchestrating <strong>Bonsai 9B Llama</strong> (Planner, Diagnostician, Adversarial Critic)
+          and <strong>Qwen2.5-Coder 7B</strong> (Surgical Coder, Refactorer, Debugger) inside <strong>Spid3r Studio IDE</strong>.
+          By trading raw single-pass latency for deterministic state-machine control, surgical dependency slicing, cross-family peer review,
+          Best-of-N compiler tournaments, and a 6-layer verification pyramid, two small local models solve multi-file tasks with frontier-class reliability.
+        </p>
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="kpi__num">8,192 / 16,384</div>
+            <div class="kpi__lbl">Real Context Windows (Bonsai 9B / Qwen2.5 7B)</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi__num">9 States · 4 Tiers</div>
+            <div class="kpi__lbl">Never-Give-Up Orchestrator &amp; Escalation Ladder</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi__num">6 Gates + Bo3</div>
+            <div class="kpi__lbl">Verification Pyramid &amp; Best-of-3 Tournament</div>
+          </div>
+          <div class="kpi">
+            <div class="kpi__num">~21 ms / 0 tok</div>
+            <div class="kpi__lbl">KV-Pinned Primer / Deterministic Compiler Repairs</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 1 -->
+      <section class="doc-sec" id="overview" data-section>
+        <h2>1. Executive Thesis &amp; Why Small Models Perform Like 100B+ Systems <span class="badge b-blue">Architecture Core</span></h2>
+        <p>
+          Large frontier models (100B–600B parameters) succeed in single-pass prompting because they hold noisy multi-file code in raw attention memory and self-correct implicitly inside massive hidden states. Small local models—<strong>Bonsai 9B Llama</strong> (<code>8,192</code> context, <code>Q2_0</code>) and <strong>Qwen2.5-Coder 7B</strong> (<code>16,384</code> context, <code>Q4_K_M</code>)—fail when used like a single chatbot box for four measurable reasons:
+        </p>
+        <div class="cards">
+          <div class="card">
+            <h4>1. Context Dilution <span class="badge b-red">Input Limit</span></h4>
+            <p>Dumping whole files and 30-turn chat history past 4K–6K tokens causes attention ("lost in the middle") degradation, especially under 2-bit/4-bit quantization.</p>
+          </div>
+          <div class="card">
+            <h4>2. Output Horizon Collapse <span class="badge b-red">Output Limit</span></h4>
+            <p>Asking a 7B model to emit 5 files in one shot triggers premature stops, brace drift, or hallucinated imports. Today's <code>case 'agent'</code> in <code>server/ai/socket.js</code> runs only one LLM pass.</p>
+          </div>
+          <div class="card">
+            <h4>3. Correlated Blind Spots <span class="badge b-amber">Same-Weights Bias</span></h4>
+            <p>Asking the same weights that wrote a bug to "review" their own patch often repeats the same false assumption about a Spid3r module signature or type rule.</p>
+          </div>
+          <div class="card">
+            <h4>4. Open-Loop Guesswork <span class="badge b-amber">No Feedback</span></h4>
+            <p>Without deterministic compiler (<code>spid3r check --json</code>), LSP (<code>/lsp</code>), and runtime (<code>spid3r run</code>) grounding at every atomic edit, errors compound invisibly.</p>
+          </div>
+        </div>
+
+        <div class="callout callout--ok">
+          <strong>Core Design Principle (Test-Time Compute &gt; Parameter Count):</strong> The LLM never decides when a task is finished—the deterministic Node.js orchestrator does. When speed is traded for accuracy, <strong>decomposition + fresh small contexts + cross-family critique (Llama vs. Qwen) + Best-of-3 compiler tournaments</strong> raises effective task completion from fragile <code>Pass@1</code> to verified <code>Pass@AutonomousLoop</code>.
+        </div>
+
+        <h3>System Architecture Diagram</h3>
+        <div class="diagram-box" role="img" aria-label="Spid3r AI v2 Dual-Master Architecture Flow">
+          <svg viewBox="0 0 920 340" xmlns="http://www.w3.org/2000/svg">
+            <rect x="8" y="8" width="904" height="324" rx="10" fill="none" stroke="var(--border-strong)" stroke-width="1.5"/>
+
+            <!-- Left Column: IDE & Grounding -->
+            <rect x="24" y="28" width="190" height="72" rx="7" fill="var(--bg-elevated)" stroke="var(--accent)" stroke-width="1.5"/>
+            <text x="119" y="53" text-anchor="middle" fill="var(--fg-strong)" font-size="13" font-weight="700">Spid3r Studio IDE</text>
+            <text x="119" y="72" text-anchor="middle" fill="var(--fg-dim)" font-size="11">/ai WS + Mission UI</text>
+            <text x="119" y="88" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">AIPane.tsx / ai.ts</text>
+
+            <rect x="24" y="130" width="190" height="86" rx="7" fill="var(--bg-elevated)" stroke="var(--cyan)" stroke-width="1.5"/>
+            <text x="119" y="153" text-anchor="middle" fill="var(--fg-strong)" font-size="12.5" font-weight="700">4-Tier Memory &amp; Graph</text>
+            <text x="119" y="171" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">KV Primer (1,420 tok)</text>
+            <text x="119" y="186" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">task_state.json + Graveyard</text>
+            <text x="119" y="201" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">symbol_graph.json (2-hop)</text>
+
+            <rect x="24" y="242" width="190" height="72" rx="7" fill="var(--bg-elevated)" stroke="var(--green)" stroke-width="1.5"/>
+            <text x="119" y="266" text-anchor="middle" fill="var(--fg-strong)" font-size="12.5" font-weight="700">Checkpoints &amp; Ratchet</text>
+            <text x="119" y="284" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">.spid3r-ai/runs/&lt;id&gt;/</text>
+            <text x="119" y="299" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">Atomic Rollback &amp; Resume</text>
+
+            <!-- Center: Orchestrator FSM -->
+            <rect x="256" y="42" width="210" height="256" rx="9" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="2"/>
+            <text x="361" y="68" text-anchor="middle" fill="var(--fg-strong)" font-size="13.5" font-weight="700">Autonomous Orchestrator</text>
+            <text x="361" y="85" text-anchor="middle" fill="var(--accent-fg)" font-size="11" font-family="Consolas, monospace">server/ai/orchestrator.js</text>
+            <rect x="272" y="100" width="178" height="32" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+            <text x="361" y="120" text-anchor="middle" fill="var(--fg-strong)" font-size="11.5">1. DAG Task Decomposition</text>
+            <rect x="272" y="140" width="178" height="32" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+            <text x="361" y="160" text-anchor="middle" fill="var(--fg-strong)" font-size="11.5">2. Minimal Dependency Slicer</text>
+            <rect x="272" y="180" width="178" height="32" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+            <text x="361" y="200" text-anchor="middle" fill="var(--fg-strong)" font-size="11.5">3. 4-Tier Self-Heal &amp; Bo3</text>
+            <rect x="272" y="220" width="178" height="32" rx="5" fill="var(--bg-surface)" stroke="var(--border-strong)"/>
+            <text x="361" y="240" text-anchor="middle" fill="var(--fg-strong)" font-size="11.5">4. Anti-Loop Cycle Hasher</text>
+            <text x="361" y="280" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">Never stops until Gate=PASS</text>
+
+            <!-- Right Column Top: Dual Model Pool -->
+            <rect x="510" y="28" width="382" height="148" rx="8" fill="var(--bg-elevated)" stroke="var(--purple)" stroke-width="1.5"/>
+            <text x="701" y="51" text-anchor="middle" fill="var(--fg-strong)" font-size="13" font-weight="700">Dual-Master Model Pool (model-pool.js)</text>
+            <rect x="524" y="64" width="170" height="98" rx="6" fill="var(--bg-surface)" stroke="var(--purple)"/>
+            <text x="609" y="83" text-anchor="middle" fill="var(--purple)" font-size="12" font-weight="700">Bonsai 9B Llama</text>
+            <text x="609" y="99" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">Q2_0 · 8K ctx · ~3.2GB</text>
+            <text x="609" y="116" text-anchor="middle" fill="var(--fg)" font-size="10.5">• Architect &amp; DAG Plan</text>
+            <text x="609" y="131" text-anchor="middle" fill="var(--fg)" font-size="10.5">• Fault-Tree Diagnosis</text>
+            <text x="609" y="146" text-anchor="middle" fill="var(--fg)" font-size="10.5">• Cross-Family Critique</text>
+
+            <rect x="708" y="64" width="170" height="98" rx="6" fill="var(--bg-surface)" stroke="var(--cyan)"/>
+            <text x="793" y="83" text-anchor="middle" fill="var(--cyan)" font-size="12" font-weight="700">Qwen2.5-Coder 7B</text>
+            <text x="793" y="99" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">Q4_K_M · 16K ctx · ~5.6GB</text>
+            <text x="793" y="116" text-anchor="middle" fill="var(--fg)" font-size="10.5">• SEARCH/REPLACE Edits</text>
+            <text x="793" y="131" text-anchor="middle" fill="var(--fg)" font-size="10.5">• Multi-File Refactor</text>
+            <text x="793" y="146" text-anchor="middle" fill="var(--fg)" font-size="10.5">• Fast Compiler Repairs</text>
+
+            <!-- Right Column Bottom: 6-Layer Verifier -->
+            <rect x="510" y="198" width="382" height="116" rx="8" fill="var(--bg-elevated)" stroke="var(--green)" stroke-width="1.5"/>
+            <text x="701" y="220" text-anchor="middle" fill="var(--fg-strong)" font-size="13" font-weight="700">Deterministic Verification Pyramid (verifier.js)</text>
+            <text x="701" y="240" text-anchor="middle" fill="var(--fg)" font-size="11">L1 GBNF/Fence  -&gt;  L2 patch.js Span  -&gt;  L3 repairs.js (0-tok)</text>
+            <text x="701" y="259" text-anchor="middle" fill="var(--fg)" font-size="11">L4 spid3r check --json &amp; /lsp  -&gt;  L5 spid3r run (tree + vm)</text>
+            <text x="701" y="278" text-anchor="middle" fill="var(--green)" font-size="11" font-weight="600">L6 Bonsai Adversarial Audit -&gt; Verified Diff Offer / Commit</text>
+            <text x="701" y="298" text-anchor="middle" fill="var(--fg-dim)" font-size="10.5">Failures feed structured diagnostics back into Orchestrator Loop</text>
+
+            <!-- Connectors -->
+            <line x1="214" y1="64" x2="256" y2="100" stroke="var(--accent-fg)" stroke-width="1.6"/>
+            <line x1="214" y1="173" x2="256" y2="173" stroke="var(--cyan)" stroke-width="1.6"/>
+            <line x1="214" y1="278" x2="256" y2="256" stroke="var(--green)" stroke-width="1.6"/>
+            <line x1="466" y1="115" x2="510" y2="105" stroke="var(--purple)" stroke-width="1.6"/>
+            <line x1="466" y1="235" x2="510" y2="250" stroke="var(--green)" stroke-width="1.6"/>
+            <line x1="701" y1="176" x2="701" y2="198" stroke="var(--amber)" stroke-width="1.6"/>
+          </svg>
+        </div>
+      </section>
+
+      <!-- SECTION 2 -->
+      <section class="doc-sec" id="dual-models" data-section>
+        <h2>2. Dual-Master Model Specialization &amp; Runtime Pool <span class="badge b-purple">9B Llama + 7B Qwen</span></h2>
+        <p>
+          Instead of picking one winner-take-all model, assign each model strictly to the cognitive workload matched to its quantization, context window, and pretraining family—creating genuine <strong>adversarial separation of powers</strong> between the Llama architecture and the Qwen2.5-Coder architecture.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Attribute</th>
+                <th>Bonsai 9B Llama (<code>ternary-bonsai-2-9b-q2_0</code>)</th>
+                <th>Qwen2.5-Coder 7B (<code>qwen2.5-coder-7b-q4km</code>)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Weight File &amp; Size</strong></td>
+                <td><code>Ternary-Bonsai-2-9B-Q2_0.gguf</code> · <code>2,556,640,128</code> bytes (~2.56 GB)</td>
+                <td><code>qwen2.5-coder-7b-instruct-q4_k_m.gguf</code> · <code>4,683,073,536</code> bytes (~4.68 GB)</td>
+              </tr>
+              <tr>
+                <td><strong>Runtime &amp; Quant</strong></td>
+                <td><code>Q2_0</code> (only upstream-compatible quant for <code>llama-server b12977</code>)</td>
+                <td><code>Q4_K_M</code> (high token precision for syntax &amp; exact quoting)</td>
+              </tr>
+              <tr>
+                <td><strong>Context &amp; Speed</strong></td>
+                <td><code>8,192</code> tokens · <code>chatTemplateKwargs: { enable_thinking }</code></td>
+                <td><code>16,384</code> tokens · <code>118.6 tok/s</code> prefill, <code>12.7 tok/s</code> decode (16 threads CPU)</td>
+              </tr>
+              <tr>
+                <td><strong>Estimated RSS</strong></td>
+                <td>~3.2 GB resident (2.56 GB weights + KV margin)</td>
+                <td>~5.6 GB resident at 16K ctx (4.68 GB weights + ~0.9 GB KV)</td>
+              </tr>
+              <tr>
+                <td><strong>Master Role</strong></td>
+                <td><strong>Chief Architect, Task Planner, Fault-Tree Diagnostician, Adversarial Critic</strong></td>
+                <td><strong>Staff Code Synthesis, Refactoring, Multi-File Editor, Fast Repair Engineer</strong></td>
+              </tr>
+              <tr>
+                <td><strong>Why Assigned Here</strong></td>
+                <td>Strong logical reasoning and <code>enable_thinking</code> mode excel at multi-step planning, invariant checking, and spotting subtle edge cases; small 8K/Q2_0 footprint makes it ill-suited for emitting giant verbatim diffs.</td>
+                <td><code>Q4_K_M</code> precision + 16K window preserve exact identifiers, indentation, and Spid3r syntax rules without bit-noise corruption during surgical <code>SEARCH/REPLACE</code> generation.</td>
+              </tr>
+              <tr>
+                <td><strong>Decode Controls</strong></td>
+                <td><code>enable_thinking: true</code> for planning/diagnosis/review; <code>json_schema</code> / GBNF grammar for plans; <code>temp: 0.1–0.2</code>.</td>
+                <td><code>temp: 0.05</code> (default), <code>0.20 / 0.35</code> on Best-of-3 tournament; <code>4,096</code> tok/turn + overlap continuation.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Hardware-Adaptive Dual-Model Pool (<code>server/ai/model-pool.js</code>)</h3>
+        <p>
+          Spid3r Studio already probes total/free RAM and logical CPU cores in <code>server/ai/hardware.js</code>. Replacing the single-child limitation in <code>AiRuntime</code> with a 2-slot <code>ModelPool</code> unlocks two hardware-safe execution strategies:
+        </p>
+        <div class="cards">
+          <div class="card">
+            <h4>Mode A: Dual-Resident Hot Pool <span class="badge b-green">&ge; 16 GB RAM</span></h4>
+            <ul>
+              <li>Runs <strong>two dedicated <code>llama-server</code> processes</strong> simultaneously: Port <code>8191</code> (Bonsai 9B, ~3.2 GB) and Port <code>8192</code> (Qwen2.5 7B, ~5.6 GB) = <strong>~8.8 GB combined RSS</strong>.</li>
+              <li>Split threads deterministically (e.g. 8/8 or sequential request mutex on all 16 threads so CPU cache thrashing never happens).</li>
+              <li>Zero weight reload penalty between Plan &rarr; Code &rarr; Critique (~21 ms KV prefix cache hits).</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>Mode B: Phase-Multiplexed Engine <span class="badge b-amber">8–15 GB RAM</span></h4>
+            <ul>
+              <li>Runs one <code>llama-server</code> at a time (<code>canLoadModel()</code> guard prevents OOM swap death).</li>
+              <li><strong>Phase-Batched Scheduling</strong>: Bonsai 9B plans ALL DAG steps first &rarr; swaps once to Qwen2.5 7B to execute &amp; self-heal all code steps &rarr; swaps once back to Bonsai 9B for whole-task adversarial audit.</li>
+              <li>Only 2 model swaps per multi-file mission (~3–6s total swap tax for 100% RAM safety).</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3 -->
+      <section class="doc-sec" id="orchestration" data-section>
+        <h2>3. The "Never-Give-Up" Autonomous Orchestration Engine <span class="badge b-amber">9-State FSM</span></h2>
+        <p>
+          Current <code>case 'agent'</code> in <code>server/ai/socket.js</code> performs a single generation + one repair pass. To achieve frontier reliability that never quits mid-task, move multi-step execution into a persistent, resumable <strong>Finite State Machine (FSM)</strong> where <em>code</em> governs completion criteria and <em>models</em> fill bounded cognitive slots.
+        </p>
+
+        <div class="diagram-ascii" aria-label="9-state orchestration state machine">[1. INTAKE_AND_GROUND] ──► [2. ARCHITECT_PLAN (Bonsai 9B + enable_thinking)]
+         │                                     │
+         │                                     ▼  (Structured JSON DAG)
+         │                        ┌──► [3. LOCALIZE_AND_SLICE (Symbol Graph + 2-Hop)]
+         │                        │            │
+         │                        │            ▼  (Minimal Exact Prompt <= 6.5K tok)
+         │                        │    [4. SYNTHESIZE_PATCH (Qwen2.5 7B / Best-of-3)]
+         │                        │            │
+         │                        │            ▼  (applyPatch + Check + Run + LSP)
+         │                        │    [5. DETERMINISTIC_GATE] ──FAIL──► [6. SELF_HEAL_REPAIR]
+         │                        │            │ PASS                          │ (4-Tier Ladder)
+         │                        │            ▼                               │
+         │                        │    [7. CROSS_MODEL_CRITIQUE (Bonsai 9B)] ◄─┘
+         │                        │            │ PASS / REJECT
+         │                        └────────────┴── (Next DAG Node)
+         │                                     │
+         ▼                                     ▼ (All Nodes Verified)
+[ESCALATE: AGENTS.md §2 Stop] ◄── [8. INTEGRATION_SWEEP (Full Build + Reverse Callers)]
+                                               │ PASS
+                                               ▼
+                                  [9. COMMIT_CHECKPOINT &amp; VERIFIED OFFER]</div>
+
+        <h3>The 4-Tier Escalating Self-Healing Ladder (Zero Premature Surrender)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Tier</th>
+                <th>Trigger Condition</th>
+                <th>Actor &amp; Action</th>
+                <th>Escape / Escalation</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><span class="badge b-green">Tier 1 · 0-Token</span></td>
+                <td>Structural syntax or type mismatch (<code>E1027</code> missing <code>;</code>, <code>E1302</code> return cast, missing <code>public</code> export)</td>
+                <td><code>repairs.js</code> + <code>compilerFixProposals()</code> fix mechanically using exact compiler diagnostics, then re-run <code>spid3r check</code>.</td>
+                <td>If <code>check</code> still reports errors &rarr; promote to Tier 2.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-cyan">Tier 2 · Surgical</span></td>
+                <td>Patch anchor miss or localized compile/runtime failure inside target file</td>
+                <td><strong>Qwen2.5 7B</strong> receives only: broken function window (&plusmn;20 lines) + exact compiler error + negative memory entry. Retries up to 2 surgical fixes.</td>
+                <td>If identical error repeats or 2 attempts fail &rarr; promote to Tier 3.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-purple">Tier 3 · Cross-Family</span></td>
+                <td>Persistent bug, semantic logic mismatch, or oscillating error state</td>
+                <td><strong>Bonsai 9B</strong> activates <code>enable_thinking: true</code> to build a 3-hypothesis Fault Tree without emitting code; writes a concrete <strong>Repair Prescription</strong> for Qwen2.5 7B, which runs a <strong>Best-of-3 Compiler Tournament</strong> (<code>temp: 0.05, 0.20, 0.35</code>).</td>
+                <td>If all 3 candidates fail verification &rarr; promote to Tier 4.</td>
+              </tr>
+              <tr>
+                <td><span class="badge b-amber">Tier 4 · Re-Plan</span></td>
+                <td>Architectural dead-end or missing module dependency</td>
+                <td>Orchestrator reverts working buffers to the last verified <strong>Checkpoint Snapshot</strong>, asks Bonsai 9B to split or re-order the DAG node (e.g., fix callee signature before caller), and records the failed strategy in the Failure Graveyard.</td>
+                <td>Only stops after budget ceiling or genuine external ambiguity per <code>AGENTS.md</code> §2 ("Stop Rather Than Guess").</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Anti-Oscillation, Checkpoints &amp; Crash Recovery</h3>
+        <ul>
+          <li><strong>Anti-Oscillation Hash Guard:</strong> Before each repair attempt, compute <code>sha256(candidateText + normalizedDiagnostics)</code>. If a state hash repeats, ban the naive repair and immediately jump to Tier 3 (Bonsai deep thinking) or Tier 4 (rollback + split).</li>
+          <li><strong>Monotonic Verified Ratchet:</strong> Every passing DAG node writes a checkpoint snapshot in <code>.spid3r-ai/runs/&lt;runId&gt;/checkpoints/</code>. A subsequent broken attempt can never erase verified progress.</li>
+          <li><strong>True "Never-Give-Up" Persistence:</strong> Because <code>task_state.json</code> is flushed after every state transition, closing the IDE, laptop sleep, or a <code>llama-server</code> crash does not lose progress—reopening Spid3r Studio offers instant <em>Resume Mission from Step N</em>.</li>
+        </ul>
+      </section>
+
+      <!-- SECTION 4 -->
+      <section class="doc-sec" id="memory" data-section>
+        <h2>4. 4-Tier Hierarchical Memory System <span class="badge b-cyan">Context Without Bloat</span></h2>
+        <p>
+          Small models lose precision when conversation history grows linearly. Replace chat history accumulation with a structured <strong>4-Tier External Memory System</strong> owned by <code>server/ai/memory-store.js</code> and <code>server/ai/symbol-graph.js</code>.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Memory Tier</th>
+                <th>Storage &amp; Lifetime</th>
+                <th>Exact Contents</th>
+                <th>Why It Beats Raw Chat History</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Tier 0: KV-Pinned Prefix</strong></td>
+                <td><code>llama-server</code> RAM cache (Process-long)</td>
+                <td><code>languagePrimer()</code> (~1,420 tokens: Spid3r grammar, <code>LANGUAGE_CONTRACT</code>, <code>public</code> rules, stdlib list) + role system instructions.</td>
+                <td>Byte-identical across every call, cutting prefix prefill to <strong>~21 ms</strong> (verified in <code>models.json</code>).</td>
+              </tr>
+              <tr>
+                <td><strong>Tier 1: Ephemeral Step Scratchpad</strong></td>
+                <td>In-memory (Destroyed after 1 DAG node)</td>
+                <td>Current step spec + target symbol slice + 2-hop imported signatures + compiler/runtime feedback for this step only.</td>
+                <td>Every step starts with a crisp, zero-clutter attention window (&le; 3.6K Bonsai / &le; 6.5K Qwen).</td>
+              </tr>
+              <tr>
+                <td><strong>Tier 2: Episodic Task Ledger</strong></td>
+                <td><code>.spid3r-ai/runs/&lt;id&gt;/task_state.json</code></td>
+                <td>Objective, ordered DAG steps, 1-line verified diff summaries, active invariants, and the <strong>Negative Memory (Failure Graveyard)</strong>.</td>
+                <td><strong>Failure Graveyard</strong> prevents the model from trying an already-disproven fix twice across retries or model swaps.</td>
+              </tr>
+              <tr>
+                <td><strong>Tier 3: Repo Symbol &amp; Dependency Graph</strong></td>
+                <td><code>.spid3r-ai/symbol_graph.json</code> (Updated by <code>/fs</code> watcher)</td>
+                <td>Per-file exports, AST declarations (<code>language.js:declarations</code>), line spans, imports, and reverse callers (<code>importedBy[]</code>).</td>
+                <td>Allows O(1) retrieval of exact cross-file dependencies without scanning 40 full files in every prompt.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Concrete Memory Schemas (<code>task_state.json</code> &amp; <code>symbol_graph.json</code>)</h3>
+        <div class="code-wrap">
+          <button type="button" class="copy-btn" data-copy>Copy</button>
+          <pre class="code">{
+  "runId": "run_20261213_091522",
+  "goal": "Add async retry backoff helper in net.matrix and update all callers",
+  "phase": "SYNTHESIZE_PATCH",
+  "checkpointId": "ckpt_02",
+  "steps": [
+    { "id": "S1", "file": "src/net.matrix", "target": "fn fetch_with_retry", "status": "verified", "summary": "+28/-4 lines, spid3r check OK" },
+    { "id": "S2", "file": "src/client.matrix", "target": "fn sync_state", "status": "in_progress", "attempt": 2 }
+  ],
+  "negativeMemory": [
+    { "stepId": "S2", "attempt": 1, "hash": "9f2a1c...", "whyFailed": "E1302 return type mismatch: expected Result<string>, got string" }
+  ],
+  "stateHashesSeen": ["88b1...", "9f2a1c..."]
+}</pre>
+        </div>
+      </section>
+
+      <!-- SECTION 5 -->
+      <section class="doc-sec" id="context" data-section>
+        <h2>5. Surgical Context Management &amp; Token-Budget Engineering <span class="badge b-blue">Precision Slicing</span></h2>
+        <p>
+          Never feed an 8K or 16K model near 100% capacity: leave generous headroom for Bonsai's chain-of-thought (<code>enable_thinking</code>) and Qwen's code generation. Enforce hard byte/token ceilings in the bridge before dispatching any inference call.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Budget Slot</th>
+                <th>Bonsai 9B (<code>8,192</code> Max Window)</th>
+                <th>Qwen2.5 7B (<code>16,384</code> Max Window)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Tier-0 KV-Pinned Primer</strong></td>
+                <td><code>1,450</code> tok (role + compact Spid3r contract)</td>
+                <td><code>1,650</code> tok (role + full Spid3r contract + SEARCH/REPLACE rules)</td>
+              </tr>
+              <tr>
+                <td><strong>Tier-2 Task Ledger + Failure Graveyard</strong></td>
+                <td><code>450</code> tok (DAG status + failed hashes)</td>
+                <td><code>400</code> tok (current step spec + negative memory)</td>
+              </tr>
+              <tr>
+                <td><strong>Tier-3 Relevant Code &amp; 2-Hop Slices</strong></td>
+                <td><code>1,700</code> tok (AST skeletons + error traces)</td>
+                <td><code>4,450</code> tok (exact target span &plusmn;40 lines + folded file skeleton + caller/callee signatures)</td>
+              </tr>
+              <tr>
+                <td><strong>Hard Input Ceiling / Reserved Output</strong></td>
+                <td><strong>&le; 3,600 input</strong> / <strong>4,592 thinking + JSON output</strong></td>
+                <td><strong>&le; 6,500 input</strong> / <strong>4,096–9,884 output + margin</strong></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Five Context-Engineering Techniques for Large Codebases</h3>
+        <ol>
+          <li><strong>Skeleton-First AST Folding (Extended <code>outline.js</code>):</strong> Keep full source lines only for the target function/class (&plusmn;40 context lines). Collapse all unrelated functions in the same file to signatures + line numbers (e.g., <code>// L42..L98: fn parse_header(raw: string) -&gt; Header { ... }</code>). Shrinks a 1,500-line file by ~85% without losing type visibility.</li>
+          <li><strong>2-Hop Dependency Cone Slicing:</strong> Given target file <code>F</code>, automatically pull: (Hop 1) exported signatures of files imported by <code>F</code>, and (Hop 2) call-site snippets in reverse callers (<code>importedBy[]</code>) whenever a public function signature changes.</li>
+          <li><strong>Stateless Single-Objective Execution:</strong> Never reuse a multi-turn chat array during autonomous execution. Each DAG step gets a clean system+user prompt built strictly from Memory Tiers 0–3.</li>
+          <li><strong>Pull-Based Bridge Inspection Actions:</strong> Give Bonsai 9B four deterministic read actions before planning/editing: <code>read_symbol(file, name)</code>, <code>find_references(symbol)</code>, <code>search_code(regex)</code>, and <code>read_lines(file, start, end)</code>. The bridge executes them in Node.js (capped at 600 tokens per pull) so the model fetches only what it actually needs.</li>
+          <li><strong>Atomic Output Horizons:</strong> Force Qwen2.5 7B to emit <strong>one file (or &le; 120 changed lines) per turn</strong> using exact <code>&lt;&lt;&lt;&lt;&lt;&lt;&lt; SEARCH / ======= / &gt;&gt;&gt;&gt;&gt;&gt;&gt; REPLACE</code> fences parsed deterministically by <code>server/ai/patch.js</code>.</li>
+        </ol>
+      </section>
+
+      <!-- SECTION 6 -->
+      <section class="doc-sec" id="verification" data-section>
+        <h2>6. The 6-Layer Verification Pyramid &amp; Test-Time Compute Scaling <span class="badge b-green">Zero Silent Failure</span></h2>
+        <p>
+          Because speed is secondary to accuracy, every edit passes through six increasingly strict gates—combining deterministic Spid3r toolchain checks with <strong>Test-Time Compute Scaling (Best-of-3 Tournament + Cross-Family Critique)</strong>.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Layer</th>
+                <th>Verifier Engine</th>
+                <th>What It Catches</th>
+                <th>Deterministic?</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>L1 · Constrained Output</strong></td>
+                <td><code>llama-server</code> <code>json_schema</code> / GBNF grammar + fence checker</td>
+                <td>Malformed JSON plans, missing <code>SEARCH</code>/<code>REPLACE</code> delimiters, unclosed code blocks.</td>
+                <td>Yes (100%)</td>
+              </tr>
+              <tr>
+                <td><strong>L2 · Exact Span Anchor</strong></td>
+                <td><code>server/ai/patch.js</code> (6-tier resolver + length guard)</td>
+                <td>Truncation attempts (replacing a whole file with 8 lines), missing search anchors, out-of-bounds spans.</td>
+                <td>Yes (100%)</td>
+              </tr>
+              <tr>
+                <td><strong>L3 · Mechanical Repair</strong></td>
+                <td><code>server/ai/repairs.js</code> + <code>compilerFixProposals()</code></td>
+                <td>Punctuation traps (<code>E1027</code> missing semicolon), return type casts (<code>E1302</code>), missing <code>public</code> modifier on imported symbols.</td>
+                <td>Yes (0 tokens)</td>
+              </tr>
+              <tr>
+                <td><strong>L4 · Compiler &amp; LSP Sweep</strong></td>
+                <td><code>spid3r check --json</code> + Reverse-Dependent Check + <code>/lsp</code></td>
+                <td>Syntax, type, unresolved symbol, and downstream caller breakage across all files importing the edited module.</td>
+                <td>Yes (100%)</td>
+              </tr>
+              <tr>
+                <td><strong>L5 · Dual-Engine Execution</strong></td>
+                <td><code>spid3r run --engine=tree</code> &amp; <code>--engine=vm</code> (bounded timeout)</td>
+                <td>Runtime crashes, panics, wrong values, or regression on reproduction harnesses / test files.</td>
+                <td>Yes (100%)</td>
+              </tr>
+              <tr>
+                <td><strong>L6 · Cross-Family Audit</strong></td>
+                <td><strong>Bonsai 9B Llama</strong> (<code>enable_thinking: true</code>, adversarial diff review)</td>
+                <td>Logic bugs that still compile (off-by-one loops, inverted conditions, missed edge cases, unasked file deletions).</td>
+                <td>Cross-Model AI</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Best-of-3 Compiler-Scored Tournament (Turning 7B into 70B+ Accuracy)</h3>
+        <div class="callout">
+          For complex code generation or stubborn Tier-3 repairs, the orchestrator generates <strong>K = 3 independent candidates</strong> from Qwen2.5 7B at temperatures <code>0.05</code>, <code>0.20</code>, and <code>0.35</code>, runs L1–L5 verification on each, and awards points: <code>+100</code> zero compiler errors, <code>+50</code> tests/run exit 0, <code>+25</code> Bonsai 9B audit PASS, <code>-30</code> non-minimal diff bloat. If one clean candidate emerges, it wins immediately without another planning loop.
+        </div>
+      </section>
+
+      <!-- SECTION 7 -->
+      <section class="doc-sec" id="simulator" data-section>
+        <h2>7. Interactive Dual-Model Mode &amp; Budget Simulator <span class="badge b-cyan">Live Spec</span></h2>
+        <p>
+          Select your target machine RAM, engineering task, and reliability profile below to inspect how the orchestrator schedules Bonsai 9B and Qwen2.5 7B, partitions context tokens, and enables verification gates.
+        </p>
+
+        <div class="sim-panel">
+          <div class="sim-controls">
+            <div class="field">
+              <label for="simRam">Machine RAM Profile</label>
+              <select id="simRam">
+                <option value="8">8 GB RAM (Constrained)</option>
+                <option value="12">12 GB RAM (Balanced)</option>
+                <option value="16" selected>16 GB RAM (Dual-Hot Minimum)</option>
+                <option value="32">32+ GB RAM (Workstation)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="simTask">Software Engineering Task</label>
+              <select id="simTask">
+                <option value="generate">Code Generation (New Feature)</option>
+                <option value="refactor">Refactoring (Signature / Cleanup)</option>
+                <option value="multifile" selected>Multi-File Editing (Cross-Module)</option>
+                <option value="explain">Code Explanation (Grounded Citations)</option>
+                <option value="debug">Debugging (Logic / Runtime Bug)</option>
+                <option value="fix">Fixing Compiler / Build Errors</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="simProfile">Accuracy vs Speed Profile</label>
+              <select id="simProfile">
+                <option value="balanced">Balanced (Single Candidate + Auto-Repair)</option>
+                <option value="max" selected>Maximum Accuracy (Best-of-3 + Deep Thinking)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="sim-output">
+            <div class="card">
+              <h4>Pool &amp; Scheduling Mode</h4>
+              <p id="simPoolOut"></p>
+            </div>
+            <div class="card">
+              <h4>Active Orchestration Pipeline</h4>
+              <p id="simPipeOut"></p>
+            </div>
+            <div class="card">
+              <h4>Qwen2.5 7B Token Budget (16,384 Max)</h4>
+              <div class="meter-bar" aria-label="Qwen2.5 7B Token Budget Distribution">
+                <div class="meter-seg-a" id="qSegPrimer" style="width:10%"></div>
+                <div class="meter-seg-b" id="qSegContext" style="width:28%"></div>
+                <div class="meter-seg-c" id="qSegOutput" style="width:25%"></div>
+                <div class="meter-seg-d" id="qSegMargin" style="width:37%"></div>
+              </div>
+              <div class="meter-legend" id="simBudgetLegend"></div>
+            </div>
+            <div class="card">
+              <h4>Mandatory Verification Gates</h4>
+              <p id="simGatesOut"></p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 8 -->
+      <section class="doc-sec" id="playbooks" data-section>
+        <h2>8. End-to-End Playbooks for All 6 Engineering Tasks <span class="badge b-purple">Task Workflows</span></h2>
+        <div class="cards">
+          <div class="card">
+            <h4>1. Code Generation <span class="badge b-blue">Feature</span></h4>
+            <ul>
+              <li><strong>Bonsai 9B:</strong> Designs spec, exported signature, error cases, and edge tests.</li>
+              <li><strong>Qwen2.5 7B:</strong> Generates implementation + minimal unit harness (Best-of-3 if complex).</li>
+              <li><strong>Verify:</strong> <code>spid3r check --json</code> + <code>spid3r run</code> across <code>tree</code> and <code>vm</code> + Bonsai audit against spec.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>2. Refactoring <span class="badge b-cyan">Cross-Caller</span></h4>
+            <ul>
+              <li><strong>Symbol Graph:</strong> Resolves all reverse callers (<code>importedBy[]</code>) up front.</li>
+              <li><strong>Bonsai 9B:</strong> Orders DAG cleanly (update leaf definition first, then every call site atomically).</li>
+              <li><strong>Verify:</strong> Whole-workspace <code>spid3r check --json</code> guarantees zero broken downstream references.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>3. Multi-File Editing <span class="badge b-green">DAG Loop</span></h4>
+            <ul>
+              <li><strong>Bonsai 9B:</strong> Breaks request into N atomic single-file nodes in dependency order.</li>
+              <li><strong>Qwen2.5 7B:</strong> Edits 1 file per turn via <code>SEARCH/REPLACE</code>; checkpoints pass each file into next node's context.</li>
+              <li><strong>Verify:</strong> Layer 4 multi-file sweep + Layer 6 diff coherence audit.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>4. Code Explanation <span class="badge b-amber">Grounded</span></h4>
+            <ul>
+              <li><strong>Symbol Graph + Qwen2.5 7B:</strong> Collects AST call hierarchy and exact line spans.</li>
+              <li><strong>Bonsai 9B:</strong> Synthesizes clear architectural summary citing verified symbols.</li>
+              <li><strong>Verify:</strong> Deterministic regex check ensures every cited filename, symbol, and line range actually exists on disk.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>5. Debugging <span class="badge b-red">Fault Tree</span></h4>
+            <ul>
+              <li><strong>Step 1:</strong> Qwen2.5 writes a failing minimal reproduction test executed via <code>spid3r run</code>.</li>
+              <li><strong>Step 2:</strong> Bonsai 9B (<code>enable_thinking: true</code>) forms 3 ranked root-cause hypotheses from trace + code slice.</li>
+              <li><strong>Step 3:</strong> Qwen2.5 fixes root cause; verified only when reproduction test flips FAIL &rarr; PASS without regressions.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h4>6. Fixing Errors <span class="badge b-green">Topological</span></h4>
+            <ul>
+              <li><strong>Sort:</strong> Group compiler errors by dependency order (fix exported struct/fn errors before downstream cascade errors).</li>
+              <li><strong>Tier 1 First:</strong> Run <code>repairs.js</code> (0 tokens) before waking inference.</li>
+              <li><strong>Loop:</strong> Escalate remaining diagnostics through Tier 2 &rarr; Tier 3 until <code>errors.length === 0</code>.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 9 -->
+      <section class="doc-sec" id="integration" data-section>
+        <h2>9. Spid3r Studio Codebase Integration Map <span class="badge b-blue">Implementation</span></h2>
+        <p>
+          Everything plugs directly into the existing Spid3r Studio bridge and UI without discarding working foundations like <code>patch.js</code>, <code>repairs.js</code>, or the hardened <code>AiClient</code> WebSocket client.
+        </p>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Module Path</th>
+                <th>Status</th>
+                <th>Exact Responsibility in Dual-Master Architecture</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>server/ai/model-pool.js</code></td>
+                <td><span class="badge b-green">New</span></td>
+                <td>Manages Dual-Resident (<code>8191</code> + <code>8192</code> on &ge;16 GB) or Phase-Multiplexed switching between <code>ternary-bonsai-2-9b-q2_0</code> and <code>qwen2.5-coder-7b-q4km</code> with GBNF / <code>json_schema</code> &amp; <code>chatTemplateKwargs</code> forwarding.</td>
+              </tr>
+              <tr>
+                <td><code>server/ai/symbol-graph.js</code></td>
+                <td><span class="badge b-green">New</span></td>
+                <td>Incremental AST symbol + import/reverse-caller index leveraging <code>language.js</code> &amp; <code>outline.js</code>; serves 2-hop slices and AST-folded files; updated via <code>/fs</code> watcher.</td>
+              </tr>
+              <tr>
+                <td><code>server/ai/memory-store.js</code></td>
+                <td><span class="badge b-green">New</span></td>
+                <td>Persists <code>task_state.json</code>, Negative Memory (Failure Graveyard), atomic pre-step checkpoints, and anti-oscillation hashes under <code>.spid3r-ai/runs/</code>.</td>
+              </tr>
+              <tr>
+                <td><code>server/ai/verifier.js</code></td>
+                <td><span class="badge b-green">New</span></td>
+                <td>Orchestrates the 6-Layer Pyramid (L1 schema &rarr; L2 <code>patch.js</code> &rarr; L3 <code>repairs.js</code> &rarr; L4 multi-file <code>spid3r check --json</code> &amp; <code>/lsp</code> &rarr; L5 <code>spid3r run</code> &rarr; L6 Bonsai audit) + Best-of-3 tournament scorer.</td>
+              </tr>
+              <tr>
+                <td><code>server/ai/orchestrator.js</code></td>
+                <td><span class="badge b-green">New</span></td>
+                <td>Implements the 9-State Never-Give-Up FSM, pull-based inspection tools, 4-Tier Self-Healing Ladder, pause/resume/cancel, and structured <code>mission_event</code> streaming.</td>
+              </tr>
+              <tr>
+                <td><code>server/ai/runtime.js</code> &amp; <code>config.js</code></td>
+                <td><span class="badge b-amber">Update</span></td>
+                <td>Expose <code>json_schema</code> / <code>grammar</code> / <code>temperature</code> per-request overrides, dual-port pool allocation, and accuracy-mode config keys (<code>orchestrationProfile</code>, <code>bestOfN</code>, <code>maxHealAttempts</code>).</td>
+              </tr>
+              <tr>
+                <td><code>server/ai/socket.js</code></td>
+                <td><span class="badge b-amber">Update</span></td>
+                <td>Add <code>mission_start</code>, <code>mission_resume</code>, <code>mission_cancel</code> WS handlers in <code>ACKED_TYPES</code> delegating long-running autonomous loops to <code>orchestrator.js</code>.</td>
+              </tr>
+              <tr>
+                <td><code>src/lib/ai.ts</code> &amp; <code>src/components/AIPane.tsx</code></td>
+                <td><span class="badge b-amber">Update</span></td>
+                <td>Stream <code>mission_phase</code>, <code>dag_step</code>, <code>verify_gate</code>, and <code>checkpoint</code> telemetry into a collapsible Mission Progress Timeline above multi-file Approval Cards (extending <code>SILENCE_MS</code> during active verification gates).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Extended <code>/ai</code> WebSocket Mission Frame Contract</h3>
+        <div class="code-wrap">
+          <button type="button" class="copy-btn" data-copy>Copy</button>
+          <pre class="code">// Client -&gt; Bridge (/ai WS, included in ACKED_TYPES)
+{ "type": "mission_start", "id": "m-1", "task": "multifile", "profile": "max", "goal": "...", "path": "src/main.matrix" }
+
+// Bridge -&gt; Client live telemetry (resets AiClient silence timer automatically)
+{ "type": "mission_event", "id": "m-1", "state": "SELF_HEAL_REPAIR", "tier": 3,
+  "actor": "ternary-bonsai-2-9b-q2_0", "step": { "id": "S2", "total": 4, "file": "src/client.matrix" },
+  "gate": { "check": "fail", "errors": 1, "repairedBy": "bonsai-fault-tree" } }</pre>
+        </div>
+      </section>
+
+      <!-- SECTION 10 -->
+      <section class="doc-sec" id="roadmap" data-section>
+        <h2>10. Phased Delivery Roadmap &amp; Acceptance Benchmarks <span class="badge b-green">Execution Plan</span></h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Phase</th>
+                <th>Deliverables</th>
+                <th>Verification Benchmark Gate (<code>AGENTS.md</code> §5)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Phase 1</strong><br/>Model Pool &amp; GBNF</td>
+                <td><code>model-pool.js</code>, GBNF / <code>json_schema</code> support in <code>runtime.js</code>, Dual-Hot vs Phase-Multiplexed scheduler.</td>
+                <td>Constrained JSON parsing succeeds on 100/100 Bonsai &amp; Qwen outputs; RAM RSS stays below free-memory gate on 8 GB and 16 GB profiles.</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 2</strong><br/>Symbol Graph &amp; Slicer</td>
+                <td><code>symbol-graph.js</code> + AST body folding in <code>outline.js</code> + 2-hop dependency slicer + <code>/fs</code> incremental refresh.</td>
+                <td>Every sliced prompt fits strictly within <code>&le; 3,600</code> tok (Bonsai) and <code>&le; 6,500</code> tok (Qwen) on 100KB+ projects while including 100% of direct callers/callees.</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 3</strong><br/>Memory &amp; Checkpoints</td>
+                <td><code>memory-store.js</code> (<code>task_state.json</code>, Failure Graveyard, anti-oscillation SHA-256 detector, checkpoints).</td>
+                <td>Killing bridge mid-run and restarting cleanly resumes from exact verified checkpoint with zero lost step history.</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 4</strong><br/>Verifier &amp; Bo3 Engine</td>
+                <td><code>verifier.js</code> implementing L1–L6 pyramid, topological error sorting, dual-engine <code>spid3r run</code> gate, and Best-of-3 tournament.</td>
+                <td>Zero uncompilable proposals offered to UI; intentional injected bugs caught by L4/L5/L6 before commit.</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 5</strong><br/>9-State Orchestrator</td>
+                <td><code>orchestrator.js</code> + 4-Tier Self-Healing Ladder + all 6 playbooks + bridge pull-tools.</td>
+                <td>Multi-file suite (fix + refactor + new feature + debug) passes autonomously where single-shot 7B/9B <code>Pass@1</code> previously failed.</td>
+              </tr>
+              <tr>
+                <td><strong>Phase 6</strong><br/>Mission Timeline UI</td>
+                <td><code>socket.js</code> mission routes + <code>ai.ts</code> telemetry + <code>AIPane.tsx</code> live DAG timeline &amp; checkpoint restore controls.</td>
+                <td>Live Playwright suite passes across <code>1440&times;900</code> and <code>1100&times;650</code> in Dark/Light themes with 0 <code>pageerror</code> and 0 socket drops.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <span>Spid3r Studio IDE · Dual-Master AI Architecture Blueprint (<code>ai_plan.html</code>)</span>
+    <span>Models: <code>ternary-bonsai-2-9b-q2_0</code> (8K, Q2_0) + <code>qwen2.5-coder-7b-q4km</code> (16K, Q4_K_M)</span>
+  </footer>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('themeToggle');
+      const searchBox = document.getElementById('sectionSearch');
+      const tocToggle = document.getElementById('tocToggle');
+      const sidebar = document.getElementById('sidebarNav');
+      const sections = Array.from(document.querySelectorAll('section[data-section]'));
+      const navLinks = Array.from(document.querySelectorAll('.nav-link'));
+
+      function applyTheme(theme) {
+        root.setAttribute('data-theme', theme);
+        themeBtn.textContent = theme === 'dark' ? 'Light Mode' : 'Dark Mode';
+        try { localStorage.setItem('spid3r_ai_plan_theme', theme); } catch {}
+      }
+      let savedTheme = 'dark';
+      try {
+        savedTheme = localStorage.getItem('spid3r_ai_plan_theme') === 'light' ? 'light' : 'dark';
+      } catch {}
+      applyTheme(savedTheme);
+      themeBtn.addEventListener('click', () => {
+        applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+      });
+
+      tocToggle.addEventListener('click', () => {
+        const isOpen = sidebar.classList.toggle('open');
+        tocToggle.setAttribute('aria-expanded', String(isOpen));
+      });
+      for (const link of navLinks) {
+        link.addEventListener('click', () => {
+          if (window.innerWidth <= 960) {
+            sidebar.classList.remove('open');
+            tocToggle.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+
+      searchBox.addEventListener('input', () => {
+        const q = searchBox.value.trim().toLowerCase();
+        for (const sec of sections) {
+          const match = !q || sec.textContent.toLowerCase().includes(q);
+          sec.classList.toggle('hidden', !match);
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === '/' && document.activeElement !== searchBox && document.activeElement.tagName !== 'SELECT') {
+          e.preventDefault();
+          searchBox.focus();
+        }
+      });
+
+      for (const btn of document.querySelectorAll('[data-copy]')) {
+        btn.addEventListener('click', async () => {
+          const pre = btn.parentElement.querySelector('pre');
+          if (!pre) return;
+          try {
+            await navigator.clipboard.writeText(pre.textContent || '');
+            const prev = btn.textContent;
+            btn.textContent = 'Copied';
+            setTimeout(() => { btn.textContent = prev; }, 1200);
+          } catch {}
+        });
+      }
+
+      // Interactive Dual-Model Simulator
+      const simRam = document.getElementById('simRam');
+      const simTask = document.getElementById('simTask');
+      const simProfile = document.getElementById('simProfile');
+      const simPoolOut = document.getElementById('simPoolOut');
+      const simPipeOut = document.getElementById('simPipeOut');
+      const simGatesOut = document.getElementById('simGatesOut');
+      const simBudgetLegend = document.getElementById('simBudgetLegend');
+      const qSegPrimer = document.getElementById('qSegPrimer');
+      const qSegContext = document.getElementById('qSegContext');
+      const qSegOutput = document.getElementById('qSegOutput');
+      const qSegMargin = document.getElementById('qSegMargin');
+
+      const TASK_PRESETS = {
+        generate: {
+          label: 'Code Generation',
+          pipe: 'Bonsai 9B (Contract + Tests) -> Qwen2.5 7B (Code + Micro-Test) -> L4/L5 Verify -> Bonsai Audit',
+          gates: 'L1 Schema + L2 Patch + L3 0-Token Repair + L4 spid3r check + L5 spid3r run (tree+vm) + L6 Bonsai Audit',
+          primer: 1650, ctx: 3200, out: 4096
+        },
+        refactor: {
+          label: 'Refactoring',
+          pipe: 'Symbol Graph (Reverse Callers) -> Bonsai 9B (Ordered DAG) -> Qwen2.5 7B (Step-by-Step) -> Integration Sweep',
+          gates: 'L2 Exact Anchors + L4 Whole-Workspace spid3r check --json (Caller Sweep) + L5 Run + L6 Bonsai Diff Audit',
+          primer: 1650, ctx: 4400, out: 3600
+        },
+        multifile: {
+          label: 'Multi-File Editing',
+          pipe: 'Bonsai 9B (DAG Plan + Pull-Tools) -> Qwen2.5 7B (1 File/Turn + Checkpoints) -> Self-Heal -> Whole Sweep',
+          gates: 'L1–L4 per-step gate + Checkpoint Ratchet + Negative Memory + L5 Runtime + L6 Adversarial Cross-Check',
+          primer: 1650, ctx: 4850, out: 4096
+        },
+        explain: {
+          label: 'Code Explanation',
+          pipe: 'Symbol Graph + Qwen2.5 7B (Symbol Digest) -> Bonsai 9B (Architecture Synthesis) -> Symbol Citation Verifier',
+          gates: 'Deterministic File/Symbol/Line Citation Checker (0 hallucinated identifiers)',
+          primer: 1450, ctx: 4200, out: 2500
+        },
+        debug: {
+          label: 'Debugging',
+          pipe: 'Qwen2.5 7B (Repro Harness FAIL) -> Bonsai 9B (enable_thinking Fault Tree) -> Qwen2.5 7B Fix -> Verify PASS',
+          gates: 'L5 Repro Must Fail First -> Post-Patch Repro Must Pass (tree+vm) + L4 Check + L6 Bonsai Audit',
+          primer: 1650, ctx: 4500, out: 3800
+        },
+        fix: {
+          label: 'Fixing Compiler/Runtime Errors',
+          pipe: 'Topological Error Sort -> Tier 1 repairs.js (0-tok) -> Tier 2 Qwen2.5 7B -> Tier 3 Bonsai Fault Tree',
+          gates: 'L3 0-Token Repair -> L4 spid3r check --json == 0 errors + /lsp clean + L5 Run exit 0',
+          primer: 1650, ctx: 3800, out: 3200
+        }
+      };
+
+      function updateSimulator() {
+        const ram = Number(simRam.value);
+        const task = TASK_PRESETS[simTask.value] || TASK_PRESETS.multifile;
+        const isMax = simProfile.value === 'max';
+
+        if (ram >= 16) {
+          simPoolOut.innerHTML = '<strong>Dual-Resident Hot Pool</strong>: Bonsai 9B (port <code>8191</code>, ~3.2 GB) + Qwen2.5 7B (port <code>8192</code>, ~5.6 GB) stay loaded (~8.8 GB RSS total, 0 swap delay).';
+        } else if (ram >= 12) {
+          simPoolOut.innerHTML = '<strong>Phase-Multiplexed Engine</strong>: Runs 1 model at a time (~5.6 GB peak RSS). Batches all Bonsai planning steps first, swaps once to Qwen2.5 for coding/healing, then swaps once back for audit.';
+        } else {
+          simPoolOut.innerHTML = '<strong>Constrained 8 GB Mode</strong>: Runs 8K KV cap + strict Phase-Multiplexed swap with <code>canLoadModel()</code> RSS guard. Keeps OS responsive with zero OOM thrashing.';
+        }
+
+        const extra = isMax
+          ? ' + <strong>Best-of-3 Compiler Tournament</strong> (temps 0.05/0.20/0.35) &amp; <strong>Bonsai enable_thinking=true</strong>.'
+          : ' + Single candidate at temp 0.05 with Tier-1/Tier-2 repair.';
+        simPipeOut.innerHTML = task.pipe + extra;
+        simGatesOut.innerHTML = task.gates;
+
+        const maxCtx = 16384;
+        const margin = Math.max(0, maxCtx - task.primer - task.ctx - task.out);
+        qSegPrimer.style.width = ((task.primer / maxCtx) * 100).toFixed(1) + '%';
+        qSegContext.style.width = ((task.ctx / maxCtx) * 100).toFixed(1) + '%';
+        qSegOutput.style.width = ((task.out / maxCtx) * 100).toFixed(1) + '%';
+        qSegMargin.style.width = ((margin / maxCtx) * 100).toFixed(1) + '%';
+
+        simBudgetLegend.innerHTML =
+          '<span><i class="dot" style="background:var(--accent)"></i>Primer ' + task.primer + '</span>' +
+          '<span><i class="dot" style="background:var(--cyan)"></i>2-Hop Slice ' + task.ctx + '</span>' +
+          '<span><i class="dot" style="background:var(--green)"></i>Output Cap ' + task.out + '</span>' +
+          '<span><i class="dot" style="background:var(--amber)"></i>Headroom ' + margin + '</span>';
+      }
+
+      simRam.addEventListener('change', updateSimulator);
+      simTask.addEventListener('change', updateSimulator);
+      simProfile.addEventListener('change', updateSimulator);
+      updateSimulator();
+    })();
+  </script>
+</body>
+</html>

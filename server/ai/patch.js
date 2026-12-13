@@ -64,10 +64,13 @@ const DECL_SOURCE =
 const SEARCH_BLOCK_RE =
   /^[ \t]*(?:<{5,9}|-{5,9})[ \t]*(?:SEARCH)?[ \t]*\r?\n([\s\S]*?)^[ \t]*={5,9}[ \t]*\r?\n([\s\S]*?)^[ \t]*(?:>{5,9}|-{5,9})[ \t]*(?:REPLACE)?[ \t]*$/gm;
 
-/** Strips a leading `// file: name.matrix` directive from a reply block. */
+/** Strips a leading file-path comment header (`// file: ...`, `// TARGET FILE: ...`, or `// foo.matrix`). */
 export function stripFileDirective(text) {
   const s = String(text ?? '');
-  const m = /^\s*\/\/\s*file:\s*([\w./-]+\.(?:matrix|mt))\s*\r?\n/i.exec(s);
+  const m =
+    /^\s*\/\/\s*(?:(?:target\s+)?file\s*:\s*)?([\w./-]+\.(?:matrix|mt|ts|tsx|js|jsx|json|css|html|toml))\s*\r?\n/i.exec(
+      s
+    );
   if (!m) return { path: null, code: s };
   return { path: m[1], code: s.slice(m[0].length) };
 }
@@ -344,6 +347,10 @@ function locateDeclaration(baseline, proposed) {
   // decides what to do with it, but it must not be anchored to one of them.
   if (outermost.length !== 1) return null;
   const target = outermost[0];
+  const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '').trim();
+  if (stripComments(proposed.slice(0, target.start)) || stripComments(proposed.slice(target.end))) {
+    return null;
+  }
 
   const candidates = declSpans(baseline).filter((d) => d.kind === target.kind && d.name === target.name);
   if (!candidates.length) return null;
@@ -452,6 +459,11 @@ export function applyPatch(baseline, proposed, opts = {}) {
   const exact = locateExact(baseLf, clean, lfStart);
   if (exact != null) {
     return splice({ start: exact, end: exact + clean.length }, 'exact');
+  }
+
+  // 3b. Complete whole-file rewrite (first & last non-empty lines match baseline).
+  if (coversRegion(baseLf, clean)) {
+    return finish(clean, 'whole-file');
   }
 
   // 4. One declaration in the reply, matched by kind and name.

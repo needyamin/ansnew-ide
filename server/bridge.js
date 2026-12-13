@@ -23,12 +23,14 @@ import { spawn } from 'node:child_process';
 import { resolveSpid3rBin, spid3rVersion, primeSpid3rVersion, spid3rVersionCached, runSpid3rBuffered } from './spid3r-bin.js';
 import { attachJsonRpcProxy } from './proxy.js';
 import { AiRuntime } from './ai/runtime.js';
+import { DualModelPool } from './ai/model-pool.js';
 import { reapOrphanedModelServers } from './ai/reap.js';
 import { handleAiSocket, aiSummary } from './ai/socket.js';
 import { getConfig, setConfigOverride } from './ai/config.js';
 import { recommendLocalAi } from './ai/hardware.js';
 import { deleteProvider, isCustomModelId, publicProviders } from './ai/providers.js';
 import { applyPatch } from './ai/patch.js';
+import { invalidateWorkspaceSymbolGraph } from './ai/symbol-graph.js';
 import { createEcosystemManager } from './ecosystem.js';
 import { createToolchainManager } from './toolchain-manager.js';
 
@@ -961,6 +963,7 @@ const reapPromise = reapOrphanedModelServers()
   .catch(() => []);
 
 const aiRuntime = new AiRuntime({ onLog: (msg) => console.log(msg) });
+const aiPool = new DualModelPool({ onLog: (msg) => console.log(msg) });
 // Every path out of this process must take the inference server with it.
 // 'exit' covers graceful termination; SIGINT is Ctrl+C; SIGHUP/SIGBREAK are
 // what Windows delivers on console close (the launcher's window). A hard
@@ -975,7 +978,12 @@ function shouldIgnoreWatchPath(relPath) {
   if (!relPath) return false;
   const normalized = String(relPath).split(/[\\/]/).filter(Boolean);
   return normalized.some(
-    (seg) => seg === '.git' || seg === 'node_modules' || seg === '.spid3r-data' || seg === '.sdk-backup'
+    (seg) =>
+      seg === '.git' ||
+      seg === 'node_modules' ||
+      seg === '.spid3r-data' ||
+      seg === '.spid3r-ai' ||
+      seg === '.sdk-backup'
   );
 }
 
@@ -1009,6 +1017,7 @@ function bindWorkspaceWatcher() {
       fsWatchTimer = setTimeout(() => {
         fsWatchTimer = null;
         broadcastFsChange(rel);
+        if (rel) void invalidateWorkspaceSymbolGraph(wsRoot, rel);
       }, 250);
     });
     activeFsWatcher.on('error', () => {
@@ -1021,6 +1030,7 @@ function bindWorkspaceWatcher() {
 
 const stopAi = () => {
   aiRuntime.shutdown();
+  aiPool.shutdown();
   void ecosystem.stopAllEcosystemServers();
   if (activeFsWatcher) {
     try {
@@ -1114,7 +1124,7 @@ wss.on('connection', (ws, req, pathname) => {
 
   if (pathname === '/ai') {
     warmChatEngine();
-    handleAiSocket(ws, aiRuntime, { workspaceRoot: wsRoot, spid3rBin: bin });
+    handleAiSocket(ws, aiRuntime, { workspaceRoot: wsRoot, spid3rBin: bin, modelPool: aiPool });
   }
 });
 

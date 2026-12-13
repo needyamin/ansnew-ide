@@ -133,6 +133,15 @@ const DEFAULTS = {
    * here so `getConfig()` always hands back an array, never undefined.
    */
   customProviders: [],
+  /** Autonomous Dual-Master Orchestrator defaults (Phases 1–5 of ai_plan.html). */
+  orchestrationProfile: 'max',
+  poolMode: 'auto', // 'auto' | 'dual-hot' | 'phase-multiplexed'
+  bestOfN: 3,
+  maxHealAttempts: 4,
+  architectModelId: 'ternary-bonsai-2-9b-q2_0',
+  coderModelId: 'qwen2.5-coder-7b-q4km',
+  bonsaiPromptBudgetTokens: 3600,
+  qwenPromptBudgetTokens: 6500,
 };
 
 let cache = null;
