@@ -301,6 +301,7 @@ export class AiClient {
   private intentionalClose = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
+  private onWake: (() => void) | null = null;
 
   /**
    * How long to wait for the bridge to acknowledge a request. It answers before
@@ -308,7 +309,7 @@ export class AiClient {
    * socket, killed bridge). Deliberately short: the answer is "resend", not
    * "keep waiting".
    */
-  private static readonly DELIVERY_MS = 8000;
+  private static readonly DELIVERY_MS = 12000;
   /**
    * How long a request may be silent *after* delivery. Tokens reset this, so a
    * slow 512-token answer is not killed halfway through — the old watchdog
@@ -320,7 +321,7 @@ export class AiClient {
    * retry exists for a half-open socket, and when the bridge is actually down
    * (start.bat closed) the user wants the answer now, not in 98 seconds.
    */
-  private static readonly RETRY_MS = 12000;
+  private static readonly RETRY_MS = 15000;
 
   onStatus(cb: (status: AiStatus) => void): () => void {
     this.statusListeners.add(cb);
@@ -347,9 +348,31 @@ export class AiClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (typeof window !== 'undefined' && !this.onWake) {
+      this.onWake = () => {
+        if (this.intentionalClose) return;
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+        if (!this.ws || this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED) {
+          this.dropSocket();
+          this.connect();
+        } else if (this.ws.readyState === WebSocket.OPEN) {
+          try {
+            this.ws.send(JSON.stringify({ type: 'ping' }));
+          } catch {
+            this.dropSocket();
+            this.connect();
+          }
+        }
+      };
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', this.onWake);
+      }
+      window.addEventListener('online', this.onWake);
+    }
     const ws = new WebSocket(wsUrl('/ai'));
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       this.connected = true;
       this.reconnectAttempt = 0;
       try {
@@ -358,16 +381,18 @@ export class AiClient {
         /* ignore */
       }
       // Flush anything requested while the socket was opening.
-      for (const fn of this.queue) fn();
-      this.queue = [];
+      const pendingQueue = this.queue.splice(0, this.queue.length);
+      for (const fn of pendingQueue) fn();
     };
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
       let msg: any;
       try {
         msg = JSON.parse(ev.data);
       } catch {
         return;
       }
+      if (msg.type === 'pong') return;
       if (msg.type === 'status' || msg.type === 'ready') {
         this.emitStatus(msg.status);
         // A startup/loading frame is progress for a request that is waiting on
@@ -519,18 +544,36 @@ export class AiClient {
 
   private send(msg: Record<string, unknown>): void {
     // Reconnect on demand: this socket can drop under the page (bridge
-    // restart, laptop sleep, a stale tab). Without this, every request after
-    // a drop queued forever and the pane showed "…" with no response — found
-    // live when a user's chat hung while the bridge reported zero requests.
-    // A socket that exists but is CLOSING/CLOSED counts as gone: queueing onto
-    // it is how a frame disappears without an error at either end.
+    // restart, laptop sleep, a stale tab).
     if (this.ws && (this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED)) {
       this.dropSocket();
     }
     if (!this.ws) this.connect();
-    const doSend = () => this.ws?.send(JSON.stringify(msg));
-    if (this.connected && this.ws?.readyState === WebSocket.OPEN) doSend();
-    else this.queue.push(doSend);
+    const payload = JSON.stringify(msg);
+    const trySend = () => {
+      try {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.ws.send(payload);
+          return true;
+        }
+      } catch {
+        /* broken socket */
+      }
+      return false;
+    };
+    if (this.connected && this.ws?.readyState === WebSocket.OPEN && trySend()) {
+      return;
+    }
+    this.queue.push(() => {
+      if (!trySend()) {
+        this.dropSocket();
+        this.connect();
+      }
+    });
+    if (this.connected && this.ws && this.ws.readyState !== WebSocket.OPEN) {
+      this.dropSocket();
+      this.connect();
+    }
   }
 
   /** Abandons the current socket without letting its `onclose` clean up state. */
@@ -619,11 +662,33 @@ export class AiClient {
     const wasAcked = this.acked.has(id);
     this.pending.delete(id);
     this.forget(id);
-    handlers.onError?.(
-      wasAcked
-        ? 'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'
-        : 'AI request timed out — the bridge is not running. Start Spid3r Studio (start.bat), then press Retry.'
-    );
+    if (wasAcked) {
+      handlers.onError?.(
+        'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'
+      );
+      return;
+    }
+    void (async () => {
+      let bridgeUp = false;
+      try {
+        const res = await fetch('/api/info', { signal: AbortSignal.timeout(2000) });
+        const body = res.ok ? await res.json().catch(() => null) : null;
+        bridgeUp = Boolean(body?.ok);
+      } catch {
+        bridgeUp = false;
+      }
+      if (bridgeUp) {
+        this.dropSocket();
+        this.connect();
+        handlers.onError?.(
+          'AI request timed out — the bridge is running, but the /ai socket did not respond. Reconnecting — press Retry.'
+        );
+      } else {
+        handlers.onError?.(
+          'AI request timed out — the bridge is not running. Start Spid3r Studio (start.bat), then press Retry.'
+        );
+      }
+    })();
   }
 
   private disarmWatchdog(id: string) {
@@ -1105,6 +1170,15 @@ export class AiClient {
 
   close(): void {
     this.intentionalClose = true;
+    if (this.onWake) {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', this.onWake);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', this.onWake);
+      }
+      this.onWake = null;
+    }
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;

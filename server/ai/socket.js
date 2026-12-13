@@ -153,9 +153,12 @@ const ACKED_TYPES = new Set([
   'repair',
   'agent',
   'download',
+  'modelDelete',
   'verify',
-  'selectModel',
+  'providerSave',
+  'providerDelete',
   'providerTest',
+  'selectModel',
   'start',
 ]);
 
@@ -662,6 +665,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
     }
 
     switch (msg.type) {
+      case 'ping':
+        send({ type: 'pong' });
+        return;
+
       case 'status': {
         const hw = hardwareInfo();
         const models = await listAllModels();
