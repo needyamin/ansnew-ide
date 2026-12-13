@@ -1,0 +1,939 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spid3r Studio IDE — Developer Handbook</title>
+  <style>
+    :root {
+      --bg: #141414;
+      --bg-sidebar: #181818;
+      --bg-surface: #1f1f1f;
+      --bg-elevated: #252526;
+      --bg-code: #181818;
+      --fg: #d4d4d4;
+      --fg-strong: #ffffff;
+      --fg-dim: #9d9d9d;
+      --border: #2b2b2b;
+      --border-strong: #3c3c3c;
+      --accent: #0078d4;
+      --accent-soft: rgba(0, 120, 212, 0.16);
+      --green: #89d185;
+      --green-bg: rgba(137, 209, 133, 0.14);
+      --amber: #cca700;
+      --amber-bg: rgba(204, 167, 0, 0.15);
+      --cyan: #4ec9b0;
+      --red: #f14c4c;
+      --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+      --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+
+    [data-theme="light"] {
+      --bg: #f8f8f8;
+      --bg-sidebar: #f3f3f3;
+      --bg-surface: #ffffff;
+      --bg-elevated: #eeeeee;
+      --bg-code: #f5f5f5;
+      --fg: #3b3b3b;
+      --fg-strong: #111111;
+      --fg-dim: #616161;
+      --border: #e2e2e2;
+      --border-strong: #cecece;
+      --accent: #005fb8;
+      --accent-soft: rgba(0, 95, 184, 0.12);
+      --green: #2c7a28;
+      --green-bg: rgba(56, 138, 52, 0.14);
+      --amber: #9e6b00;
+      --amber-bg: rgba(191, 136, 3, 0.14);
+      --cyan: #0b7a6f;
+      --red: #c72419;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--ui);
+      font-size: 14px;
+      line-height: 1.55;
+      overflow-x: hidden;
+    }
+    a { color: #3794ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    [data-theme="light"] a { color: #005fb8; }
+
+    button:focus-visible, input:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 12.2px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--fg-strong);
+      word-break: break-word;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 18px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      justify-content: space-between;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand__badge {
+      background: var(--accent);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .brand__title {
+      font-weight: 650;
+      font-size: 15px;
+      color: var(--fg-strong);
+      white-space: nowrap;
+    }
+    .topbar__controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex: 1;
+      max-width: 520px;
+      min-width: 220px;
+      justify-content: flex-end;
+    }
+    .search-box {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      color: var(--fg-strong);
+      padding: 6px 10px;
+      border-radius: 5px;
+      font-size: 13px;
+    }
+    .btn {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--fg-strong);
+      padding: 6px 11px;
+      border-radius: 5px;
+      font-size: 12.5px;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .btn:hover { border-color: var(--accent); }
+    .btn--menu { display: none; }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 270px minmax(0, 1fr);
+      max-width: 1460px;
+      margin: 0 auto;
+      min-height: calc(100vh - 56px);
+    }
+
+    .sidebar {
+      background: var(--bg-sidebar);
+      border-right: 1px solid var(--border);
+      padding: 18px 14px;
+      position: sticky;
+      top: 52px;
+      height: calc(100vh - 52px);
+      overflow-y: auto;
+    }
+    .nav-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--fg-dim);
+      margin: 14px 8px 6px;
+    }
+    .nav-label:first-child { margin-top: 0; }
+    .nav-link {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 6px 10px;
+      border-radius: 5px;
+      color: var(--fg);
+      font-size: 13px;
+      margin-bottom: 2px;
+    }
+    .nav-link:hover {
+      background: var(--bg-elevated);
+      text-decoration: none;
+      color: var(--fg-strong);
+    }
+    .nav-pill {
+      font-size: 11px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 0 6px;
+      border-radius: 10px;
+      color: var(--fg-dim);
+    }
+
+    .content {
+      padding: 28px 34px 72px;
+      min-width: 0;
+    }
+    .hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 24px 26px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      color: var(--fg-strong);
+      font-weight: 700;
+    }
+    .hero p {
+      margin: 0 0 16px;
+      color: var(--fg-dim);
+      max-width: 840px;
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .kpi {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 13px;
+    }
+    .kpi__num {
+      font-size: 20px;
+      font-weight: 700;
+      color: var(--fg-strong);
+      font-family: var(--mono);
+    }
+    .kpi__lbl {
+      font-size: 11.5px;
+      color: var(--fg-dim);
+    }
+
+    section.doc-sec {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 22px 24px;
+      margin-bottom: 20px;
+    }
+    section.doc-sec.hidden { display: none; }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 19px;
+      color: var(--fg-strong);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    h3 {
+      margin: 18px 0 8px;
+      font-size: 14.5px;
+      color: var(--cyan);
+      font-weight: 650;
+    }
+    p { margin: 8px 0; }
+    ul { margin: 8px 0; padding-left: 20px; }
+    li { margin: 4px 0; }
+
+    .diagram {
+      background: var(--bg-code);
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 14px 16px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.45;
+      overflow-x: auto;
+      white-space: pre;
+      color: var(--fg-strong);
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 10px 0;
+    }
+    pre.code {
+      margin: 0;
+      background: var(--bg-code);
+      border: 1px solid var(--border-strong);
+      border-radius: 7px;
+      padding: 12px 14px;
+      padding-right: 68px;
+      font-family: var(--mono);
+      font-size: 12.2px;
+      overflow-x: auto;
+      color: var(--fg-strong);
+      line-height: 1.48;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border-strong);
+      color: var(--fg);
+      border-radius: 4px;
+      font-size: 11px;
+      padding: 3px 8px;
+      cursor: pointer;
+    }
+    .copy-btn:hover { border-color: var(--accent); color: var(--fg-strong); }
+
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      margin: 10px 0;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.8px;
+    }
+    th {
+      text-align: left;
+      background: var(--bg-elevated);
+      color: var(--fg-strong);
+      font-weight: 600;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-strong);
+      white-space: nowrap;
+    }
+    td {
+      padding: 7px 10px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr.hidden { display: none; }
+
+    .method {
+      display: inline-block;
+      font-family: var(--mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 3px;
+      text-transform: uppercase;
+    }
+    .m-get { background: var(--green-bg); color: var(--green); }
+    .m-post { background: var(--accent-soft); color: #3794ff; }
+    [data-theme="light"] .m-post { color: #005fb8; }
+    .m-use { background: var(--amber-bg); color: var(--amber); }
+    .m-ws { background: rgba(177, 128, 215, 0.18); color: #c586c0; }
+    [data-theme="light"] .m-ws { color: #7a2c96; }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+      gap: 12px;
+      margin: 10px 0;
+    }
+    .card {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 12px 14px;
+    }
+    .card h4 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      color: var(--fg-strong);
+    }
+    .card p {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--fg-dim);
+    }
+
+    .callout {
+      border-left: 3px solid var(--accent);
+      background: var(--accent-soft);
+      padding: 10px 14px;
+      border-radius: 0 6px 6px 0;
+      margin: 12px 0;
+      font-size: 13px;
+    }
+
+    footer {
+      max-width: 1460px;
+      margin: 0 auto;
+      padding: 16px 34px 28px;
+      border-top: 1px solid var(--border);
+      color: var(--fg-dim);
+      font-size: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      .btn--menu { display: inline-block; }
+      .sidebar {
+        display: none;
+        position: static;
+        height: auto;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+      }
+      .sidebar.open { display: block; }
+      .content { padding: 18px 14px 48px; }
+      .hero { padding: 18px 16px; }
+      section.doc-sec { padding: 16px 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button type="button" class="btn btn--menu" id="nav-toggle" aria-label="Toggle navigation">Menu</button>
+      <span class="brand__badge">SPID3R STUDIO 0.1.0</span>
+      <span class="brand__title">Developer Architecture &amp; API Reference</span>
+    </div>
+    <div class="topbar__controls">
+      <input
+        id="global-search"
+        class="search-box"
+        type="search"
+        placeholder="Filter sections, endpoints, files, env vars..."
+        aria-label="Filter developer documentation"
+      />
+      <button type="button" class="btn" id="theme-toggle">Light Theme</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <nav class="sidebar" id="sidebar" aria-label="Documentation Sections">
+      <div class="nav-label">Core Architecture</div>
+      <a class="nav-link" href="#overview">1. Architecture Overview</a>
+      <a class="nav-link" href="#quickstart">2. Quick Start &amp; Scripts <span class="nav-pill">22</span></a>
+      <a class="nav-link" href="#codebase">3. Complete File Map <span class="nav-pill">61</span></a>
+
+      <div class="nav-label">Bridge Contracts</div>
+      <a class="nav-link" href="#rest-api">4. REST Endpoints <span class="nav-pill">41</span></a>
+      <a class="nav-link" href="#websockets">5. WebSocket Protocols <span class="nav-pill">6</span></a>
+
+      <div class="nav-label">IDE Subsystems</div>
+      <a class="nav-link" href="#engines">6. Engines, Terminal &amp; Editor</a>
+      <a class="nav-link" href="#ecosystem">7. AppStudio &amp; Spid3rWeb</a>
+      <a class="nav-link" href="#ai">8. AI Runtime, Hardware &amp; Patching</a>
+      <a class="nav-link" href="#storage">9. Storage Hub &amp; Toolchain</a>
+
+      <div class="nav-label">Operations &amp; Policy</div>
+      <a class="nav-link" href="#security">10. Security &amp; AGENTS.md</a>
+      <a class="nav-link" href="#env">11. Environment Variables <span class="nav-pill">23</span></a>
+      <a class="nav-link" href="#shortcuts">12. Shortcuts &amp; URL Flags</a>
+    </nav>
+
+    <main class="content" id="main-content">
+      <div class="hero">
+        <h1>Spid3r Studio IDE — Complete Developer Handbook</h1>
+        <p>
+          Unified VS Code-style workbench for the <strong>Spid3r Programming Language</strong> (<code>.matrix</code> / <code>.mt</code>),
+          <strong>AppStudio</strong> (Mobile Android/iOS, Native Desktop GUI, PWA), <strong>Spid3rWeb v2.0</strong> (MVC &amp; Magic CLI),
+          and privacy-first <strong>Local + Custom AI</strong> tooling.
+        </p>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="kpi__num">41</div><div class="kpi__lbl">Bridge HTTP Routes</div></div>
+          <div class="kpi"><div class="kpi__num">6</div><div class="kpi__lbl">WebSocket Endpoints</div></div>
+          <div class="kpi"><div class="kpi__num">3</div><div class="kpi__lbl">Execution Engines (tree/vm/native)</div></div>
+          <div class="kpi"><div class="kpi__num">23</div><div class="kpi__lbl">Server Module Files</div></div>
+          <div class="kpi"><div class="kpi__num">38</div><div class="kpi__lbl">Frontend Modules</div></div>
+          <div class="kpi"><div class="kpi__num">100%</div><div class="kpi__lbl">Offline-Capable Core</div></div>
+        </div>
+      </div>
+
+      <!-- 1. ARCHITECTURE OVERVIEW -->
+      <section class="doc-sec" id="overview">
+        <h2>1. Architecture Overview</h2>
+        <p>
+          The browser/webview renderer has no direct OS filesystem or process privileges. Instead, Spid3r Studio separates into a
+          <strong>React 18 + Monaco Editor 0.52 + xterm.js 5.5</strong> UI on port <code>5179</code> (in dev) and a hardened
+          <strong>Node.js ESM + Express 4 + ws 8 + node-pty</strong> local bridge on <code>127.0.0.1:5178</code> (or serving static <code>dist/</code> in production).
+        </p>
+        <div class="diagram">+-----------------------------------------------------------------------------------+
+|  RENDERER  (React 18 · Monaco 0.52 · Oniguruma TextMate · xterm.js 5.5)           |
+|  TitleBar | MenuBar | Explorer | Full-Text Search | EcosystemView | Split Editor  |
+|  Panel (Problems / Output / Multi-Terminal / Live Preview / Bytecode / Profile)   |
++-----------------------------------------+-----------------------------------------+
+                                          |  Same-Origin HTTP REST + WS (Vite Proxy)
+                                          v
++-----------------------------------------------------------------------------------+
+|  LOCAL BRIDGE  (server/bridge.js — Loopback Only Host &amp; Origin 403 Guard)         |
+|  - /api/fs/*  canonical realpathNearest + WRITE_DENY (.git, node_modules)         |
+|  - /lsp, /dap Content-Length framed JSON-RPC proxy to `spid3r`                    |
+|  - /exec      streaming `spid3r run/prof/cov` execution with kill support         |
+|  - /term      node-pty ConPTY multi-shell (?shell=default|powershell|cmd|bash)    |
+|  - /fs        recursive fs.watch live Explorer invalidation                       |
+|  - /ai        AiRuntime (llama-server + custom OpenAI-compatible REST endpoints)  |
+|  - /eco-preview/:target  reverse proxy relaxing frame-ancestors inside IDE        |
++-------------------+---------------------+---------------------+-------------------+
+                    |                     |                     |
+                    v                     v                     v
+          +-------------------+ +-------------------+ +-------------------+
+          | spid3r Toolchain  | |  .spid3r-data/    | |  llama-server /   |
+          | Run / Check / LSP | | models, sdks,     | |  Custom APIs      |
+          | DAP / Build / AOT | | toolchain,uploads | |  (server/ai/*)    |
+          +-------------------+ +-------------------+ +-------------------+</div>
+
+        <h3>Runtime Stack &amp; Core Dependencies</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Package</th><th>Version</th><th>Role</th></tr></thead>
+            <tbody>
+              <tr><td><code>react</code> / <code>react-dom</code></td><td><code>^18.3.1</code></td><td>Workbench UI state and modal lifecycle</td></tr>
+              <tr><td><code>monaco-editor</code></td><td><code>^0.52.2</code></td><td>Dual-pane editor, LSP diagnostics, Quick Fix actions, inline FIM</td></tr>
+              <tr><td><code>vscode-textmate</code> / <code>vscode-oniguruma</code></td><td><code>^9.2.0</code> / <code>^2.0.1</code></td><td>WASM TextMate tokenizer for <code>.matrix</code> and <code>.mt</code></td></tr>
+              <tr><td><code>@xterm/xterm</code> / <code>@xterm/addon-fit</code></td><td><code>^5.5.0</code> / <code>^0.10.0</code></td><td>ANSI ConPTY terminal + mirrored run output</td></tr>
+              <tr><td><code>node-pty</code></td><td><code>^1.1.0</code></td><td>Native pseudo-terminal backend (graceful line-shell fallback)</td></tr>
+              <tr><td><code>express</code> / <code>ws</code></td><td><code>^4.21.2</code> / <code>^8.18.0</code></td><td>Local bridge HTTP server + 6 multiplexed WebSocket endpoints</td></tr>
+              <tr><td><code>vite</code> / <code>typescript</code></td><td><code>^6.0.7</code> / <code>^5.7.3</code></td><td>Bundler, proxy router, strict typechecking</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 2. QUICK START & SCRIPTS -->
+      <section class="doc-sec" id="quickstart">
+        <h2>2. Quick Start &amp; npm Scripts</h2>
+        <div class="code-wrap">
+          <button type="button" class="copy-btn">Copy</button>
+          <pre class="code">git clone https://github.com/needyamin/ansnew-ide.git
+cd ansnew-ide
+npm install
+npm run build
+npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
+# Windows one-click production launch: start.bat</pre>
+        </div>
+
+        <div class="callout">
+          <strong>Windows PowerShell tip:</strong> If script execution policies block <code>npm.ps1</code>, invoke <code>npm.cmd</code> and <code>npx.cmd</code> explicitly (for example <code>npx.cmd tsc --noEmit</code> and <code>npm.cmd run build</code>).
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Script</th><th>Command / Purpose</th></tr></thead>
+            <tbody>
+              <tr><td><code>dev</code></td><td><code>concurrently "vite" "node server/bridge.js"</code> — full hot-reload dev workbench</td></tr>
+              <tr><td><code>dev:web</code> / <code>dev:bridge</code></td><td>Run Vite (<code>5179</code>) or Bridge (<code>5178</code>) independently</td></tr>
+              <tr><td><code>build</code> / <code>start</code></td><td><code>vite build</code> into <code>dist/</code>; <code>node server/bridge.js</code> serves <code>dist/</code></td></tr>
+              <tr><td><code>typecheck</code></td><td><code>tsc --noEmit</code></td></tr>
+              <tr><td><code>ecosystem:sync</code></td><td><code>node scripts/sync-ecosystem.mjs</code> — refreshes bundled AppStudio &amp; Spid3rWeb SDK snapshots</td></tr>
+              <tr><td><code>test:hardware</code></td><td><code>node scripts/test-hardware-select.mjs</code> — validates RAM/CPU tier model selection rules</td></tr>
+              <tr><td><code>test:sdk</code> / <code>test:storage</code> / <code>test:toolchain</code></td><td>Isolated tests for OTA SDK manager, unified storage relocation/purge, and Spid3r CLI bootstrapper</td></tr>
+              <tr><td><code>test:patch</code> / <code>test:providers</code> / <code>test:security</code></td><td>Exact-patch AST anchoring, OpenAI-compatible provider CRUD, and path/origin security tests</td></tr>
+              <tr><td><code>test:engine</code> / <code>test:bridge</code> / <code>test:language</code></td><td>Tree/VM/Native execution, bridge JSON-RPC &amp; exec harness, Spid3r language contracts</td></tr>
+              <tr><td><code>test:ai</code> / <code>test:live</code></td><td>Continuation harness, outline extraction, live local model smoke checks</td></tr>
+              <tr><td><code>test:e2e</code> / <code>test:all</code></td><td>Playwright workbench suites (apply/undo/redo, chat, chips, conversations, retry, stop) &amp; full CI gate</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. COMPLETE CODEBASE MAP -->
+      <section class="doc-sec" id="codebase">
+        <h2>3. Complete Codebase Map (61 Files)</h2>
+
+        <h3>Backend Server (`server/` — 7 modules)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
+            <tbody>
+              <tr><td><code>server/bridge.js</code></td><td>Main HTTP + WebSocket server: security boundary, canonical FS CRUD, search, reveal, `/exec`, `/term`, `/fs`, `/eco-preview`, lifecycle cleanup</td></tr>
+              <tr><td><code>server/ecosystem.js</code></td><td>Unified AppStudio &amp; Spid3rWeb project scaffolder (`mobile`, `native`, `web`, `combined`, `blank`), build artifact tracker, preview HTTP server manager</td></tr>
+              <tr><td><code>server/spid3r-bin.js</code></td><td>Resolves active `spid3r` binary (<code>SPID3R_BIN</code>, managed toolchain, OS PATH) and caches version probes</td></tr>
+              <tr><td><code>server/proxy.js</code></td><td>Content-Length framed JSON-RPC proxy bridging WebSockets to <code>spid3r lsp</code> and <code>spid3r debug --dap</code></td></tr>
+              <tr><td><code>server/sdk-manager.js</code></td><td>OTA &amp; offline SDK manager: channel toggle, SHA-256 verification, version switching, rollback, archive upload, local folder linking</td></tr>
+              <tr><td><code>server/storage-manager.js</code></td><td>Unified self-contained `.spid3r-data/` storage layout: migrate legacy weights, relocate dirs, reset inside IDE, selective purge</td></tr>
+              <tr><td><code>server/toolchain-manager.js</code></td><td>Spid3r language binary bootstrapper: GitHub release check/download, archive upload, local binary link, version delete</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>AI Subsystem (`server/ai/` — 16 modules + local config)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
+            <tbody>
+              <tr><td><code>server/ai/socket.js</code></td><td>Multiplexed `/ai` WebSocket handler for status, hardware recommendation, model download/verify/delete, provider CRUD, chat/FIM/agent turns</td></tr>
+              <tr><td><code>server/ai/runtime.js</code></td><td>Manages `llama-server` child lifecycle, model swapping, health polling, remote provider routing, idle shutdown</td></tr>
+              <tr><td><code>server/ai/models.js</code></td><td>GGUF manifest catalog, resumable HTTP download, SHA-256 verification, model deletion with Windows retry</td></tr>
+              <tr><td><code>server/ai/hardware.js</code></td><td>Reads host RAM &amp; CPU cores; assigns `unsupported` / `light` / `balanced` / `performance` tier and recommended model</td></tr>
+              <tr><td><code>server/ai/providers.js</code></td><td>CRUD &amp; HTTP `/chat/completions` probe/stream for user-supplied OpenAI-compatible APIs (`custom:*`)</td></tr>
+              <tr><td><code>server/ai/config.js</code></td><td>Reads built-in defaults merged with gitignored `config.local.json` (overridable via `SPID3R_AI_CONFIG`)</td></tr>
+              <tr><td><code>server/ai/prompts.js</code></td><td>Stable KV-cache prompt preambles for FIM completion, chat, explain, generate, refactor, and agentic fixes</td></tr>
+              <tr><td><code>server/ai/patch.js</code></td><td>Safe anchor/AST-aware patch application preventing destructive snippet overwrites</td></tr>
+              <tr><td><code>server/ai/context.js</code></td><td>Collects scoped workspace symbol/file context when permitted</td></tr>
+              <tr><td><code>server/ai/continuation.js</code></td><td>Automatic continuation loop for long multi-round completions within token budgets</td></tr>
+              <tr><td><code>server/ai/diff.js</code></td><td>Unified diff computation between baseline files and proposed AI edits</td></tr>
+              <tr><td><code>server/ai/grounding.js</code></td><td>Extracts real workspace diagnostics and file references to keep answers grounded</td></tr>
+              <tr><td><code>server/ai/language.js</code></td><td>Spid3r syntax validation and parse gating via compiler checks</td></tr>
+              <tr><td><code>server/ai/outline.js</code></td><td>Extracts file symbol outline snippets for AI context windows</td></tr>
+              <tr><td><code>server/ai/reap.js</code></td><td>Reclaims orphaned `llama-server` processes across bridge restarts on boot</td></tr>
+              <tr><td><code>server/ai/repairs.js</code></td><td>Single-pass compiler-guided structural auto-repair for malformed AI snippets</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Frontend Workbench (`src/` — 38 modules)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Path</th><th>Role</th></tr></thead>
+            <tbody>
+              <tr><td><code>src/App.tsx</code>, <code>src/main.tsx</code></td><td>Root workbench shell, layout resizers, boot sequence, session restore, `/fs` watcher, full-text Search, execution &amp; LSP orchestration</td></tr>
+              <tr><td><code>src/state/ide.tsx</code></td><td>Central reducer, `OpenTab`/`splitPath`/diagnostics state, `loadIdeSession()` &amp; `saveIdeSession()`</td></tr>
+              <tr><td><code>src/components/Editor.tsx</code></td><td>Dual-pane Monaco host (`spid3r-dark` / `spid3r-light`), model cache, Split Editor Right, Quick Fix code actions, welcome shortcuts</td></tr>
+              <tr><td><code>src/components/Panel.tsx</code></td><td>Bottom panel (`Problems`, `Output`, `TerminalManager` lazy multi-terminal, `PreviewPane`, `Bytecode`, `Profile`) + `writeToTerminal()` channel</td></tr>
+              <tr><td><code>src/components/Tabs.tsx</code></td><td>Open editor tabs, dirty dots, Run dropdown, Split Editor button, Live Preview toggle</td></tr>
+              <tr><td><code>src/components/Explorer.tsx</code></td><td>Lazy directory tree, context menu CRUD, rename/delete with LSP sync, `spid3r:fs-changed` refresh</td></tr>
+              <tr><td><code>src/components/AIPane.tsx</code></td><td>VS Code Copilot-style right chat pane, multi-thread selector, `@` file picker, short model dropdown, hardware banner, diff approval cards</td></tr>
+              <tr><td><code>src/components/DiffView.tsx</code></td><td>Inline diff preview with Approve, Reject, Undo, Redo, Revert controls</td></tr>
+              <tr><td><code>src/components/EcosystemView.tsx</code></td><td>AppStudio + Spid3rWeb actions (disabled with hints on non-matching workspaces), Magic CLI generator, OTA SDK cards, Reveal Build Folder</td></tr>
+              <tr><td><code>src/components/EcosystemWizard.tsx</code></td><td>5-mode startup wizard (`mobile`, `native`, `web`, `combined`, `blank`) + existing projects switcher</td></tr>
+              <tr><td><code>src/components/SplashScreen.tsx</code></td><td>Centered `company_logo.png` startup splash screen (`?splash=1`)</td></tr>
+              <tr><td><code>src/components/ModelSetup.tsx</code></td><td>Local GGUF weight downloader, SHA-256 verifier, licence gate, local delete (filters out `custom:` endpoints)</td></tr>
+              <tr><td><code>src/components/ProvidersSetup.tsx</code></td><td>Simplified `Custom API` modal: add, test, activate, or delete custom OpenAI-compatible APIs via REST</td></tr>
+              <tr><td><code>src/components/StorageHubModal.tsx</code></td><td>Unified Storage Hub: relocate/reset/purge `.spid3r-data/`, manage SDKs, verify/download/delete local weights &amp; delete custom APIs</td></tr>
+              <tr><td><code>src/components/ToolchainSetupModal.tsx</code></td><td>Install, upload, link, switch, or delete `spid3r` language binaries</td></tr>
+              <tr><td><code>src/components/KeyboardShortcutsModal.tsx</code></td><td>Dedicated searchable shortcuts modal opened from Manage &rarr; Keyboard Shortcuts</td></tr>
+              <tr><td><code>src/components/RunView.tsx</code></td><td>Sidebar execution controls, Engine selector (`tree`/`vm`/`native`), JIT selector (`off`/`auto`/`eager`), Debug/Profile/Coverage/Compare/Build/WASM/Bytecode</td></tr>
+              <tr><td><code>src/components/MenuBar.tsx</code>, <code>Palette.tsx</code>, <code>StatusBar.tsx</code>, <code>icons.tsx</code></td><td>Top VS Code menu bar (responsive collapse &lt;1180px), Ctrl+P/Ctrl+Shift+P palette, status bar telemetry, Codicons</td></tr>
+              <tr><td><code>src/lib/*</code> (13 files)</td><td><code>api.ts</code>, <code>ai.ts</code>, <code>lsp.ts</code>, <code>monaco-setup.ts</code>, <code>textmate.ts</code>, <code>completion.ts</code>, <code>exact-patch.ts</code>, <code>change-journal.ts</code>, <code>chat-actions.ts</code>, <code>chat-format.ts</code>, <code>conversations.ts</code>, <code>diff.ts</code>, <code>uri.ts</code></td></tr>
+              <tr><td><code>src/grammar/*</code> &amp; <code>src/styles/*</code></td><td>TextMate grammar, snippets, language config; Dark/Light Modern design tokens (<code>tokens.css</code>) &amp; workbench styles (<code>app.css</code>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. REST API REFERENCE -->
+      <section class="doc-sec" id="rest-api">
+        <h2>4. Bridge REST API Reference (41 Endpoints)</h2>
+        <p>All routes enforce loopback <code>Host</code> and <code>Origin</code> checks and resolve paths relative to the active workspace root.</p>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Method</th><th>Endpoint</th><th>Request / Notes</th><th>Response</th></tr></thead>
+            <tbody>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/info</code></td><td>Toolchain binary path, cached version probe, active workspace, platform</td><td><code>{ ok, pid, runToken, spid3r, workspace, platform }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/list?path=</code></td><td>Lists non-hidden entries (skips <code>.git</code>, <code>node_modules</code>)</td><td><code>{ ok, path, items: FsEntry[] }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/read?path=</code></td><td>Reads UTF-8 file (8 MB limit)</td><td><code>{ ok, path, content }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/write</code></td><td><code>{ path, content }</code> (blocks protected dirs)</td><td><code>{ ok: true }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/mkdir</code></td><td><code>{ path }</code> recursive directory creation</td><td><code>{ ok: true }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/rename</code></td><td><code>{ from, to }</code> atomic rename within workspace</td><td><code>{ ok: true }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/delete</code></td><td><code>{ path }</code> (refuses deleting workspace root)</td><td><code>{ ok: true }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/search?q=</code></td><td>Case-insensitive code search across files (&le;512 KB, skips binary, max 200 hits)</td><td><code>{ ok, query, matches: [{ path, line, col, text }] }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/reveal</code></td><td><code>{ path }</code> opens OS file explorer (skips spawn when <code>SPID3R_NO_OPEN=1</code>)</td><td><code>{ ok, path, abs }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/exec</code></td><td><code>{ action, file, engine, jit, extra }</code> buffered run/check/fmt/build/compile/disasm/wasm</td><td><code>{ ok, code, stdout, stderr, durationMs, argv }</code></td></tr>
+
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/ecosystem/status</code></td><td>Active mode/project metadata, saved projects, live server URLs, SDK state</td><td><code>EcosystemStatusResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/create</code></td><td><code>{ mode, name }</code> scaffolds project &amp; rebinds `/fs` watcher</td><td><code>EcosystemSwitchResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/select</code></td><td><code>{ slug }</code> switches active project &amp; rebinds `/fs` watcher</td><td><code>EcosystemSwitchResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/action</code></td><td><code>{ action, target, release, subcommand, entityName }</code> AppStudio/Magic actions + <code>artifactDir</code></td><td><code>{ ok, code, stdout, stderr, artifactDir? }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/server</code></td><td><code>{ target: 'web'|'mobile-preview', action: 'start'|'stop', port? }</code></td><td><code>{ ok, running, stopped, url, port, logs }</code></td></tr>
+              <tr><td><span class="method m-use">USE</span></td><td><code>/eco-preview/:target</code></td><td>Same-origin iframe proxy stripping <code>X-Frame-Options</code> &amp; relaxing <code>frame-ancestors 'none'</code></td><td>Proxied HTTP response</td></tr>
+
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/ecosystem/sdk/status</code></td><td>Installed/linked/bundled versions of <code>appstudio</code> &amp; <code>spid3r_web</code></td><td><code>SdkManagerState</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/check</code></td><td>Checks remote <code>ecosystem-index.json</code> safely with offline fallback</td><td><code>SdkManagerState</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/update</code></td><td><code>{ id, channel, archiveUrl, sha256, version }</code> OTA SDK install</td><td><code>{ ok, installed, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/rollback</code></td><td><code>{ id }</code> restores previous SDK snapshot</td><td><code>{ ok, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/channel</code></td><td><code>{ channel: 'stable'|'beta' }</code> persists SDK channel</td><td><code>SdkManagerState</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/upgrade-project</code></td><td>Upgrades active project's SDK runtime &amp; backs up into <code>.sdk-backup/</code></td><td><code>SdkUpgradeProjectResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/upload</code></td><td><code>application/octet-stream</code> (up to 260 MB) offline archive upload</td><td><code>{ ok, installed, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/link</code></td><td><code>{ id, target, version }</code> links local SDK path or URL</td><td><code>{ ok, linked, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/switch</code></td><td><code>{ id, version }</code> switches active SDK version</td><td><code>{ ok, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/delete</code></td><td><code>{ id, version }</code> unlinks or removes stored SDK archive</td><td><code>{ ok, freedBytes, state }</code></td></tr>
+
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/storage/status</code></td><td>Reports <code>.spid3r-data/</code> paths, sizes, env overrides, legacy models</td><td><code>StorageOverviewResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/storage/relocate</code></td><td><code>{ targetRoot, target, moveFiles }</code> stops AI if moving models</td><td><code>StorageOverviewResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/storage/reset-inside-ide</code></td><td><code>{ moveFiles }</code> resets storage back into <code>.spid3r-data/</code></td><td><code>StorageOverviewResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/storage/migrate-legacy</code></td><td><code>{ deleteSource }</code> imports legacy weights into IDE storage</td><td><code>StorageMigrateResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/storage/purge</code></td><td><code>{ includeModels, includeSdks, includeToolchain, includeCache }</code></td><td><code>StoragePurgeResponse</code></td></tr>
+
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/toolchain/status</code></td><td>Toolchain binary path, source, platform/arch, installed versions</td><td><code>ToolchainStatusResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/rescan</code></td><td>Re-detects installed Spid3r binaries on disk &amp; PATH</td><td><code>ToolchainStatusResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/check</code></td><td>Checks latest toolchain release manifest</td><td><code>ToolchainStatusResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/install</code></td><td>Downloads &amp; installs Spid3r toolchain archive</td><td><code>ToolchainActionResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/upload</code></td><td><code>application/octet-stream</code> (up to 400 MB) offline toolchain upload</td><td><code>ToolchainActionResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/link</code></td><td><code>{ targetPath }</code> links local <code>spid3r.exe</code>/binary</td><td><code>ToolchainActionResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/delete</code></td><td><code>{ version }</code> removes managed toolchain version</td><td><code>ToolchainActionResponse</code></td></tr>
+
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/ai/status</code></td><td>Live runtime state, models, hardware recommendation, masked providers</td><td><code>{ ok, status, models, recommendation, providers }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ai/providers/delete</code></td><td><code>{ providerId }</code> deletes custom API, stops if active, clears preference</td><td><code>{ ok, provider, providers, status, models }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ai/patch</code></td><td><code>{ baseline, proposed, hintStart, hintEnd, mode }</code> safe anchored edit</td><td><code>{ ok, text, start, end, strategy }</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 5. WEBSOCKET PROTOCOLS -->
+      <section class="doc-sec" id="websockets">
+        <h2>5. WebSocket Protocols (6 Multiplexed Endpoints)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Path</th><th>Framing / Messages</th><th>Behavior &amp; Lifecycle</th></tr></thead>
+            <tbody>
+              <tr><td><span class="method m-ws">WS</span> <code>/lsp</code></td><td>Content-Length framed JSON-RPC</td><td>Proxies <code>spid3r lsp</code> inside active workspace; restarts cleanly on toolchain or project switch</td></tr>
+              <tr><td><span class="method m-ws">WS</span> <code>/dap</code></td><td>Content-Length framed JSON-RPC</td><td>Proxies <code>spid3r debug --dap</code> for debug sessions</td></tr>
+              <tr><td><span class="method m-ws">WS</span> <code>/exec</code></td><td><code>start</code>, <code>kill</code> &harr; <code>start</code>, <code>stdout</code>, <code>stderr</code>, <code>exit</code></td><td>Streams program execution (`run`, `run-prof`), kills child on socket close or second start</td></tr>
+              <tr><td><span class="method m-ws">WS</span> <code>/term?shell=</code></td><td><code>input</code>, <code>resize</code> / <code>line</code> &harr; <code>ready</code>, <code>stdout</code>, <code>stderr</code>, <code>exit</code></td><td>Lazy-mounted ConPTY via `node-pty` supporting `default`, `powershell`, `cmd`, `bash` (line-shell fallback)</td></tr>
+              <tr><td><span class="method m-ws">WS</span> <code>/fs</code></td><td>Server push <code>{ type: 'fs:changed', path }</code></td><td>Debounced 250 ms recursive <code>fs.watch</code> skipping <code>.git</code>, <code>node_modules</code>, <code>.spid3r-data</code>, <code>.sdk-backup</code></td></tr>
+              <tr><td><span class="method m-ws">WS</span> <code>/ai</code></td><td><code>status</code>, <code>models</code>, <code>start</code>, <code>stop</code>, <code>selectModel</code>, <code>download</code>, <code>modelDelete</code>, <code>verify</code>, <code>provider*</code>, <code>complete</code>, <code>chat</code>, <code>generate</code>, <code>refactor</code>, <code>explain</code>, <code>diagnose</code>, <code>agent</code></td><td>Multiplexed runtime control, resumable download progress, streaming tokens, watchdog retries, orphan reaper sync</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 6. ENGINES, TERMINAL & EDITOR -->
+      <section class="doc-sec" id="engines">
+        <h2>6. Execution Engines, Terminal Mirroring &amp; Editor Features</h2>
+        <div class="cards">
+          <div class="card">
+            <h4>3 Execution Engines</h4>
+            <p><code>tree</code> (AST interpreter), <code>vm</code> (tiered bytecode VM with <code>--jit=off|auto|eager</code>), and <code>native</code> (LLVM AOT binary). Use <strong>Compare All Engines</strong> to benchmark all three side-by-side and verify output parity.</p>
+          </div>
+          <div class="card">
+            <h4>Terminal + Output Mirroring</h4>
+            <p>Pressing <strong>Run (F5)</strong> switches to <strong>Terminal</strong>, mirrors <code>$ spid3r run ...</code>, live <code>stdout</code>, red <code>stderr</code>, and exit status via <code>writeToTerminal()</code> (waiting past ConPTY's initial clear burst), while also logging to <strong>Output</strong>.</p>
+          </div>
+          <div class="card">
+            <h4>Profile, Coverage &amp; Bytecode</h4>
+            <p><code>run-prof</code> and <code>run-coverage</code> automatically enforce <code>--engine=vm</code> so opcode profiling and line coverage work regardless of the active engine selector.</p>
+          </div>
+          <div class="card">
+            <h4>Split Editor &amp; Quick Fixes</h4>
+            <p>Shared-model <strong>Split Editor Right</strong> pane with file selector plus Monaco code actions (<code>Prefix '_'</code> for unused variables + <code>Ask Spid3r AI to fix this</code>).</p>
+          </div>
+          <div class="card">
+            <h4>Full-Text Search &amp; Session</h4>
+            <p>Debounced <code>/api/fs/search</code> line-hit results in the Search sidebar with click-to-reveal. Workspace slug, open tabs, active/split panes, and panel layout persist in <code>localStorage</code> (<code>spid3r.ide.session.v1</code>).</p>
+          </div>
+          <div class="card">
+            <h4>Multi-Terminal &amp; Panel Filters</h4>
+            <p>Create multiple shell sessions (<code>PowerShell</code>, <code>CMD</code>, <code>Git Bash</code>), Clear/Kill active terminals, and filter/Copy All inside <strong>Output</strong> &amp; <strong>Problems</strong>.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 7. ECOSYSTEM -->
+      <section class="doc-sec" id="ecosystem">
+        <h2>7. Unified Ecosystem (AppStudio + Spid3rWeb v2.0)</h2>
+        <ul>
+          <li><strong>Startup Wizard (`EcosystemWizard.tsx`):</strong> Creates <code>mobile</code> (Android &amp; iOS), <code>native</code> (Desktop GUI), <code>web</code> (Spid3rWeb), <code>combined</code> (Full Ecosystem monorepo), or <code>blank</code> workspaces inside <code>projects/&lt;slug&gt;</code>.</li>
+          <li><strong>Context-Aware Gating (`EcosystemView.tsx`):</strong> AppStudio and Spid3rWeb controls automatically disable with clear inline hints when the active project lacks <code>studio.json</code> or <code>server.mt</code>.</li>
+          <li><strong>Embedded Live Preview Proxy:</strong> Serves AppStudio web builds and Spid3rWeb apps inside <code>PreviewPane</code> via <code>/eco-preview/:target/</code> while keeping standalone production security headers intact.</li>
+          <li><strong>OTA SDK Manager &amp; Artifacts:</strong> Checks <code>ecosystem-index.json</code> (with bundled offline fallback), verifies SHA-256 checksums, supports Stable/Beta channels, `.sdk-backup/` rollbacks, offline archive upload/link, and returns <code>artifactDir</code> for one-click <strong>Reveal Build Folder</strong>.</li>
+        </ul>
+      </section>
+
+      <!-- 8. AI RUNTIME & HARDWARE -->
+      <section class="doc-sec" id="ai">
+        <h2>8. AI Runtime, Hardware Auto-Selection &amp; Custom APIs</h2>
+        <h3>Hardware-Aware Default Selection (`server/ai/hardware.js`)</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tier</th><th>Host Thresholds</th><th>Default Local AI</th><th>Recommended Model</th></tr></thead>
+            <tbody>
+              <tr><td><code>unsupported</code></td><td><code>&lt; 6 GB</code> RAM or <code>&lt; 4</code> logical cores</td><td>Disabled by default</td><td><code>null</code> (suggests Custom API)</td></tr>
+              <tr><td><code>light</code></td><td><code>6 – 11.9 GB</code> RAM or <code>4 – 5</code> cores</td><td>Enabled</td><td><code>qwen2.5-coder-1.5b-q4km</code></td></tr>
+              <tr><td><code>balanced</code></td><td><code>12 – 15.9 GB</code> RAM or <code>6 – 7</code> cores</td><td>Enabled</td><td><code>ternary-bonsai-2-9b-q2_0</code></td></tr>
+              <tr><td><code>performance</code></td><td><code>&ge; 16 GB</code> RAM and <code>&ge; 8</code> cores</td><td>Enabled</td><td><code>qwen2.5-coder-7b-q4km</code></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <ul>
+          <li><strong>Local Engine vs. Custom APIs:</strong> Bundled CPU-only <code>llama-server</code> powers FIM completion, Generate, Refactor, Multi-file, and Chat. User-supplied OpenAI-compatible APIs (configured cleanly in <strong>Custom API</strong> <code>ProvidersSetup.tsx</code>) power Chat &amp; Explain and can be tested, activated, or deleted via <code>POST /api/ai/providers/delete</code> from either <strong>+ API</strong> or <strong>Storage Hub &rarr; Local AI Models</strong>.</li>
+          <li><strong>Surgical Patching &amp; ChangeJournal:</strong> File edits from chat/agent cards run through <code>relocateSpan</code> / <code>isDestructiveSnippetOverwrite</code> + <code>/api/ai/patch</code> and record reversible snapshots in <code>ChangeJournal</code> for per-thread Undo / Redo / Revert.</li>
+        </ul>
+      </section>
+
+      <!-- 9. STORAGE HUB & TOOLCHAIN -->
+      <section class="doc-sec" id="storage">
+        <h2>9. Self-Contained Storage Hub &amp; Toolchain Bootstrapper</h2>
+        <p>
+          All runtime assets live inside a single managed root (default <code>.spid3r-data/</code> inside the IDE directory so portable installs and uninstalls stay self-contained), overridable or relocatable from the UI:
+        </p>
+        <div class="code-wrap">
+          <button type="button" class="copy-btn">Copy</button>
+          <pre class="code">.spid3r-data/
+  models/       # Verified GGUF model weights (Qwen2.5-Coder, Ternary-Bonsai)
+  sdks/         # OTA/uploaded AppStudio &amp; Spid3rWeb snapshots + state.json
+  toolchain/    # Downloaded/uploaded spid3r compiler/LSP binaries
+  uploads/      # Temporary staged archive uploads
+  storage.json  # Persisted custom relocation paths (if moved outside IDE)</pre>
+        </div>
+        <p>
+          When <code>spid3r</code> is missing on a fresh machine, a non-blocking banner offers one-click <strong>Toolchain Setup</strong> to download an official release, upload a local archive, or link an existing binary—automatically restarting LSP once ready.
+        </p>
+      </section>
+
+      <!-- 10. SECURITY & AGENTS.MD -->
+      <section class="doc-sec" id="security">
+        <h2>10. Security Model &amp; Engineering Policy (`AGENTS.md`)</h2>
+        <ul>
+          <li><strong>Loopback Trust Boundary:</strong> Every HTTP route and WebSocket upgrade validates both <code>Host</code> and <code>Origin</code> against loopback hosts (<code>127.0.0.1</code>, <code>localhost</code>, <code>::1</code>), returning <code>403</code> to cross-origin pages.</li>
+          <li><strong>Canonical Path Containment (`safeResolve` + `assertWritable`):</strong> Resolves nearest existing symlink ancestor via <code>realpathNearest</code>, rejects NUL bytes, drive-relative paths (<code>C:foo</code>), and UNC paths (<code>\\host\share</code>), enforces containment inside workspace root, and blocks writes into <code>.git</code> and <code>node_modules</code>.</li>
+          <li><strong>Secret Masking:</strong> API keys stored in <code>config.local.json</code> are gitignored, never logged, never placed in error messages, and only masked tails (<code>…xyz</code>) cross back to the UI.</li>
+          <li><strong>Engineering Policy:</strong> See <code>AGENTS.md</code> for mandatory stop triggers, change controls, fresh evidence rules, and domain testing gates across Websites, Web Apps, Native Apps, and Backend work.</li>
+        </ul>
+      </section>
+
+      <!-- 11. ENV VARS -->
+      <section class="doc-sec" id="env">
+        <h2>11. Environment Variables Reference (23 Variables)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Variable</th><th>Default / Role</th></tr></thead>
+            <tbody>
+              <tr><td><code>PORT</code> / <code>HOST</code></td><td>Bridge listen port (<code>5178</code>) and bind host (<code>127.0.0.1</code>)</td></tr>
+              <tr><td><code>SPID3R_WORKSPACE</code></td><td>Overrides initial workspace root (default <code>./workspace</code>)</td></tr>
+              <tr><td><code>SPID3R_BIN</code></td><td>Explicit path to <code>spid3r</code> CLI/LSP executable</td></tr>
+              <tr><td><code>SPID3R_TOOLCHAIN_DIR</code></td><td>Custom managed toolchain storage directory</td></tr>
+              <tr><td><code>SPID3R_SDK_HOME</code> / <code>SPID3R_ECOSYSTEM_INDEX_URL</code></td><td>Custom Ecosystem SDK directory and OTA manifest JSON URL</td></tr>
+              <tr><td><code>APPSTUDIO_HOME</code> / <code>SPID3R_PATH</code> / <code>SPID3R_DB_DRIVER</code></td><td>Runtime env injected into spawned AppStudio, Spid3rWeb, and PTY child processes</td></tr>
+              <tr><td><code>SPID3R_AI_CONFIG</code> / <code>SPID3R_AI_MANIFEST</code> / <code>SPID3R_AI_MODELS</code></td><td>Override local AI config JSON, model manifest JSON, or GGUF models folder</td></tr>
+              <tr><td><code>SPID3R_LLAMA_SERVER</code></td><td>Explicit path to <code>llama-server</code> inference binary</td></tr>
+              <tr><td><code>SPID3R_NO_WARM</code></td><td>Set <code>1</code> to skip background AI model warm-start on bridge boot</td></tr>
+              <tr><td><code>SPID3R_NO_OPEN</code></td><td>Set <code>1</code> to skip spawning OS file explorer during <code>/api/fs/reveal</code> tests</td></tr>
+              <tr><td><code>SPID3R_RUN_TOKEN</code></td><td>Verification runner nonce surfaced on <code>/api/info</code></td></tr>
+              <tr><td><code>BRIDGE_PORT</code> / <code>VITE_PORT</code></td><td>Vite dev proxy target port (<code>5178</code>) and dev server port (<code>5179</code>)</td></tr>
+              <tr><td><code>COMSPEC</code> / <code>SHELL</code></td><td>Default OS shell fallback for integrated ConPTY terminal</td></tr>
+              <tr><td><code>LOCALAPPDATA</code> / <code>XDG_DATA_HOME</code> / <code>ProgramFiles</code> / <code>PATH</code></td><td>OS user-data &amp; toolchain discovery directories</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 12. SHORTCUTS & URL FLAGS -->
+      <section class="doc-sec" id="shortcuts">
+        <h2>12. Keyboard Shortcuts &amp; URL Flags</h2>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Shortcut / Flag</th><th>Action</th></tr></thead>
+            <tbody>
+              <tr><td><code>Ctrl+P</code> / <code>Ctrl+Shift+P</code></td><td>Quick Open file / Open Command Palette</td></tr>
+              <tr><td><code>Ctrl+Shift+E</code> / <code>Ctrl+Shift+F</code> / <code>Ctrl+Shift+D</code></td><td>Focus Explorer / Full-Text Search / Run &amp; Debug sidebar</td></tr>
+              <tr><td><code>Ctrl+S</code> / <code>Shift+Alt+F</code> / <code>Ctrl+.</code></td><td>Save file / Format document / Quick Fix menu</td></tr>
+              <tr><td><code>F5</code> / <code>Shift+F5</code> / <code>Ctrl+Shift+B</code></td><td>Run active file / Stop running program / Build native executable</td></tr>
+              <tr><td><code>Ctrl+B</code> / <code>Ctrl+J</code> / <code>Ctrl+`</code> / <code>Ctrl+Shift+M</code></td><td>Toggle Sidebar / Toggle Panel / Focus Terminal / Open Problems</td></tr>
+              <tr><td><code>Ctrl+Alt+I</code> / <code>Ctrl+Alt+N</code> / <code>F12</code></td><td>Toggle AI Chat / New Ecosystem Project Wizard / Go to Definition</td></tr>
+              <tr><td><code>/?splash=1</code> / <code>/?wizard=1</code></td><td>Force startup Splash Screen or Ecosystem Project Wizard (overrides webdriver skip &amp; sessionStorage)</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer>
+    <span>Spid3r Studio IDE &mdash; Self-contained Developer Documentation (<code>docs/developer.html</code>)</span>
+    <span>Version <code>0.1.0</code> &middot; Verified against repository tree</span>
+  </footer>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const themeBtn = document.getElementById('theme-toggle');
+      const searchInput = document.getElementById('global-search');
+      const navToggle = document.getElementById('nav-toggle');
+      const sidebar = document.getElementById('sidebar');
+
+      const savedTheme = localStorage.getItem('spid3r.docs.theme') || 'dark';
+      applyTheme(savedTheme);
+
+      function applyTheme(next) {
+        root.setAttribute('data-theme', next);
+        themeBtn.textContent = next === 'dark' ? 'Light Theme' : 'Dark Theme';
+        try { localStorage.setItem('spid3r.docs.theme', next); } catch {}
+      }
+
+      themeBtn.addEventListener('click', () => {
+        applyTheme(root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark');
+      });
+
+      navToggle.addEventListener('click', () => {
+        sidebar.classList.toggle('open');
+      });
+
+      sidebar.querySelectorAll('.nav-link').forEach((link) => {
+        link.addEventListener('click', () => sidebar.classList.remove('open'));
+      });
+
+      document.querySelectorAll('.copy-btn').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const pre = btn.parentElement.querySelector('pre');
+          if (!pre) return;
+          try {
+            await navigator.clipboard.writeText(pre.textContent || '');
+            btn.textContent = 'Copied';
+            setTimeout(() => (btn.textContent = 'Copy'), 1400);
+          } catch {
+            btn.textContent = 'Failed';
+            setTimeout(() => (btn.textContent = 'Copy'), 1400);
+          }
+        });
+      });
+
+      const sections = Array.from(document.querySelectorAll('section.doc-sec'));
+      searchInput.addEventListener('input', () => {
+        const q = searchInput.value.trim().toLowerCase();
+        sections.forEach((sec) => {
+          if (!q) {
+            sec.classList.remove('hidden');
+            sec.querySelectorAll('tbody tr').forEach((tr) => tr.classList.remove('hidden'));
+            return;
+          }
+          const rows = Array.from(sec.querySelectorAll('tbody tr'));
+          let anyRowMatch = false;
+          rows.forEach((tr) => {
+            const match = tr.textContent.toLowerCase().includes(q);
+            tr.classList.toggle('hidden', !match);
+            if (match) anyRowMatch = true;
+          });
+          const headingMatch = (sec.querySelector('h2')?.textContent || '').toLowerCase().includes(q);
+          const bodyMatch = rows.length === 0 && sec.textContent.toLowerCase().includes(q);
+          if (headingMatch) {
+            rows.forEach((tr) => tr.classList.remove('hidden'));
+          }
+          sec.classList.toggle('hidden', !(headingMatch || anyRowMatch || bodyMatch));
+        });
+      });
+    })();
+  </script>
+</body>
+</html>
