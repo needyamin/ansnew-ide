@@ -1064,6 +1064,7 @@ server.on('upgrade', (req, socket, head) => {
   // Same trust boundary as the REST surface: a WebSocket that spawns a shell
   // must not be reachable from a page on another origin.
   if (!isLoopbackHost(req.headers.host) || !isAllowedOrigin(req.headers.origin)) {
+    console.warn(`[ws] rejected upgrade ${pathname}: host=${req.headers.host} origin=${req.headers.origin}`);
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
     return;

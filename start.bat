@@ -101,7 +101,7 @@ rem ---- 5. start the bridge -----------------------------------------
 echo  [..] Starting bridge on %APP_URL% ...
 echo.
 if "%SPID3R_NO_BROWSER%"=="1" goto :run
-start "" /b cmd /c "timeout /t 2 /nobreak >nul & start "" %APP_URL%"
+start "" /b powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "for ($i=0; $i -lt 50; $i++) { try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 1 -ErrorAction Stop; if ($r.ok -and $r.pid) { break } } catch {} ; Start-Sleep -Milliseconds 300 }; Start-Process '%APP_URL%'"
 
 rem ============================================================
 rem  Supervisor loop.

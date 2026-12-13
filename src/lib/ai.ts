@@ -293,15 +293,18 @@ export class AiClient {
   private acked = new Set<string>();
   /** The exact frame sent per id, so an undelivered request can be resent. */
   private sent = new Map<string, Record<string, unknown>>();
-  /** Ids already resent once — a second delivery failure is reported, not retried. */
-  private retried = new Set<string>();
+  /** Ids already resent — tracks delivery retry count per request id. */
+  private retryCount = new Map<string, number>();
   private connected = false;
-  private queue: Array<() => void> = [];
+  private queue: Array<{ id?: string; payload: string }> = [];
   private statusListeners = new Set<(status: AiStatus) => void>();
   private intentionalClose = false;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectAttempt = 0;
   private onWake: (() => void) | null = null;
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private pongTimer: ReturnType<typeof setTimeout> | null = null;
+  private dedicatedSockets = new Map<string, WebSocket>();
 
   /**
    * How long to wait for the bridge to acknowledge a request. It answers before
@@ -309,7 +312,7 @@ export class AiClient {
    * socket, killed bridge). Deliberately short: the answer is "resend", not
    * "keep waiting".
    */
-  private static readonly DELIVERY_MS = 12000;
+  private static readonly DELIVERY_MS = 4000;
   /**
    * How long a request may be silent *after* delivery. Tokens reset this, so a
    * slow 512-token answer is not killed halfway through — the old watchdog
@@ -317,11 +320,13 @@ export class AiClient {
    */
   private static readonly SILENCE_MS = 90000;
   /**
-   * How long the ONE retry may take to produce an ack. Short on purpose: the
-   * retry exists for a half-open socket, and when the bridge is actually down
-   * (start.bat closed) the user wants the answer now, not in 98 seconds.
+   * How long each retry stage may take to produce an ack. Short on purpose:
+   * when the main socket stalls, recovery happens within seconds; when the
+   * bridge is actually down, the user learns quickly.
    */
-  private static readonly RETRY_MS = 15000;
+  private static readonly RETRY_MS = 5000;
+  private static readonly HEARTBEAT_MS = 25000;
+  private static readonly PONG_TIMEOUT_MS = 6000;
 
   onStatus(cb: (status: AiStatus) => void): () => void {
     this.statusListeners.add(cb);
@@ -341,6 +346,89 @@ export class AiClient {
     }
   }
 
+  private clearPongTimer(): void {
+    if (this.pongTimer) {
+      clearTimeout(this.pongTimer);
+      this.pongTimer = null;
+    }
+  }
+
+  private stopHeartbeat(): void {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    this.clearPongTimer();
+  }
+
+  private sendPing(): void {
+    const ws = this.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    this.clearPongTimer();
+    try {
+      ws.send(JSON.stringify({ type: 'ping' }));
+      this.pongTimer = setTimeout(() => {
+        this.pongTimer = null;
+        if (this.ws === ws && !this.intentionalClose) {
+          this.dropSocket();
+          this.connect();
+        }
+      }, AiClient.PONG_TIMEOUT_MS);
+    } catch {
+      this.dropSocket();
+      this.connect();
+    }
+  }
+
+  private startHeartbeat(): void {
+    this.stopHeartbeat();
+    this.heartbeatTimer = setInterval(() => {
+      if (this.intentionalClose) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      this.sendPing();
+    }, AiClient.HEARTBEAT_MS);
+  }
+
+  private toCompletionResult(msg: any): CompletionResult {
+    return {
+      text: msg.text ?? '',
+      ttfbMs: msg.ttfbMs ?? null,
+      totalMs: msg.totalMs ?? null,
+      valid: typeof msg.valid === 'boolean' ? msg.valid : undefined,
+      invalidReason: msg.invalidReason ?? null,
+      proposal: msg.proposal ?? null,
+      diagnostic: msg.diagnostic ?? null,
+      repaired: Boolean(msg.repaired),
+      proposals: msg.proposals ?? undefined,
+      files: typeof msg.files === 'number' ? msg.files : undefined,
+      note: msg.note ?? null,
+      continuations: typeof msg.continuations === 'number' ? msg.continuations : 0,
+      incomplete: Boolean(msg.incomplete),
+      genTokens: typeof msg.genTokens === 'number' ? msg.genTokens : undefined,
+      genTokPerSec: typeof msg.genTokPerSec === 'number' ? msg.genTokPerSec : null,
+      verify: msg.verify,
+      models: msg.models,
+      providers: msg.providers,
+      provider: msg.provider,
+      probe: msg.probe,
+    };
+  }
+
+  private closeDedicatedSocket(id: string, sendCancel = false): void {
+    const dws = this.dedicatedSockets.get(id);
+    if (!dws) return;
+    this.dedicatedSockets.delete(id);
+    try {
+      if (sendCancel && dws.readyState === WebSocket.OPEN) {
+        dws.send(JSON.stringify({ type: 'cancel', id }));
+      }
+      dws.close();
+    } catch {
+      /* already closing or closed */
+    }
+  }
+
   connect(): void {
     if (this.ws) return;
     this.intentionalClose = false;
@@ -356,12 +444,7 @@ export class AiClient {
           this.dropSocket();
           this.connect();
         } else if (this.ws.readyState === WebSocket.OPEN) {
-          try {
-            this.ws.send(JSON.stringify({ type: 'ping' }));
-          } catch {
-            this.dropSocket();
-            this.connect();
-          }
+          this.sendPing();
         }
       };
       if (typeof document !== 'undefined') {
@@ -375,14 +458,41 @@ export class AiClient {
       if (this.ws !== ws) return;
       this.connected = true;
       this.reconnectAttempt = 0;
+      this.startHeartbeat();
       try {
         ws.send(JSON.stringify({ type: 'status' }));
       } catch {
-        /* ignore */
+        this.dropSocket();
+        this.connect();
+        return;
       }
-      // Flush anything requested while the socket was opening.
-      const pendingQueue = this.queue.splice(0, this.queue.length);
-      for (const fn of pendingQueue) fn();
+      // Flush anything queued while the socket was opening or rebuilding.
+      const flushedIds = new Set<string>();
+      while (this.queue.length > 0) {
+        const item = this.queue[0];
+        try {
+          ws.send(item.payload);
+          this.queue.shift();
+          if (item.id) flushedIds.add(item.id);
+        } catch {
+          this.dropSocket();
+          this.connect();
+          return;
+        }
+      }
+      // Ensure any pending unacknowledged request not running on a dedicated
+      // socket and not just flushed from queue is also sent cleanly.
+      for (const [id, msg] of this.sent) {
+        if (this.pending.has(id) && !this.acked.has(id) && !this.dedicatedSockets.has(id) && !flushedIds.has(id)) {
+          try {
+            ws.send(JSON.stringify(msg));
+          } catch {
+            this.dropSocket();
+            this.connect();
+            return;
+          }
+        }
+      }
     };
     ws.onmessage = (ev) => {
       if (this.ws !== ws) return;
@@ -392,7 +502,10 @@ export class AiClient {
       } catch {
         return;
       }
-      if (msg.type === 'pong') return;
+      if (msg.type === 'pong') {
+        this.clearPongTimer();
+        return;
+      }
       if (msg.type === 'status' || msg.type === 'ready') {
         this.emitStatus(msg.status);
         // A startup/loading frame is progress for a request that is waiting on
@@ -423,6 +536,7 @@ export class AiClient {
           this.pending.delete(id);
           this.disarmWatchdog(id);
           this.forget(id);
+          this.closeDedicatedSocket(id);
           if (handlers.onCancelled) handlers.onCancelled();
           else handlers.onError?.('AI request was cancelled');
           return;
@@ -452,49 +566,26 @@ export class AiClient {
           dl.onError?.(msg.message);
           return;
         }
-        const handlers = this.pending.get(String(msg.id));
+        const id = msg.id != null ? String(msg.id) : '';
+        const handlers = id ? this.pending.get(id) : undefined;
         if (msg.type === 'token') {
           // Progress is liveness: restart the silence timer.
-          this.touch(String(msg.id));
+          this.touch(id);
           handlers?.onToken?.(msg.data);
         }
         if (msg.type === 'done') {
-          this.pending.delete(String(msg.id));
-          this.disarmWatchdog(String(msg.id));
-          this.forget(String(msg.id));
-          handlers?.onDone?.({
-            text: msg.text ?? '',
-            ttfbMs: msg.ttfbMs ?? null,
-            totalMs: msg.totalMs ?? null,
-            // Parse-validation verdict from the bridge (§5A); undefined on
-            // the chat path, where no candidate was validated.
-            valid: typeof msg.valid === 'boolean' ? msg.valid : undefined,
-            invalidReason: msg.invalidReason ?? null,
-            proposal: msg.proposal ?? null,
-            diagnostic: msg.diagnostic ?? null,
-            repaired: Boolean(msg.repaired),
-            proposals: msg.proposals ?? undefined,
-            files: typeof msg.files === 'number' ? msg.files : undefined,
-            note: msg.note ?? null,
-            continuations: typeof msg.continuations === 'number' ? msg.continuations : 0,
-            incomplete: Boolean(msg.incomplete),
-            genTokens: typeof msg.genTokens === 'number' ? msg.genTokens : undefined,
-            genTokPerSec: typeof msg.genTokPerSec === 'number' ? msg.genTokPerSec : null,
-            // Phase 8: the verify and download replies share this frame but
-            // carry different payloads — dropping them would make every
-            // Verify button report "no verdict returned".
-            verify: msg.verify,
-            models: msg.models,
-            providers: msg.providers,
-            provider: msg.provider,
-            probe: msg.probe,
-          });
+          this.pending.delete(id);
+          this.disarmWatchdog(id);
+          this.forget(id);
+          this.closeDedicatedSocket(id);
+          handlers?.onDone?.(this.toCompletionResult(msg));
         }
         if (msg.type === 'error') {
-          if (msg.id) {
-            this.pending.delete(String(msg.id));
-            this.disarmWatchdog(String(msg.id));
-            this.forget(String(msg.id));
+          if (id) {
+            this.pending.delete(id);
+            this.disarmWatchdog(id);
+            this.forget(id);
+            this.closeDedicatedSocket(id);
           }
           handlers?.onError?.(msg.message);
         }
@@ -505,21 +596,34 @@ export class AiClient {
       // state of its successor — that is how a retried request got cancelled
       // by the corpse of the connection it was retried on.
       if (this.ws !== ws) return;
+      this.stopHeartbeat();
       this.connected = false;
-      // Fail everything in flight so callers do not hang on a dead socket.
-      for (const [, h] of this.pending) h.onError?.('AI connection closed');
-      this.pending.clear();
+      this.ws = null;
+
+      // Preserve unacknowledged requests with retries left so a transient drop
+      // during startup transparently reconnects and resends them.
+      for (const [id, handlers] of [...this.pending.entries()]) {
+        if (this.dedicatedSockets.has(id)) continue;
+        const attempts = this.retryCount.get(id) ?? 0;
+        const origMsg = this.sent.get(id);
+        if (!this.acked.has(id) && attempts < 2 && origMsg) {
+          this.retryCount.set(id, attempts + 1);
+          this.armWatchdog(id, AiClient.RETRY_MS);
+          const payload = JSON.stringify(origMsg);
+          if (!this.queue.some((q) => q.id === id)) {
+            this.queue.push({ id, payload });
+          }
+        } else {
+          this.pending.delete(id);
+          this.disarmWatchdog(id);
+          this.forget(id);
+          handlers.onError?.('AI connection closed');
+        }
+      }
+
       for (const [, h] of this.downloads) h.onError?.('AI connection closed');
       this.downloads.clear();
-      for (const [, t] of this.watchdogs) clearTimeout(t);
-      this.watchdogs.clear();
-      // Queued sends would otherwise wait forever for an `onopen` that belongs
-      // to a socket that is gone.
-      this.queue = [];
-      this.acked.clear();
-      this.sent.clear();
-      this.retried.clear();
-      this.ws = null;
+
       this.emitStatus({
         phase: 'error',
         model: null,
@@ -528,8 +632,9 @@ export class AiClient {
         lastError: 'Bridge connection closed — reconnecting…',
       });
       if (!this.intentionalClose && !this.reconnectTimer) {
-        const delays = [1500, 3000, 5000];
-        const delay = delays[Math.min(this.reconnectAttempt, delays.length - 1)];
+        const hasPendingToResend = this.queue.length > 0 || [...this.pending.keys()].some((id) => !this.dedicatedSockets.has(id));
+        const delays = [1000, 2500, 5000];
+        const delay = hasPendingToResend ? 300 : delays[Math.min(this.reconnectAttempt, delays.length - 1)];
         this.reconnectAttempt += 1;
         this.reconnectTimer = setTimeout(() => {
           this.reconnectTimer = null;
@@ -542,46 +647,38 @@ export class AiClient {
     };
   }
 
+  private enqueue(id: string | undefined, payload: string): void {
+    if (id && this.queue.some((item) => item.id === id)) return;
+    this.queue.push({ id, payload });
+  }
+
   private send(msg: Record<string, unknown>): void {
+    const id = msg.id != null ? String(msg.id) : undefined;
+    const payload = JSON.stringify(msg);
     // Reconnect on demand: this socket can drop under the page (bridge
     // restart, laptop sleep, a stale tab).
     if (this.ws && (this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED)) {
       this.dropSocket();
     }
     if (!this.ws) this.connect();
-    const payload = JSON.stringify(msg);
-    const trySend = () => {
+    if (this.connected && this.ws?.readyState === WebSocket.OPEN) {
       try {
-        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-          this.ws.send(payload);
-          return true;
-        }
+        this.ws.send(payload);
+        return;
       } catch {
-        /* broken socket */
-      }
-      return false;
-    };
-    if (this.connected && this.ws?.readyState === WebSocket.OPEN && trySend()) {
-      return;
-    }
-    this.queue.push(() => {
-      if (!trySend()) {
         this.dropSocket();
         this.connect();
       }
-    });
-    if (this.connected && this.ws && this.ws.readyState !== WebSocket.OPEN) {
-      this.dropSocket();
-      this.connect();
     }
+    this.enqueue(id, payload);
   }
 
-  /** Abandons the current socket without letting its `onclose` clean up state. */
+  /** Abandons the current socket without letting its `onclose` clean up state or wipe queued messages. */
   private dropSocket(): void {
     const ws = this.ws;
     this.ws = null;
     this.connected = false;
-    this.queue = [];
+    this.stopHeartbeat();
     try {
       ws?.close();
     } catch {
@@ -593,7 +690,99 @@ export class AiClient {
   private forget(id: string): void {
     this.acked.delete(id);
     this.sent.delete(id);
-    this.retried.delete(id);
+    this.retryCount.delete(id);
+  }
+
+  private sendViaDedicatedSocket(id: string, message: Record<string, unknown>): void {
+    this.closeDedicatedSocket(id);
+    let dws: WebSocket;
+    try {
+      dws = new WebSocket(wsUrl('/ai'));
+    } catch {
+      return;
+    }
+    this.dedicatedSockets.set(id, dws);
+
+    dws.onopen = () => {
+      if (this.dedicatedSockets.get(id) !== dws) return;
+      try {
+        dws.send(JSON.stringify(message));
+      } catch {
+        this.dedicatedSockets.delete(id);
+        try {
+          dws.close();
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+
+    dws.onmessage = (ev) => {
+      if (this.dedicatedSockets.get(id) !== dws) return;
+      let msg: any;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (msg.type === 'status' || msg.type === 'ready') {
+        this.emitStatus(msg.status);
+        this.touchAcked();
+        return;
+      }
+      if (msg.type === 'accepted' && String(msg.id) === id) {
+        if (this.watchdogs.has(id)) {
+          this.acked.add(id);
+          this.touch(id);
+        }
+        return;
+      }
+      if (msg.type === 'cancelled' && String(msg.id) === id) {
+        const handlers = this.pending.get(id);
+        this.pending.delete(id);
+        this.disarmWatchdog(id);
+        this.forget(id);
+        this.closeDedicatedSocket(id);
+        if (handlers) {
+          if (handlers.onCancelled) handlers.onCancelled();
+          else handlers.onError?.('AI request was cancelled');
+        }
+        return;
+      }
+      if ((msg.type === 'token' || msg.type === 'done' || msg.type === 'error') && (!msg.id || String(msg.id) === id)) {
+        const handlers = this.pending.get(id);
+        if (msg.type === 'token') {
+          this.touch(id);
+          handlers?.onToken?.(msg.data);
+        } else if (msg.type === 'done') {
+          this.pending.delete(id);
+          this.disarmWatchdog(id);
+          this.forget(id);
+          this.closeDedicatedSocket(id);
+          handlers?.onDone?.(this.toCompletionResult(msg));
+        } else if (msg.type === 'error') {
+          this.pending.delete(id);
+          this.disarmWatchdog(id);
+          this.forget(id);
+          this.closeDedicatedSocket(id);
+          handlers?.onError?.(msg.message);
+        }
+      }
+    };
+
+    const onEnd = () => {
+      if (this.dedicatedSockets.get(id) !== dws) return;
+      this.dedicatedSockets.delete(id);
+      if (this.acked.has(id) && this.pending.has(id)) {
+        const handlers = this.pending.get(id);
+        this.pending.delete(id);
+        this.disarmWatchdog(id);
+        this.forget(id);
+        handlers?.onError?.('AI connection closed');
+      }
+    };
+    dws.onclose = onEnd;
+    dws.onerror = onEnd;
   }
 
   /**
@@ -646,22 +835,31 @@ export class AiClient {
     const handlers = this.pending.get(id);
     if (!handlers) return;
     const message = this.sent.get(id);
-    if (!this.acked.has(id) && message && !this.retried.has(id)) {
-      // Never delivered. A half-open socket looks OPEN to the page, so the
-      // only fix is to build a new one and put the same frame on it. The
-      // retry gets a short leash: if the bridge is simply DOWN, the user
-      // should hear about it in seconds, not after another 90 s of
-      // "Thinking…" (live complaint: a chat sent while start.bat was closed
-      // spun for ~100 s before saying anything).
-      this.retried.add(id);
-      this.dropSocket();
-      this.armWatchdog(id, AiClient.RETRY_MS);
-      this.send(message);
-      return;
+    if (!this.acked.has(id) && message) {
+      const attempts = this.retryCount.get(id) ?? 0;
+      if (attempts === 0) {
+        // Stage 1: rebuild the shared main socket and resend once.
+        this.retryCount.set(id, 1);
+        this.dropSocket();
+        this.armWatchdog(id, AiClient.RETRY_MS);
+        this.send(message);
+        return;
+      }
+      if (attempts === 1) {
+        // Stage 2: rebuild the shared socket in the background AND bypass any
+        // stalled main socket using a dedicated one-shot /ai socket.
+        this.retryCount.set(id, 2);
+        this.dropSocket();
+        this.connect();
+        this.armWatchdog(id, AiClient.RETRY_MS);
+        this.sendViaDedicatedSocket(id, message);
+        return;
+      }
     }
     const wasAcked = this.acked.has(id);
     this.pending.delete(id);
     this.forget(id);
+    this.closeDedicatedSocket(id);
     if (wasAcked) {
       handlers.onError?.(
         'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'
@@ -1077,6 +1275,11 @@ export class AiClient {
     this.pending.delete(id);
     this.disarmWatchdog(id);
     this.forget(id);
+    this.queue = this.queue.filter((item) => item.id !== id);
+    if (this.dedicatedSockets.has(id)) {
+      this.closeDedicatedSocket(id, true);
+      return;
+    }
     this.send({ type: 'cancel', id });
   }
 
@@ -1165,11 +1368,13 @@ export class AiClient {
   /** Reconnects the AI WebSocket so workspaceRoot refreshes on project switch. */
   reconnect(): void {
     if (this.intentionalClose) return;
-    this.ws?.close();
+    this.dropSocket();
+    this.connect();
   }
 
   close(): void {
     this.intentionalClose = true;
+    this.stopHeartbeat();
     if (this.onWake) {
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', this.onWake);
@@ -1183,6 +1388,12 @@ export class AiClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    for (const id of [...this.dedicatedSockets.keys()]) {
+      this.closeDedicatedSocket(id);
+    }
+    this.dedicatedSockets.clear();
+    for (const t of this.watchdogs.values()) clearTimeout(t);
+    this.watchdogs.clear();
     this.ws?.close();
     this.ws = null;
     this.connected = false;
@@ -1190,7 +1401,7 @@ export class AiClient {
     this.downloads.clear();
     this.acked.clear();
     this.sent.clear();
-    this.retried.clear();
+    this.retryCount.clear();
     this.queue = [];
     this.statusListeners.clear();
   }

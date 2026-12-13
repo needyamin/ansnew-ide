@@ -190,8 +190,36 @@ export async function listAllModels() {
 export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
   let open = true;
   const send = (obj) => {
-    if (open && ws.readyState === 1) ws.send(JSON.stringify(obj));
+    if (!open || ws.readyState !== 1) return;
+    try {
+      ws.send(JSON.stringify(obj));
+    } catch {
+      open = false;
+    }
   };
+  let alive = true;
+  ws.on('pong', () => {
+    alive = true;
+  });
+  const pingTimer = setInterval(() => {
+    if (!open || ws.readyState !== 1) return;
+    if (!alive) {
+      open = false;
+      try {
+        ws.terminate();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
+    alive = false;
+    try {
+      ws.ping();
+    } catch {
+      /* ignore */
+    }
+  }, 25000);
+  pingTimer.unref?.();
   /** downloadId → AbortController. Cancelling frees the socket, not the file. */
   const downloads = new Map();
   /** modelIds with a transfer in flight — a delete must not race a download. */
@@ -235,6 +263,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
   ws.on('close', () => {
     open = false;
+    clearInterval(pingTimer);
     cancelOwned();
     // A closed tab must not keep a 1 GB transfer alive; the .part stays, so
     // reopening the IDE resumes rather than restarts.
@@ -243,6 +272,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
   });
   ws.on('error', () => {
     open = false;
+    clearInterval(pingTimer);
     cancelOwned();
     for (const ac of downloads.values()) ac.abort();
     downloads.clear();

@@ -329,6 +329,7 @@ export function App() {
         toast(`Bridge unreachable: ${(err as Error).message}`, 'error');
       }
 
+      if (cancelled) return;
       const lsp = new LspClient({
         onStatusChange: (status) => {
           dispatch({ type: 'setLspStatus', status });
@@ -374,6 +375,7 @@ export function App() {
 
       lsp.connect(wsUrl('/lsp'));
       lspRef.current = lsp;
+      if (cancelled) return;
       const ai = new AiClient();
       ai.onStatus((status) => {
         if (!cancelled) dispatch(statusToAction(status));
