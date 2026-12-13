@@ -344,11 +344,11 @@ export class AiClient {
    * socket, killed bridge). Deliberately short: the answer is "resend", not
    * "keep waiting".
    */
-  private static readonly DELIVERY_MS = 4000;
+  private static readonly DELIVERY_MS = 6000;
   /**
-   * How long a request may be silent *after* delivery. Tokens reset this, so a
-   * slow 512-token answer is not killed halfway through — the old watchdog
-   * measured total time and would abort a long stream that was working fine.
+   * How long a request may be silent *after* delivery. Tokens and 10s
+   * keepalives reset this, so a slow 512-token answer or long CPU prefill is
+   * not killed halfway through.
    */
   private static readonly SILENCE_MS = 90000;
   private static readonly MISSION_SILENCE_MS = 300000;
@@ -357,9 +357,9 @@ export class AiClient {
    * when the main socket stalls, recovery happens within seconds; when the
    * bridge is actually down, the user learns quickly.
    */
-  private static readonly RETRY_MS = 5000;
+  private static readonly RETRY_MS = 6000;
   private static readonly HEARTBEAT_MS = 25000;
-  private static readonly PONG_TIMEOUT_MS = 6000;
+  private static readonly PONG_TIMEOUT_MS = 15000;
 
   onStatus(cb: (status: AiStatus) => void): () => void {
     this.statusListeners.add(cb);
@@ -396,13 +396,13 @@ export class AiClient {
 
   private sendPing(): void {
     const ws = this.ws;
-    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (!ws || ws.readyState !== WebSocket.OPEN || this.pending.size > 0) return;
     this.clearPongTimer();
     try {
       ws.send(JSON.stringify({ type: 'ping' }));
       this.pongTimer = setTimeout(() => {
         this.pongTimer = null;
-        if (this.ws === ws && !this.intentionalClose) {
+        if (this.ws === ws && !this.intentionalClose && this.pending.size === 0) {
           this.dropSocket();
           this.connect();
         }
@@ -418,7 +418,7 @@ export class AiClient {
     this.heartbeatTimer = setInterval(() => {
       if (this.intentionalClose) return;
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.pending.size > 0) return;
       this.sendPing();
     }, AiClient.HEARTBEAT_MS);
   }
@@ -484,7 +484,7 @@ export class AiClient {
         if (!this.ws || this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED) {
           this.dropSocket();
           this.connect();
-        } else if (this.ws.readyState === WebSocket.OPEN) {
+        } else if (this.ws.readyState === WebSocket.OPEN && this.pending.size === 0) {
           this.sendPing();
         }
       };
@@ -507,15 +507,19 @@ export class AiClient {
         this.connect();
         return;
       }
-      // Flush anything queued while the socket was opening or rebuilding.
+      // Flush anything queued while the socket was opening or rebuilding,
+      // skipping requests already promoted to a dedicated socket or cancelled.
       const flushedIds = new Set<string>();
       while (this.queue.length > 0) {
-        const item = this.queue[0];
+        const item = this.queue.shift()!;
+        if (item.id && (this.dedicatedSockets.has(item.id) || !this.pending.has(item.id))) {
+          continue;
+        }
         try {
           ws.send(item.payload);
-          this.queue.shift();
           if (item.id) flushedIds.add(item.id);
         } catch {
+          this.queue.unshift(item);
           this.dropSocket();
           this.connect();
           return;
@@ -593,9 +597,18 @@ export class AiClient {
         }
         return;
       }
+      if (msg.type === 'keepalive') {
+        const id = msg.id != null ? String(msg.id) : '';
+        if (id && this.pending.has(id)) {
+          this.acked.add(id);
+          this.touch(id);
+        }
+        return;
+      }
       if (msg.type === 'mission_event') {
         const id = msg.id != null ? String(msg.id) : '';
         if (id) {
+          this.acked.add(id);
           this.touch(id);
           this.pending.get(id)?.onMissionEvent?.(msg as MissionEvent);
         }
@@ -618,7 +631,8 @@ export class AiClient {
         const id = msg.id != null ? String(msg.id) : '';
         const handlers = id ? this.pending.get(id) : undefined;
         if (msg.type === 'token') {
-          // Progress is liveness: restart the silence timer.
+          // Progress is liveness: ensure request stays marked acked and restart silence timer.
+          if (id) this.acked.add(id);
           this.touch(id);
           handlers?.onToken?.(msg.data);
         }
@@ -646,6 +660,7 @@ export class AiClient {
       // by the corpse of the connection it was retried on.
       if (this.ws !== ws) return;
       this.stopHeartbeat();
+      const wasConnected = this.connected;
       this.connected = false;
       this.ws = null;
 
@@ -655,8 +670,8 @@ export class AiClient {
         if (this.dedicatedSockets.has(id)) continue;
         const attempts = this.retryCount.get(id) ?? 0;
         const origMsg = this.sent.get(id);
-        if (!this.acked.has(id) && attempts < 2 && origMsg) {
-          this.retryCount.set(id, attempts + 1);
+        if (!this.acked.has(id) && attempts < 3 && origMsg) {
+          if (wasConnected) this.retryCount.set(id, attempts + 1);
           this.armWatchdog(id, AiClient.RETRY_MS);
           const payload = JSON.stringify(origMsg);
           if (!this.queue.some((q) => q.id === id)) {
@@ -794,7 +809,15 @@ export class AiClient {
         }
         return;
       }
+      if (msg.type === 'keepalive' && String(msg.id) === id) {
+        if (this.pending.has(id)) {
+          this.acked.add(id);
+          this.touch(id);
+        }
+        return;
+      }
       if (msg.type === 'mission_event' && String(msg.id) === id) {
+        this.acked.add(id);
         this.touch(id);
         this.pending.get(id)?.onMissionEvent?.(msg as MissionEvent);
         return;
@@ -814,6 +837,7 @@ export class AiClient {
       if ((msg.type === 'token' || msg.type === 'done' || msg.type === 'error') && (!msg.id || String(msg.id) === id)) {
         const handlers = this.pending.get(id);
         if (msg.type === 'token') {
+          this.acked.add(id);
           this.touch(id);
           handlers?.onToken?.(msg.data);
         } else if (msg.type === 'done') {
@@ -911,6 +935,7 @@ export class AiClient {
         // Stage 2: rebuild the shared socket in the background AND bypass any
         // stalled main socket using a dedicated one-shot /ai socket.
         this.retryCount.set(id, 2);
+        this.queue = this.queue.filter((item) => item.id !== id);
         this.dropSocket();
         this.connect();
         this.armWatchdog(id, AiClient.RETRY_MS);
@@ -920,8 +945,16 @@ export class AiClient {
     }
     const wasAcked = this.acked.has(id);
     this.pending.delete(id);
+    this.queue = this.queue.filter((item) => item.id !== id);
     this.forget(id);
-    this.closeDedicatedSocket(id);
+    this.closeDedicatedSocket(id, true);
+    if (this.connected && this.ws?.readyState === WebSocket.OPEN) {
+      try {
+        this.ws.send(JSON.stringify({ type: 'cancel', id }));
+      } catch {
+        /* best-effort cancel on timeout */
+      }
+    }
     if (wasAcked) {
       handlers.onError?.(
         'AI request timed out — the bridge accepted it but stopped responding. Check the console window for a crashed model server, then try again.'

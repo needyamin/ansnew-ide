@@ -51,6 +51,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, getModelsDir } from './models.js';
 import { DualModelPool } from './model-pool.js';
@@ -240,10 +241,23 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
    * everything on close therefore killed the chat request that was streaming on
    * the main socket — the pane hung at "…" on the second message of a session.
    */
+  const socketId = randomBytes(4).toString('hex');
+  const scopedId = (id) => `${socketId}:${String(id)}`;
   const owned = new Set();
   const generateOwned = (payload) => {
-    owned.add(String(payload.requestId));
-    return runtime.generate(payload).finally(() => owned.delete(String(payload.requestId)));
+    const rawId = String(payload.requestId ?? '');
+    const clientId = rawId.replace(/-repair$/, '');
+    const runtimeRequestId = scopedId(rawId);
+    owned.add(runtimeRequestId);
+    const keepalive = setInterval(() => {
+      if (!open || ws.readyState !== 1 || !clientId) return;
+      send({ type: 'keepalive', id: clientId });
+    }, 10000);
+    keepalive.unref?.();
+    return runtime.generate({ ...payload, requestId: runtimeRequestId }).finally(() => {
+      clearInterval(keepalive);
+      owned.delete(runtimeRequestId);
+    });
   };
   const cancelOwned = () => {
     for (const id of owned) runtime.cancel(id);
@@ -695,6 +709,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
   }
 
   ws.on('message', async (raw) => {
+    alive = true;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
@@ -1793,7 +1808,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
         const targetId = String(msg.id ?? '');
         const mAc = ownedMissions.get(targetId);
         if (mAc) mAc.abort();
-        runtime.cancel(targetId);
+        runtime.cancel(scopedId(targetId));
+        runtime.cancel(scopedId(`${targetId}-repair`));
         return;
       }
 

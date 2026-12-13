@@ -1227,6 +1227,8 @@ export class AiRuntime {
       }
       this.fileRequests.set(fileKey, requestId);
     }
+    const prevAc = this.requests.get(requestId);
+    if (prevAc) prevAc.abort();
     const ac = new AbortController();
     this.requests.set(requestId, ac);
     const isChat = Array.isArray(messages);
@@ -1551,7 +1553,7 @@ export class AiRuntime {
       );
       throw err;
     } finally {
-      this.requests.delete(requestId);
+      if (this.requests.get(requestId) === ac) this.requests.delete(requestId);
       if (fileKey && this.fileRequests.get(fileKey) === requestId) this.fileRequests.delete(fileKey);
     }
   }
