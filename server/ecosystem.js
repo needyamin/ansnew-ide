@@ -1,0 +1,807 @@
+/**
+ * Spid3r Ecosystem Manager — AppStudio + Spid3rWeb + Workspace Switching.
+ *
+ * Manages:
+ *   1. Active workspace switching between default `workspace/` and `projects/<slug>/`
+ *   2. 5-mode project scaffolding (mobile, native, web, combined, blank)
+ *   3. `SPID3R_PATH` / `APPSTUDIO_HOME` / `SPID3R_DB_DRIVER` env injection
+ *   4. AppStudio CLI (`studio.mt`) & Spid3rWeb Magic CLI (`magic`) execution
+ *   5. Managed Web (`server.mt`) and Mobile/Web PWA preview servers
+ */
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import { existsSync, realpathSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createSdkManager } from './sdk-manager.js';
+import { resolveSpid3rBin, runSpid3rBuffered } from './spid3r-bin.js';
+import { createStorageManager } from './storage-manager.js';
+
+export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
+  const PROJECTS_ROOT = path.join(projectRoot, 'projects');
+  const storageManager = createStorageManager({ projectRoot });
+  const sdkManager = createSdkManager({ projectRoot });
+  const getAppStudioSdk = () => sdkManager.resolveSdk('appstudio').path;
+  const getSpid3rWebSdk = () => sdkManager.resolveSdk('spid3r_web').path;
+
+  let activeWorkspaceRoot = defaultWorkspaceRoot;
+
+  /** Managed background preview/web servers keyed by `'web' | 'mobile-preview'`. */
+  const servers = {
+    web: null,
+    'mobile-preview': null,
+  };
+
+  function realpathNearest(target) {
+    let current = target;
+    const tail = [];
+    for (let i = 0; i < 64; i += 1) {
+      try {
+        const real = realpathSync.native ? realpathSync.native(current) : realpathSync(current);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch {
+        const parent = path.dirname(current);
+        if (parent === current) return target;
+        tail.push(path.basename(current));
+        current = parent;
+      }
+    }
+    return target;
+  }
+
+  function sanitizeSlug(raw) {
+    const cleaned = String(raw || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[.-]+|[.-]+$/g, '')
+      .slice(0, 48);
+    if (!cleaned || !/^[a-z0-9][a-z0-9._-]{0,48}$/.test(cleaned)) {
+      return 'my-spid3r-app';
+    }
+    return cleaned;
+  }
+
+  function defaultNameForMode(mode) {
+    switch (mode) {
+      case 'mobile':
+        return 'Mobile App';
+      case 'native':
+        return 'Native Studio App';
+      case 'web':
+        return 'Spid3rWeb Site';
+      case 'combined':
+        return 'Spid3r Full Ecosystem';
+      case 'blank':
+        return 'Blank Workspace';
+      default:
+        return 'Spid3r App';
+    }
+  }
+
+  function assertInsideProjects(targetDir) {
+    const realRoot = realpathNearest(PROJECTS_ROOT);
+    const realDest = realpathNearest(targetDir);
+    const rel = path.relative(realRoot, realDest);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error('project path escapes projects directory');
+    }
+    return realDest;
+  }
+
+  function getWorkspaceRoot() {
+    return activeWorkspaceRoot;
+  }
+
+  function setWorkspaceRoot(absDir) {
+    activeWorkspaceRoot = absDir;
+  }
+
+  function buildSpid3rEnv(wsRoot = activeWorkspaceRoot) {
+    const appStudioSdk = getAppStudioSdk();
+    const spid3rWebSdk = getSpid3rWebSdk();
+    const candidates = [
+      wsRoot,
+      path.join(wsRoot, 'vendor'),
+      path.join(wsRoot, 'app'),
+      path.join(wsRoot, 'app', 'vendor'),
+      path.join(wsRoot, 'web'),
+      path.join(appStudioSdk, 'frameworks'),
+      appStudioSdk,
+      spid3rWebSdk,
+      ...(process.env.SPID3R_PATH ? process.env.SPID3R_PATH.split(path.delimiter) : []),
+    ];
+    const seen = new Set();
+    const resolved = [];
+    for (const c of candidates) {
+      if (!c) continue;
+      const norm = path.resolve(c);
+      if (seen.has(norm)) continue;
+      if (existsSync(norm)) {
+        seen.add(norm);
+        resolved.push(norm);
+      }
+    }
+    return {
+      SPID3R_PATH: resolved.join(path.delimiter),
+      APPSTUDIO_HOME: process.env.APPSTUDIO_HOME || appStudioSdk,
+      SPID3R_DB_DRIVER: process.env.SPID3R_DB_DRIVER || 'sqlite',
+    };
+  }
+
+  async function readJsonSafe(file) {
+    try {
+      const txt = await fs.readFile(file, 'utf8');
+      return JSON.parse(txt);
+    } catch {
+      return null;
+    }
+  }
+
+  async function detectProjectMeta(dir) {
+    const isDefault = path.resolve(dir) === path.resolve(defaultWorkspaceRoot);
+    const slug = isDefault ? 'default' : path.basename(dir);
+    const eco = await readJsonSafe(path.join(dir, 'ecosystem.json'));
+    const studio = await readJsonSafe(path.join(dir, 'studio.json'));
+    const hasStudioRoot = existsSync(path.join(dir, 'studio.json'));
+    const hasStudioSub = existsSync(path.join(dir, 'app', 'studio.json'));
+    const hasWebRoot = existsSync(path.join(dir, 'server.mt')) && existsSync(path.join(dir, 'routes'));
+    const hasWebSub = existsSync(path.join(dir, 'web', 'server.mt')) && existsSync(path.join(dir, 'web', 'routes'));
+
+    const hasAppStudio = Boolean(eco?.appDir || hasStudioRoot || hasStudioSub);
+    const hasSpid3rWeb = Boolean(eco?.webDir || hasWebRoot || hasWebSub);
+
+    let mode = eco?.mode;
+    if (!mode) {
+      if (hasStudioSub && hasWebSub) mode = 'combined';
+      else if (hasWebRoot) mode = 'web';
+      else if (hasStudioRoot) mode = studio?.targets?.includes('android') || studio?.targets?.includes('ios') ? 'mobile' : 'native';
+      else if (isDefault) mode = 'workspace';
+      else mode = 'blank';
+    }
+
+    const appDir = eco?.appDir ?? (hasStudioSub ? 'app' : hasStudioRoot ? '.' : null);
+    const webDir = eco?.webDir ?? (hasWebSub ? 'web' : hasWebRoot ? '.' : null);
+    const name = eco?.name || studio?.name || (isDefault ? 'Default Workspace' : slug);
+    const targets = eco?.targets || studio?.targets || [];
+
+    return {
+      slug,
+      name,
+      mode,
+      path: dir,
+      hasAppStudio,
+      hasSpid3rWeb,
+      appDir,
+      webDir,
+      targets,
+      isDefault,
+    };
+  }
+
+  async function listProjects() {
+    const list = [await detectProjectMeta(defaultWorkspaceRoot)];
+    await fs.mkdir(PROJECTS_ROOT, { recursive: true }).catch(() => {});
+    try {
+      const entries = await fs.readdir(PROJECTS_ROOT, { withFileTypes: true });
+      for (const e of entries) {
+        if (!e.isDirectory() || e.name.startsWith('.')) continue;
+        list.push(await detectProjectMeta(path.join(PROJECTS_ROOT, e.name)));
+      }
+    } catch {
+      /* empty */
+    }
+    return list;
+  }
+
+  async function copyDirFiltered(src, dst, skipNames = new Set(['.git', 'node_modules', 'build'])) {
+    if (!existsSync(src)) return;
+    const st = await fs.stat(src);
+    if (st.isDirectory()) {
+      await fs.mkdir(dst, { recursive: true });
+      const entries = await fs.readdir(src);
+      for (const entry of entries) {
+        if (skipNames.has(entry)) continue;
+        await copyDirFiltered(path.join(src, entry), path.join(dst, entry), skipNames);
+      }
+    } else {
+      await fs.mkdir(path.dirname(dst), { recursive: true });
+      await fs.copyFile(src, dst);
+    }
+  }
+
+  function renderVars(tmpl, vars) {
+    let out = tmpl;
+    for (const [k, v] of Object.entries(vars)) {
+      out = out.split(`{{${k}}}`).join(String(v));
+    }
+    return out;
+  }
+
+  async function vendorStudioRuntime(destDir) {
+    const appStudioSdk = getAppStudioSdk();
+    const studioDest = path.join(destDir, 'vendor', 'studio');
+    await copyDirFiltered(path.join(appStudioSdk, 'frameworks', 'studio'), studioDest);
+    await fs.mkdir(path.join(destDir, 'targets'), { recursive: true });
+    await fs.copyFile(
+      path.join(appStudioSdk, 'frameworks', 'targets', 'host.html'),
+      path.join(destDir, 'targets', 'host.html')
+    );
+  }
+
+  async function scaffoldMobile(destDir, { name, slug }) {
+    await fs.mkdir(destDir, { recursive: true });
+    await fs.mkdir(path.join(destDir, 'storage'), { recursive: true });
+    await fs.mkdir(path.join(destDir, 'assets'), { recursive: true });
+    await vendorStudioRuntime(destDir);
+
+    const bundleId = `com.spid3r.${slug.replace(/[^a-z0-9]/g, '') || 'mobileapp'}`;
+    const vars = {
+      APP_NAME: name,
+      BUNDLE_ID: bundleId,
+      APP_DIR: '.',
+    };
+
+    const starterDir = path.join(getAppStudioSdk(), 'frameworks', 'templates', 'starter');
+    const mainTmpl = await fs.readFile(path.join(starterDir, 'main.mt.tmpl'), 'utf8');
+    const readmeTmpl = await fs.readFile(path.join(starterDir, 'README.md.tmpl'), 'utf8');
+    await fs.writeFile(path.join(destDir, 'main.mt'), renderVars(mainTmpl, vars), 'utf8');
+    await fs.writeFile(path.join(destDir, 'README.md'), renderVars(readmeTmpl, vars), 'utf8');
+
+    const mvcPairs = [
+      ['mvc/app.mt.tmpl', 'app.mt'],
+      ['mvc/config/AppConfig.mt.tmpl', 'config/AppConfig.mt'],
+      ['mvc/models/Item.mt.tmpl', 'models/Item.mt'],
+      ['mvc/repositories/ItemRepository.mt.tmpl', 'repositories/ItemRepository.mt'],
+      ['mvc/services/ItemService.mt.tmpl', 'services/ItemService.mt'],
+      ['mvc/controllers/ItemController.mt.tmpl', 'controllers/ItemController.mt'],
+      ['mvc/views/HomeView.mt.tmpl', 'views/HomeView.mt'],
+      ['mvc/components/ItemRow.mt.tmpl', 'components/ItemRow.mt'],
+      ['mvc/tests/unit_test.mt.tmpl', 'tests/unit_test.mt'],
+    ];
+
+    for (const [srcRel, dstRel] of mvcPairs) {
+      const raw = await fs.readFile(path.join(starterDir, srcRel), 'utf8');
+      let rendered = renderVars(raw, vars);
+      if (dstRel === 'app.mt') {
+        rendered = rendered.replace('.data_dir("./storage")', '.data_dir("storage")');
+      }
+      if (dstRel === 'views/HomeView.mt') {
+        rendered = rendered.replace(
+          'ui.navbar(',
+          'ui.card_text("Mobile App — Android & iOS", "AppStudio Mobile SDK · Gradle APK & SwiftPM .ipa"),\n        ui.spacer(8),\n        ui.navbar('
+        );
+      }
+      const outPath = path.join(destDir, dstRel);
+      await fs.mkdir(path.dirname(outPath), { recursive: true });
+      await fs.writeFile(outPath, rendered, 'utf8');
+    }
+
+    await fs.writeFile(
+      path.join(destDir, 'studio.json'),
+      JSON.stringify(
+        {
+          name,
+          bundleID: bundleId,
+          version: '0.1.0',
+          entry: 'main.mt',
+          architecture: 'mvc',
+          targets: ['android', 'ios'],
+        },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+  }
+
+  async function scaffoldNative(destDir, { name, slug }) {
+    const demoSrc = path.join(getAppStudioSdk(), 'examples', 'demo');
+    await copyDirFiltered(demoSrc, destDir);
+    await fs.mkdir(path.join(destDir, 'storage'), { recursive: true });
+    await vendorStudioRuntime(destDir);
+
+    const cfgPath = path.join(destDir, 'config', 'AppConfig.mt');
+    if (existsSync(cfgPath)) {
+      let cfg = await fs.readFile(cfgPath, 'utf8');
+      cfg = cfg.replace('"Studio Demo"', JSON.stringify(name));
+      cfg = cfg.replace('"workspace/demo/storage"', '"storage"');
+      await fs.writeFile(cfgPath, cfg, 'utf8');
+    }
+
+    const bundleId = `com.spid3r.${slug.replace(/[^a-z0-9]/g, '') || 'nativeapp'}`;
+    await fs.writeFile(
+      path.join(destDir, 'studio.json'),
+      JSON.stringify(
+        {
+          name,
+          bundleID: bundleId,
+          version: '1.0.0',
+          entry: 'main.mt',
+          architecture: 'mvc',
+          targets: ['desktop', 'web'],
+        },
+        null,
+        2
+      ) + '\n',
+      'utf8'
+    );
+  }
+
+  async function scaffoldWeb(destDir, { name }) {
+    await copyDirFiltered(getSpid3rWebSdk(), destDir, new Set(['.git', 'node_modules', 'storage']));
+    for (const dir of ['storage/app', 'storage/database', 'storage/framework/cache', 'storage/logs']) {
+      await fs.mkdir(path.join(destDir, dir), { recursive: true });
+    }
+    const iniExample = path.join(destDir, 'spid3r.ini.example');
+    if (existsSync(iniExample)) {
+      await fs.copyFile(iniExample, path.join(destDir, 'spid3r.ini'));
+    }
+    const envExample = path.join(destDir, '.env.example');
+    if (existsSync(envExample)) {
+      let envTxt = await fs.readFile(envExample, 'utf8');
+      const key = crypto.randomBytes(32).toString('hex');
+      envTxt = envTxt.replace(/^APP_NAME=.*$/m, `APP_NAME="${name.replace(/"/g, '')}"`);
+      if (/^APP_KEY=.*$/m.test(envTxt)) {
+        envTxt = envTxt.replace(/^APP_KEY=.*$/m, `APP_KEY=${key}`);
+      } else {
+        envTxt += `\nAPP_KEY=${key}\n`;
+      }
+      await fs.writeFile(path.join(destDir, '.env'), envTxt, 'utf8');
+    }
+  }
+
+  async function scaffoldProject({ mode, name }) {
+    const validModes = new Set(['mobile', 'native', 'web', 'combined', 'blank']);
+    const chosenMode = validModes.has(mode) ? mode : 'blank';
+    const displayName = String(name || '').trim() || defaultNameForMode(chosenMode);
+    const slug = sanitizeSlug(displayName);
+    await fs.mkdir(PROJECTS_ROOT, { recursive: true });
+    const dest = path.join(PROJECTS_ROOT, slug);
+    assertInsideProjects(dest);
+
+    await stopAllEcosystemServers();
+    await fs.rm(dest, { recursive: true, force: true });
+    await fs.mkdir(dest, { recursive: true });
+
+    let openFiles = [];
+    let activeFile = null;
+    const appSdkInfo = sdkManager.resolveSdk('appstudio');
+    const webSdkInfo = sdkManager.resolveSdk('spid3r_web');
+    let ecoMeta = {
+      name: displayName,
+      slug,
+      mode: chosenMode,
+      sdkVersions: {
+        appstudio: appSdkInfo.version,
+        spid3r_web: webSdkInfo.version,
+      },
+    };
+
+    if (chosenMode === 'mobile') {
+      await scaffoldMobile(dest, { name: displayName, slug });
+      ecoMeta = { ...ecoMeta, appDir: '.', targets: ['android', 'ios'] };
+      openFiles = ['app.mt', 'views/HomeView.mt', 'studio.json'];
+      activeFile = 'app.mt';
+    } else if (chosenMode === 'native') {
+      await scaffoldNative(dest, { name: displayName, slug });
+      ecoMeta = { ...ecoMeta, appDir: '.', targets: ['desktop', 'web'] };
+      openFiles = ['app.mt', 'main.mt', 'views/HomeView.mt'];
+      activeFile = 'app.mt';
+    } else if (chosenMode === 'web') {
+      await scaffoldWeb(dest, { name: displayName });
+      ecoMeta = { ...ecoMeta, webDir: '.', webPort: 8000 };
+      openFiles = ['routes/web.mt', 'app/Controllers/HomeController.mt', 'examples/task-api/main.mt', 'server.mt'];
+      activeFile = 'routes/web.mt';
+    } else if (chosenMode === 'combined') {
+      const appSub = path.join(dest, 'app');
+      const webSub = path.join(dest, 'web');
+      await scaffoldNative(appSub, { name: `${displayName} App`, slug: `${slug}-app` });
+      await scaffoldWeb(webSub, { name: `${displayName} Web` });
+      ecoMeta = {
+        ...ecoMeta,
+        appDir: 'app',
+        webDir: 'web',
+        targets: ['android', 'ios', 'desktop', 'web'],
+        webPort: 8000,
+      };
+      await fs.writeFile(
+        path.join(dest, 'README.md'),
+        `# ${displayName} — Unified Spid3r Ecosystem\n\n` +
+          `- \`app/\`: AppStudio cross-platform app (Android APK, iOS IPA, Native Desktop, Web PWA)\n` +
+          `- \`web/\`: Spid3rWeb v2.0 full-stack website, REST API, ORM & Magic CLI\n`,
+        'utf8'
+      );
+      openFiles = ['app/app.mt', 'web/routes/web.mt', 'web/server.mt', 'README.md'];
+      activeFile = 'app/app.mt';
+    } else {
+      await fs.writeFile(
+        path.join(dest, 'spider.toml'),
+        `[package]\nname = "${slug}"\nversion = "0.1.0"\nentry = "main.mt"\n`,
+        'utf8'
+      );
+      await fs.writeFile(
+        path.join(dest, 'main.mt'),
+        `// main.mt — ${displayName}\n\nfn main() -> int {\n    println("Hello from ${displayName}!");\n    return 0;\n}\n`,
+        'utf8'
+      );
+      openFiles = ['main.mt'];
+      activeFile = 'main.mt';
+    }
+
+    await fs.writeFile(path.join(dest, 'ecosystem.json'), JSON.stringify(ecoMeta, null, 2) + '\n', 'utf8');
+    setWorkspaceRoot(dest);
+
+    return {
+      ok: true,
+      workspace: dest,
+      project: await detectProjectMeta(dest),
+      openFiles,
+      activeFile,
+    };
+  }
+
+  async function selectProject(slug) {
+    await stopAllEcosystemServers();
+    if (!slug || slug === 'default') {
+      await fs.mkdir(defaultWorkspaceRoot, { recursive: true }).catch(() => {});
+      setWorkspaceRoot(defaultWorkspaceRoot);
+      const openFiles = existsSync(path.join(defaultWorkspaceRoot, 'hello.matrix')) ? ['hello.matrix'] : [];
+      return {
+        ok: true,
+        workspace: defaultWorkspaceRoot,
+        project: await detectProjectMeta(defaultWorkspaceRoot),
+        openFiles,
+        activeFile: openFiles[0] || null,
+      };
+    }
+
+    const cleanSlug = sanitizeSlug(slug);
+    const dest = path.join(PROJECTS_ROOT, cleanSlug);
+    assertInsideProjects(dest);
+    if (!existsSync(dest)) {
+      throw new Error(`Project "${cleanSlug}" does not exist.`);
+    }
+    setWorkspaceRoot(dest);
+    const meta = await detectProjectMeta(dest);
+
+    let openFiles = [];
+    if (meta.mode === 'combined') openFiles = ['app/app.mt', 'web/routes/web.mt'];
+    else if (meta.mode === 'web') openFiles = ['routes/web.mt', 'server.mt'];
+    else if (meta.mode === 'mobile' || meta.mode === 'native') openFiles = ['app.mt', 'views/HomeView.mt'];
+    else if (existsSync(path.join(dest, 'main.mt'))) openFiles = ['main.mt'];
+
+    openFiles = openFiles.filter((rel) => existsSync(path.join(dest, rel)));
+    return {
+      ok: true,
+      workspace: dest,
+      project: meta,
+      openFiles,
+      activeFile: openFiles[0] || null,
+    };
+  }
+
+  async function resolveDirs() {
+    const ws = getWorkspaceRoot();
+    const meta = await detectProjectMeta(ws);
+    const appAbs = meta.appDir ? path.resolve(ws, meta.appDir) : ws;
+    const webAbs = meta.webDir ? path.resolve(ws, meta.webDir) : ws;
+    return { ws, meta, appAbs, webAbs };
+  }
+
+  async function runEcosystemAction({ action, target, release = false, subcommand, entityName }) {
+    const { ws, appAbs, webAbs } = await resolveDirs();
+    const appStudioSdk = getAppStudioSdk();
+    const studioMt = path.join(appStudioSdk, 'studio.mt');
+    const env = buildSpid3rEnv(ws);
+
+    if (action === 'studio-check') {
+      const r = await runSpid3rBuffered(['run', studioMt, 'check', appAbs, '--arch'], {
+        cwd: appStudioSdk,
+        env,
+        timeout: 120000,
+      });
+      return { ok: r.code === 0, ...r };
+    }
+
+    if (action === 'studio-build') {
+      const validTargets = new Set(['web', 'desktop', 'android', 'ios']);
+      if (!validTargets.has(target)) throw new Error(`Invalid AppStudio target: ${target}`);
+      const args = ['run', studioMt, 'build', appAbs, '--target', target];
+      if (release) args.push('--release');
+      const r = await runSpid3rBuffered(args, { cwd: appStudioSdk, env, timeout: 180000 });
+      return { ok: r.code === 0, ...r };
+    }
+
+    if (action === 'studio-run-desktop' || action === 'studio-gui') {
+      const { bin } = resolveSpid3rBin();
+      if (!bin) throw new Error('spid3r executable not found.');
+      const args = action === 'studio-gui' ? ['run', studioMt, 'gui', appAbs] : ['run', studioMt, 'run', appAbs];
+      const child = spawn(bin, args, {
+        cwd: appStudioSdk,
+        env: { ...process.env, NO_COLOR: '1', ...env },
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      child.unref();
+      return {
+        ok: true,
+        code: 0,
+        launched: true,
+        stdout: `Launched ${action === 'studio-gui' ? 'AppStudio Control Panel' : 'Native Desktop App'} for ${appAbs}`,
+        stderr: '',
+      };
+    }
+
+    if (action === 'studio-doctor') {
+      const r = await runSpid3rBuffered(['run', studioMt, 'doctor'], { cwd: appStudioSdk, env, timeout: 60000 });
+      return { ok: r.code === 0, ...r };
+    }
+
+    if (action === 'magic-cmd') {
+      const allowed = new Set([
+        'route:list',
+        'migrate',
+        'migrate:status',
+        'db:seed',
+        'doctor',
+        'config:check',
+        'lint',
+        'test',
+        'key:generate',
+        'build',
+      ]);
+      if (!allowed.has(subcommand)) throw new Error(`Unsupported magic command: ${subcommand}`);
+      const args = ['run', 'magic', subcommand];
+      if (subcommand === 'build' && release) args.push('--release');
+      const r = await runSpid3rBuffered(args, { cwd: webAbs, env, timeout: 120000 });
+      return { ok: r.code === 0, ...r };
+    }
+
+    if (action === 'magic-make') {
+      const allowed = new Set([
+        'make:controller',
+        'make:model',
+        'make:middleware',
+        'make:migration',
+        'make:service',
+        'make:test',
+        'make:provider',
+        'make:resource',
+      ]);
+      if (!allowed.has(subcommand)) throw new Error(`Unsupported generator: ${subcommand}`);
+      const cleanName = String(entityName || '').trim();
+      if (!/^[A-Za-z][A-Za-z0-9_]{0,48}$/.test(cleanName)) {
+        throw new Error('Entity name must start with a letter and contain only letters, digits, or underscores.');
+      }
+      const args = ['run', 'magic', subcommand, cleanName];
+      if (subcommand === 'make:model') args.push('-m');
+      const r = await runSpid3rBuffered(args, { cwd: webAbs, env, timeout: 60000 });
+      return { ok: r.code === 0, ...r };
+    }
+
+    if (action === 'magic-task-demo') {
+      const r = await runSpid3rBuffered(['run', 'examples/task-api/main.mt'], {
+        cwd: webAbs,
+        env,
+        timeout: 60000,
+      });
+      return { ok: r.code === 0, ...r };
+    }
+
+    throw new Error(`Unknown ecosystem action: ${action}`);
+  }
+
+  async function findFreePort(startPort) {
+    for (let port = startPort; port < startPort + 40; port += 1) {
+      const free = await new Promise((resolve) => {
+        const srv = net.createServer();
+        srv.once('error', () => resolve(false));
+        srv.listen(port, '127.0.0.1', () => {
+          srv.close(() => resolve(true));
+        });
+      });
+      if (free) return port;
+    }
+    throw new Error(`No free port found starting at ${startPort}`);
+  }
+
+  const MIME = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'application/javascript; charset=utf-8',
+    '.mjs': 'application/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.json': 'application/json; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.png': 'image/png',
+    '.wasm': 'application/wasm',
+    '.ico': 'image/x-icon',
+  };
+
+  async function stopEcosystemServer(target) {
+    const entry = servers[target];
+    if (!entry) return { ok: true, stopped: true };
+    servers[target] = null;
+    if (entry.child) {
+      try {
+        entry.child.kill();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (entry.httpServer) {
+      await new Promise((r) => entry.httpServer.close(() => r()));
+    }
+    return { ok: true, stopped: true };
+  }
+
+  async function stopAllEcosystemServers() {
+    await stopEcosystemServer('web');
+    await stopEcosystemServer('mobile-preview');
+  }
+
+  async function startEcosystemServer({ target, port: wantedPort }) {
+    if (target !== 'web' && target !== 'mobile-preview') {
+      throw new Error(`Unknown server target: ${target}`);
+    }
+    await stopEcosystemServer(target);
+    const { ws, appAbs, webAbs } = await resolveDirs();
+    const env = buildSpid3rEnv(ws);
+    const { bin } = resolveSpid3rBin();
+    if (!bin) throw new Error('spid3r executable not found.');
+
+    if (target === 'web') {
+      if (!existsSync(path.join(webAbs, 'server.mt'))) {
+        throw new Error('No Spid3rWeb server.mt found in the active project.');
+      }
+      const port = await findFreePort(Number(wantedPort) || 8000);
+      const logs = [];
+      const child = spawn(bin, ['run', 'server.mt', '--host', '127.0.0.1', '--port', String(port)], {
+        cwd: webAbs,
+        windowsHide: true,
+        env: { ...process.env, NO_COLOR: '1', ...env },
+      });
+      child.stdout.on('data', (d) => logs.push(d.toString()));
+      child.stderr.on('data', (d) => logs.push(d.toString()));
+      let exited = false;
+      child.on('exit', () => {
+        exited = true;
+        if (servers.web?.child === child) servers.web = null;
+      });
+      servers.web = { child, port, url: `http://127.0.0.1:${port}`, logs };
+
+      const deadline = Date.now() + 14000;
+      let ready = false;
+      while (Date.now() < deadline && !exited) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(800) });
+          if (res.ok) {
+            ready = true;
+            break;
+          }
+        } catch {
+          /* binding */
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      if (!ready) {
+        await stopEcosystemServer('web');
+        throw new Error(`Spid3rWeb server failed to start:\n${logs.join('').slice(-600)}`);
+      }
+      return { ok: true, running: true, target: 'web', port, url: `http://127.0.0.1:${port}`, logs: logs.join('') };
+    }
+
+    // mobile-preview: build web PWA target via AppStudio then serve build/web
+    const appStudioSdk = getAppStudioSdk();
+    const studioMt = path.join(appStudioSdk, 'studio.mt');
+    const buildRes = await runSpid3rBuffered(['run', studioMt, 'build', appAbs, '--target', 'web'], {
+      cwd: appStudioSdk,
+      env,
+      timeout: 120000,
+    });
+    const distDir = path.join(appAbs, 'build', 'web');
+    if (buildRes.code !== 0 || !existsSync(path.join(distDir, 'index.html'))) {
+      throw new Error(`Mobile/Web preview build failed:\n${(buildRes.stderr || buildRes.stdout).slice(-600)}`);
+    }
+
+    const port = await findFreePort(Number(wantedPort) || 8090);
+    const realDist = realpathNearest(distDir);
+    const httpServer = http.createServer(async (req, res) => {
+      try {
+        const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
+        const rel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
+        const abs = realpathNearest(path.resolve(realDist, rel));
+        const checkRel = path.relative(realDist, abs);
+        if (checkRel.startsWith('..') || path.isAbsolute(checkRel)) {
+          res.writeHead(403).end('Forbidden');
+          return;
+        }
+        const targetFile = existsSync(abs) && (await fs.stat(abs)).isFile() ? abs : path.join(realDist, 'index.html');
+        const ext = path.extname(targetFile).toLowerCase();
+        const data = await fs.readFile(targetFile);
+        res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
+        res.end(data);
+      } catch {
+        res.writeHead(404).end('Not found');
+      }
+    });
+
+    await new Promise((resolve, reject) => {
+      httpServer.once('error', reject);
+      httpServer.listen(port, '127.0.0.1', resolve);
+    });
+    const url = `http://127.0.0.1:${port}`;
+    servers['mobile-preview'] = { httpServer, port, url };
+    return {
+      ok: true,
+      running: true,
+      target: 'mobile-preview',
+      port,
+      url,
+      logs: buildRes.stdout || 'Preview server started.',
+    };
+  }
+
+  function getServerStatuses() {
+    return {
+      web: servers.web ? { running: true, port: servers.web.port, url: servers.web.url } : { running: false },
+      mobilePreview: servers['mobile-preview']
+        ? { running: true, port: servers['mobile-preview'].port, url: servers['mobile-preview'].url }
+        : { running: false },
+    };
+  }
+
+  async function getStatus() {
+    const sdkState = sdkManager.getSdkState();
+    return {
+      ok: true,
+      active: await detectProjectMeta(getWorkspaceRoot()),
+      projects: await listProjects(),
+      servers: getServerStatuses(),
+      sdk: {
+        appStudioAvailable: Boolean(sdkState.sdks.appstudio?.available),
+        spid3rWebAvailable: Boolean(sdkState.sdks.spid3r_web?.available),
+        state: sdkState,
+      },
+    };
+  }
+
+  async function upgradeActiveProjectSdk() {
+    const ws = getWorkspaceRoot();
+    const meta = await detectProjectMeta(ws);
+    return sdkManager.upgradeProjectSdk({ projectDir: ws, meta });
+  }
+
+  return {
+    getWorkspaceRoot,
+    setWorkspaceRoot,
+    buildSpid3rEnv,
+    getStatus,
+    scaffoldProject,
+    selectProject,
+    runEcosystemAction,
+    startEcosystemServer,
+    stopEcosystemServer,
+    stopAllEcosystemServers,
+    getServerStatuses,
+    getSdkStatus: () => sdkManager.getSdkState(),
+    checkSdkUpdates: (opts) => sdkManager.checkForUpdates(opts),
+    installSdkUpdate: (opts) => sdkManager.installUpdate(opts),
+    uploadSdkArchive: (opts) => sdkManager.installUploadedArchive(opts),
+    linkSdk: (opts) => sdkManager.linkSdk(opts),
+    switchSdkVersion: (opts) => sdkManager.switchSdkVersion(opts),
+    deleteSdk: (opts) => sdkManager.deleteSdk(opts),
+    rollbackSdk: (opts) => sdkManager.rollbackSdk(opts),
+    setSdkChannel: (channel) => sdkManager.setChannel(channel),
+    upgradeActiveProjectSdk,
+    getStorageStatus: () => storageManager.getStorageOverview(),
+    relocateStorage: (opts) => storageManager.relocateStorage(opts),
+    resetStorageInsideIde: (opts) => storageManager.resetToInsideIde(opts),
+    migrateLegacyModels: (opts) => storageManager.migrateLegacyModels(opts),
+    purgeAllIdeData: (opts) => storageManager.purgeAllIdeData(opts),
+  };
+}

@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https:; connect-src 'self' https: http://127.0.0.1:*; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http://127.0.0.1:*; media-src 'self' data: blob: https: http://127.0.0.1:*; frame-src 'self' data: blob: http://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self';">
+<title>AppStudio</title>
+<style>
+html,body{margin:0;padding:0;height:100%;background:#ffffff;}
+#studio-splash{position:fixed;inset:0;z-index:20000;background:radial-gradient(circle at 50% 42%,#EFF6FF 0%,#FFFFFF 68%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;opacity:1;transition:opacity 320ms ease;}
+#studio-splash.hide{opacity:0;pointer-events:none;}
+#studio-splash-icon{width:92px;height:92px;border-radius:26px;background:linear-gradient(145deg,#38BDF8 0%,#007AFF 100%);box-shadow:0 18px 42px rgba(0,122,255,0.28);display:flex;align-items:center;justify-content:center;}
+#studio-splash-title{font:700 24px/1.2 -apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,sans-serif;letter-spacing:-0.4px;color:#1C1C1E;}
+</style>
+</head>
+<body>
+<div id="studio-splash" aria-hidden="true">
+  <div id="studio-splash-icon">
+    <svg width="48" height="48" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1c.7 0 1.35.33 1.77.88l.96 1.24c.28.36.71.58 1.17.58H18.5A2.5 2.5 0 0 1 21 9.2v8.3a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z" fill="#FFFFFF"/>
+    </svg>
+  </div>
+  <div id="studio-splash-title">FMSP</div>
+</div>
+<div id="spid3r-root"></div>
+<script>
+(function(){
+  var el = document.getElementById('studio-splash');
+  var titleEl = document.getElementById('studio-splash-title');
+  var start = Date.now();
+  var done = false;
+  function syncTitle(){
+    if (titleEl && document.title && document.title !== 'AppStudio') {
+      titleEl.textContent = document.title;
+    }
+  }
+  function hide(){
+    if (done || !el) return;
+    done = true;
+    el.classList.add('hide');
+    setTimeout(function(){ if (el && el.parentNode) el.parentNode.removeChild(el); }, 340);
+  }
+  function scheduleHide(){
+    syncTitle();
+    var remain = Math.max(0, 2000 - (Date.now() - start));
+    setTimeout(hide, remain);
+  }
+  var root = document.getElementById('spid3r-root');
+  if (root && typeof MutationObserver !== 'undefined') {
+    var mo = new MutationObserver(function(){
+      if (root.childNodes.length > 0) {
+        mo.disconnect();
+        scheduleHide();
+      }
+    });
+    mo.observe(root, { childList: true });
+  }
+  setTimeout(scheduleHide, 2000);
+})();
+</script>
+</body>
+</html>

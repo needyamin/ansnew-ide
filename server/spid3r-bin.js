@@ -10,11 +10,16 @@ import { spawn, execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { getActiveToolchainDir } from './storage-manager.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROJECT_ROOT = path.resolve(__dirname, '..');
 const EXE = process.platform === 'win32' ? 'spid3r.exe' : 'spid3r';
 
 function exists(p) {
   try {
+    if (!fs.statSync(p).isFile()) return false;
     fs.accessSync(p, fs.constants.X_OK);
     return true;
   } catch {
@@ -52,6 +57,23 @@ function candidatePaths() {
 
 let cached = null;
 
+function readIdeManagedToolchain() {
+  try {
+    const stateFile = path.join(getActiveToolchainDir(PROJECT_ROOT), 'state.json');
+    const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    const active = parsed?.active;
+    if (active?.binPath && exists(active.binPath)) {
+      return {
+        bin: path.resolve(active.binPath),
+        source: active.source || 'ide-managed',
+      };
+    }
+  } catch {
+    /* ignore missing or unreadable toolchain state */
+  }
+  return null;
+}
+
 export function resolveSpid3rBin() {
   if (cached) return cached;
 
@@ -59,11 +81,25 @@ export function resolveSpid3rBin() {
     cached = { bin: process.env.SPID3R_BIN, source: 'SPID3R_BIN' };
     return cached;
   }
+
+  const managed = readIdeManagedToolchain();
+  if (managed) {
+    cached = managed;
+    return cached;
+  }
+
+  const bundled = path.join(PROJECT_ROOT, 'vendor', 'spid3r', EXE);
+  if (exists(bundled)) {
+    cached = { bin: bundled, source: 'bundled' };
+    return cached;
+  }
+
   const onPath = whichSync(EXE);
   if (onPath) {
     cached = { bin: onPath, source: 'PATH' };
     return cached;
   }
+
   for (const c of candidatePaths()) {
     if (exists(c)) {
       cached = { bin: c, source: 'known-location' };
@@ -111,6 +147,13 @@ function resolveVersionOnce() {
   return versionPromise;
 }
 
+/** Clears cached binary & version resolution so a newly installed/linked toolchain takes effect live. */
+export function resetSpid3rBinCache() {
+  cached = null;
+  versionCache = undefined;
+  versionPromise = null;
+}
+
 /** Resolves the toolchain version (deduped across every caller). */
 export function spid3rVersion() {
   return resolveVersionOnce();
@@ -130,7 +173,7 @@ export function spid3rVersionCached() {
  * Runs spid3r with the given args, streaming stdout/stderr to callbacks.
  * Returns a handle so the caller can kill a long-running process.
  */
-export function runSpid3r(args, { cwd, onStdout, onStderr, onExit } = {}) {
+export function runSpid3r(args, { cwd, env, onStdout, onStderr, onExit } = {}) {
   const { bin } = resolveSpid3rBin();
   if (!bin) {
     onStderr?.('spid3r executable not found. Set SPID3R_BIN or install the toolchain.');
@@ -141,7 +184,7 @@ export function runSpid3r(args, { cwd, onStdout, onStderr, onExit } = {}) {
   const child = spawn(bin, args, {
     cwd: cwd || process.cwd(),
     windowsHide: true,
-    env: { ...process.env, NO_COLOR: '1' },
+    env: { ...process.env, NO_COLOR: '1', ...(env || {}) },
   });
 
   child.stdout.on('data', (d) => onStdout?.(d.toString()));
@@ -164,7 +207,7 @@ export function runSpid3r(args, { cwd, onStdout, onStderr, onExit } = {}) {
 }
 
 /** Buffered variant for short-lived commands. */
-export function runSpid3rBuffered(args, { cwd, timeout = 60000 } = {}) {
+export function runSpid3rBuffered(args, { cwd, env, timeout = 60000 } = {}) {
   const { bin } = resolveSpid3rBin();
   if (!bin) {
     return Promise.resolve({ code: -1, stdout: '', stderr: 'spid3r executable not found.' });
@@ -173,7 +216,13 @@ export function runSpid3rBuffered(args, { cwd, timeout = 60000 } = {}) {
     execFile(
       bin,
       args,
-      { cwd: cwd || process.cwd(), timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true, env: { ...process.env, NO_COLOR: '1' } },
+      {
+        cwd: cwd || process.cwd(),
+        timeout,
+        maxBuffer: 32 * 1024 * 1024,
+        windowsHide: true,
+        env: { ...process.env, NO_COLOR: '1', ...(env || {}) },
+      },
       (err, stdout, stderr) => {
         resolve({
           code: err && typeof err.code === 'number' ? err.code : err ? 1 : 0,

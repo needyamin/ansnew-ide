@@ -8,6 +8,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': { target: 'http://127.0.0.1:5178', changeOrigin: true },
+      '/eco-preview': { target: 'http://127.0.0.1:5178', changeOrigin: true },
       '/lsp': { target: 'ws://127.0.0.1:5178', ws: true },
       '/dap': { target: 'ws://127.0.0.1:5178', ws: true },
       '/exec': { target: 'ws://127.0.0.1:5178', ws: true },

@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "ideVersion": "0.1.0",
+  "indexUrl": "https://raw.githubusercontent.com/needyamin/ansnew-ide/main/ecosystem-index.json",
+  "sdks": {
+    "appstudio": {
+      "name": "AppStudio",
+      "repo": "needyamin/spid3r-studio",
+      "version": "1.5.0",
+      "commit": "2155b976eecb095daf8ffec4e26660904c041f01",
+      "entry": "studio.mt",
+      "bundledPath": "vendor/ecosystem/appstudio"
+    },
+    "spid3r_web": {
+      "name": "Spid3rWeb",
+      "repo": "needyamin/spid3r_web",
+      "version": "2.0.0",
+      "commit": "969d1f05e86090143d27ba52980dcd5bea3b13ab",
+      "entry": "server.mt",
+      "bundledPath": "vendor/ecosystem/spid3r_web"
+    }
+  }
+}

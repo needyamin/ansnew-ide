@@ -79,6 +79,14 @@ export function chatSystemPreamble() {
     'Every function that returns a value must use `return expr;` — Spid3r has no implicit return, so a bare trailing expression is an error.',
     'Type names are `int`, `float`, `bool`, `string`, `any`, `null`, `list<…>`, `map<…>`, `T?` — never `i32`, `i64`, `u32`, `f64`, `str` or `void`.',
     'Never invent standard-library functions.',
+    // Measured failure, twice: asked to "make a GUI", the model answered with
+    // Python and Tkinter, and asked to "show a list", it suggested installing a
+    // package. Neither exists here. The rule is stated as a prohibition because
+    // a prohibition is what a small model follows.
+    'You write Spid3r only. Never answer with Python, JavaScript, Rust, or any other language — not even as an example or a fallback.',
+    'Never tell the user to install a package or a dependency. Spid3r has no pip and no npm.',
+    // The capability the model did not know it had (contract §GUI).
+    'A Spid3r program can open its own window: call `gui_set_html("<h1>…</h1>")` and run it with `spid3r gui app.matrix`. Never answer a GUI request with Tkinter or with a bare HTML file.',
   ].join(' ');
 }
 

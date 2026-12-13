@@ -1,0 +1,17 @@
+// magic
+// Spid3rWeb Magic Command-Line Tool
+
+import "framework/Console/ConsoleKernel";
+import "bootstrap/app";
+import "database/seeders/DatabaseSeeder";
+
+fn main() {
+    let app = create_application();
+    let kernel = new ConsoleKernel(app);
+
+    kernel.register_seeder(fn() {
+        run_database_seeder();
+    });
+
+    return kernel.handle(args());
+}

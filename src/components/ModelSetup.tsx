@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiClient, type AiModelInfo, type DownloadProgress } from '../lib/ai';
+import type { StorageHubTab } from './StorageHubModal';
 
 /**
  * First-run model manager — plan.md §14 Phase 8 ("model manager in the
@@ -25,6 +26,7 @@ interface Props {
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
   /** Opens the custom-endpoint manager. Kept separate on purpose — see below. */
   onOpenProviders: () => void;
+  onOpenStorageHub?: (tab?: StorageHubTab) => void;
 }
 
 const mb = (n?: number) => (n ? `${(n / 1e6).toFixed(0)} MB` : '—');
@@ -51,7 +53,7 @@ function licenceNote(model: AiModelInfo): { short: string; detail: string; gated
   return { short: model.license || 'unknown', detail: 'Check the licence before redistributing.', gated: true };
 }
 
-export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders }: Props) {
+export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders, onOpenStorageHub }: Props) {
   const [models, setModels] = useState<AiModelInfo[]>([]);
   const [dir, setDir] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -337,6 +339,18 @@ export function ModelSetup({ ai, autoStartId, onClose, onToast, onOpenProviders 
           <span className="modal__path" title={dir}>
             {dir ? `weights: ${dir}` : 'weights directory unknown'}
           </span>
+          {onOpenStorageHub && (
+            <button
+              className="linkbtn"
+              style={{ flexShrink: 0 }}
+              onClick={() => {
+                onClose();
+                onOpenStorageHub('storage');
+              }}
+            >
+              Relocate / Manage Storage…
+            </button>
+          )}
         </div>
       </div>
     </div>

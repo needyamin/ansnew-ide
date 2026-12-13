@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 200" width="640" height="200" role="img" aria-label="SPID3R App Studio Logo">
+  <defs>
+    
+    <linearGradient id="spiderGrad" gradientUnits="userSpaceOnUse" x1="20" y1="35" x2="175" y2="175">
+      <stop offset="0%" stop-color="#00F2FF" />
+      <stop offset="50%" stop-color="#00AEFF" />
+      <stop offset="100%" stop-color="#0066FF" />
+    </linearGradient>
+
+    
+    <linearGradient id="badgeBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0A1324" />
+      <stop offset="100%" stop-color="#0F1F3A" />
+    </linearGradient>
+
+    
+    <linearGradient id="badgeBorder" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#00F2FF" stop-opacity="0.9" />
+      <stop offset="55%" stop-color="#0095FF" stop-opacity="0.55" />
+      <stop offset="100%" stop-color="#0066FF" stop-opacity="0.9" />
+    </linearGradient>
+
+    
+    <radialGradient id="iconGlow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#00C8FF" stop-opacity="0.22" />
+      <stop offset="100%" stop-color="#0066FF" stop-opacity="0" />
+    </radialGradient>
+
+    
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="25%">
+      <stop offset="0%" stop-color="#00DCFF" />
+      <stop offset="50%" stop-color="#009CFF" />
+      <stop offset="100%" stop-color="#0062FF" />
+    </linearGradient>
+  </defs>
+
+  
+  <g id="studio-icon">
+    
+    <rect x="16" y="16" width="168" height="168" rx="40" fill="url(#badgeBg)" stroke="url(#badgeBorder)" stroke-width="2.5" />
+
+    
+    <circle cx="100" cy="100" r="64" fill="url(#iconGlow)" />
+
+    
+    <g stroke="#00D9FF" stroke-opacity="0.22" stroke-width="1.5" stroke-linecap="round" fill="none">
+      <path d="M 38 48 L 38 40 Q 38 38 40 38 L 48 38" />
+      <path d="M 152 38 L 160 38 Q 162 38 162 40 L 162 48" />
+      <path d="M 38 152 L 38 160 Q 38 162 40 162 L 48 162" />
+      <path d="M 152 162 L 160 162 Q 162 162 162 160 L 162 152" />
+    </g>
+
+    
+    <g id="spider-mark" transform="translate(26, 22.3) scale(0.74)">
+      
+      <g fill="none" stroke="url(#spiderGrad)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M 96 68 L 93.5 59 L 97 55.5" />
+        <path d="M 104 68 L 106.5 59 L 103 55.5" />
+      </g>
+
+      
+      <path d="M 100 68 L 109 78 L 106.5 95 L 93.5 95 L 91 78 Z" fill="url(#spiderGrad)" />
+
+      
+      <ellipse cx="100" cy="133" rx="20.5" ry="33.5" fill="url(#spiderGrad)" />
+
+      
+      <g fill="none" stroke="url(#spiderGrad)" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round">
+        
+        <path d="M 89 77 L 66 45 L 37 39 L 29 60" />
+        <path d="M 111 77 L 134 45 L 163 39 L 171 60" />
+
+        
+        <path d="M 87 84 L 54 66 L 25 74 L 17 98" />
+        <path d="M 113 84 L 146 66 L 175 74 L 183 98" />
+
+        
+        <path d="M 87 93 L 55 105 L 29 121 L 23 148" />
+        <path d="M 113 93 L 145 105 L 171 121 L 177 148" />
+
+        
+        <path d="M 89 101 L 66 129 L 51 155 L 41 172" />
+        <path d="M 111 101 L 134 129 L 149 155 L 159 172" />
+      </g>
+    </g>
+  </g>
+
+  
+  <g id="studio-wordmark">
+    
+    <text x="216" y="106" fill="url(#textGrad)" font-family="&#39;Space Grotesk&#39;, &#39;Montserrat&#39;, system-ui, -apple-system, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="68" font-weight="800" letter-spacing="6">SPID3R</text>
+
+    
+    <rect x="220" y="130" width="44" height="3.5" rx="1.75" fill="url(#textGrad)" />
+
+    
+    <text x="280" y="139" fill="#4C7FA8" font-family="&#39;Space Grotesk&#39;, &#39;Inter&#39;, system-ui, -apple-system, &#39;Segoe UI&#39;, Roboto, Helvetica, Arial, sans-serif" font-size="20" font-weight="600" letter-spacing="9">APP STUDIO</text>
+  </g>
+</svg>

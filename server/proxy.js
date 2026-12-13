@@ -58,9 +58,9 @@ export function encodeFrame(value) {
 
 /**
  * @param {import('ws').WebSocket} ws
- * @param {{ bin: string, args: string[], cwd?: string, label: string }} options
+ * @param {{ bin: string, args: string[], cwd?: string, env?: Record<string, string>, label: string }} options
  */
-export function attachJsonRpcProxy(ws, { bin, args, cwd, label }) {
+export function attachJsonRpcProxy(ws, { bin, args, cwd, env, label }) {
   if (!bin) {
     safeSend(ws, {
       jsonrpc: '2.0',
@@ -76,7 +76,7 @@ export function attachJsonRpcProxy(ws, { bin, args, cwd, label }) {
     child = spawn(bin, args, {
       cwd: cwd || process.cwd(),
       windowsHide: true,
-      env: { ...process.env, NO_COLOR: '1' },
+      env: { ...process.env, NO_COLOR: '1', ...(env || {}) },
     });
   } catch (err) {    safeSend(ws, {
       jsonrpc: '2.0',

@@ -1,0 +1,72 @@
+// gui/main.mt
+// Native desktop entry for AppStudio Control Center.
+
+import "app" as app;
+
+fn studio_title(t: string) {
+    gui_title(t);
+}
+
+fn studio_html(h: string) {
+    gui_set_html(h);
+}
+
+fn studio_eval(js: string) {
+    gui_eval(js);
+}
+
+fn studio_on(n: string, cb) {
+    gui_on(n, cb);
+}
+
+fn studio_emit(n: string, p: string) {
+    gui_emit(n, p);
+}
+
+fn studio_win_size(w: int, h: int) {
+    gui_size(w, h);
+}
+
+fn studio_win_min_size(w: int, h: int) {
+    gui_min_size(w, h);
+}
+
+fn studio_win_theme(mode: string) {
+    gui_theme(mode);
+}
+
+fn studio_win_bg(hex: string) {
+    gui_bg_color(hex);
+}
+
+fn studio_win_icon(path: string) {
+    gui_icon(path);
+}
+
+fn studio_win_devtools(enabled: bool) {
+    gui_devtools(enabled);
+}
+
+fn studio_win_close() {
+    gui_close();
+}
+
+fn studio_win_cancel_close() {
+    gui_cancel_close();
+}
+
+fn main() -> int {
+    return app.studio_app()
+    .bridge(studio_title, studio_html, studio_eval, studio_on, studio_emit)
+    .window_bridge({
+        "size": studio_win_size,
+        "min_size": studio_win_min_size,
+        "theme": studio_win_theme,
+        "bg_color": studio_win_bg,
+        "icon": studio_win_icon,
+        "devtools": studio_win_devtools,
+        "close": studio_win_close,
+        "cancel_close": studio_win_cancel_close,
+    })
+    .run();
+}

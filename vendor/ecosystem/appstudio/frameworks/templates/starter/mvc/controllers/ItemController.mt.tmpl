@@ -1,0 +1,62 @@
+// controllers/ItemController.mt — {{APP_NAME}}
+// Thin UI event handlers delegating all mutations to ItemService.
+
+import "vendor/studio/Errors" as errors;
+import "vendor/studio/State" as state;
+
+let active_svc = null;
+
+public fn bind(svc) {
+    active_svc = svc;
+}
+
+public fn sync_state() {
+    if active_svc == null {
+        return;
+    }
+    state.set("items", active_svc.list_items());
+}
+
+public fn on_boot() {
+    if active_svc == null {
+        return;
+    }
+    active_svc.seed_if_empty();
+    sync_state();
+}
+
+public fn on_add(_ev) {
+    if active_svc == null {
+        return;
+    }
+    let draft = string(state.get_or("draft", ""));
+    let res = active_svc.add_item(draft);
+    if errors.is_ok_result(res) {
+        state.set("draft", "");
+        state.drop("form_error");
+        sync_state();
+    } else {
+        let err = res["error"];
+        state.set("form_error", err.message);
+    }
+}
+
+public fn on_toggle(ev) {
+    if active_svc == null {
+        return;
+    }
+    let id = if ev.has("arg") { string(ev["arg"]) } else { "" };
+    if id != "" and active_svc.toggle_item(id) {
+        sync_state();
+    }
+}
+
+public fn on_delete(ev) {
+    if active_svc == null {
+        return;
+    }
+    let id = if ev.has("arg") { string(ev["arg"]) } else { "" };
+    if id != "" and active_svc.remove_item(id) {
+        sync_state();
+    }
+}

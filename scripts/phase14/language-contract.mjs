@@ -81,6 +81,16 @@ const CASES = [
   { name: 'channel send/recv', expect: 'ok', src: 'fn main() {\n    let ch = channel();\n    ch.send(1);\n    println(ch.recv());\n    return 0;\n}\n' },
   { name: 'spawn + await inside async fn', expect: 'ok', src: 'async fn work() { return 41; }\nasync fn main() {\n    let t = spawn work;\n    println(await t);\n    return 0;\n}\n' },
 
+  // ---- gui
+  // Added after a measured failure: asked for "a GUI showing 5 district names",
+  // the model answered with Python and Tkinter, because nothing in the prompt
+  // said Spid3r has a window of its own. Each call below is verified to compile.
+  { name: 'gui_set_html fills the window', expect: 'ok', src: 'fn main() -> int {\n    gui_set_html("<h1>hi</h1>");\n    return 0;\n}\n' },
+  { name: 'gui_title + gui_size', expect: 'ok', src: 'fn main() -> int {\n    gui_title("Districts");\n    gui_size(900, 600);\n    return 0;\n}\n' },
+  { name: 'gui_on takes a handler fn', expect: 'ok', src: 'fn on_msg(p) { println(p); }\nfn main() -> int {\n    gui_on("msg", on_msg);\n    return 0;\n}\n' },
+  { name: 'gui_emit + gui_eval', expect: 'ok', src: 'fn main() -> int {\n    gui_emit("update", "Dhaka");\n    gui_eval("console.log(1)");\n    return 0;\n}\n' },
+  { name: 'gui_close + gui_message_dialog', expect: 'ok', src: 'fn main() -> int {\n    gui_message_dialog("Hi", "Body");\n    gui_close();\n    return 0;\n}\n' },
+
   // ---- NEGATIVE: what the primer forbids
   { name: 'function type in a parameter annotation is rejected', expect: 'fail', src: 'fn apply(f: fn(int) -> int, x: int) -> int { return f(x); }\nfn main() { return 0; }\n' },
   { name: 'unknown decorator is rejected', expect: 'fail', src: '@memo\nfn f(x) { return x; }\nfn main() { println(f(1)); return 0; }\n' },
@@ -197,9 +207,34 @@ for (const c of CASES) {
   }
 }
 
+// The primer must reach the model WHOLE.
+//
+// A silent line-boundary cut has already dropped two sections in this project's
+// history — MODULES first, then STDLIB — and both times every other section
+// looked healthy, the model kept answering, and nothing failed. The cut is the
+// one failure mode that hides itself, so it is asserted rather than trusted.
+{
+  const { languagePrimer } = await import('../../server/ai/grounding.js');
+  const { languageContract } = await import('../../server/ai/language.js');
+  const primer = await languagePrimer();
+  const contract = languageContract();
+  const required = ['SHAPE', 'MODULES', 'CONTROL FLOW', 'CLASSES AND ENUMS', 'CONCURRENCY', 'GUI', 'CANONICAL EXAMPLE', 'STDLIB'];
+  const missing = required.filter((k) => !primer.includes(k));
+  if (primer.length < contract.length || missing.length) {
+    failures.push(
+      `primer is truncated (${primer.length} of ${contract.length} chars)` +
+        (missing.length ? ` — missing: ${missing.join(', ')}` : '') +
+        ' — raise PRIMER_MAX_CHARS in server/ai/grounding.js'
+    );
+  } else {
+    pass += 1;
+    if (verbose) console.log(`PASS  primer is delivered whole (${primer.length} chars)`);
+  }
+}
+
 rmSync(dir, { recursive: true, force: true });
 
-const total = CASES.length + 1;
+const total = CASES.length + 2;
 console.log(`\nlanguage contract: ${pass}/${total} facts hold`);
 if (failures.length) {
   console.log('\nFAILURES');

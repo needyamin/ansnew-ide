@@ -52,7 +52,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, MODELS_DIR } from './models.js';
+import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, getModelsDir } from './models.js';
 import {
   listProviders,
   publicProviders,
@@ -86,7 +86,7 @@ import { getConfig, setConfigOverride } from './config.js';
 import { unifiedDiff } from './diff.js';
 import { applyPatch, duplicatesIntroduced, minimalSpan, trustRegion } from './patch.js';
 import { diagnosticTargets, exportDecl, exportedDecls } from './language.js';
-import { returnTypeFixes, semicolonFixes } from './repairs.js';
+import { returnTypeFixes, semicolonFixes, letTypeFixes } from './repairs.js';
 import { languagePrimer, moduleContext, moduleSources, projectContext, projectIndex } from './grounding.js';
 
 /**
@@ -552,7 +552,14 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
       if (check.ok) break;
       const diagnostic = check.diagnostic;
       if (!diagnostic || String(diagnostic.code) !== 'E1027') break;
-      const fixed = semicolonFixes(current, diagnostic);
+      // Two independent E1027 repairs, each keyed on its own message: a
+      // misplaced `let` annotation (the colon after the value that a model
+      // trained on TypeScript writes) and the missing semicolon. Trying both is
+      // free — each declines any diagnostic it does not recognise — and the
+      // loop re-compiles, so a repair that made things worse is caught here
+      // rather than offered as a card.
+      const byLet = letTypeFixes(current, diagnostic);
+      const fixed = byLet.ok ? byLet : semicolonFixes(current, diagnostic);
       if (!fixed.ok || fixed.text === current) break;
       current = fixed.text;
       applied += 1;
@@ -866,7 +873,27 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
           // context-first layout is the one that survived measurement.
           const runtimeStatus = runtime.status();
           const chatml = runtimeStatus.model?.chatTemplate === 'chatml' || runtimeStatus.backend === 'remote';
-          const system = chatSystemPreamble();
+          /**
+           * The compiler-verified language contract.
+           *
+           * Chat was the ONE inference path that never received it: generate,
+           * refactor, agent, explain and diagnose all pass `languagePrimer()`,
+           * and this case passed only `chatSystemPreamble()` — a short list of
+           * reminders. So "why is this Spid3r wrong?" was answered by a model
+           * that had never been shown the language. It reached for Rust: `i32`
+           * and `str` (E1304), implicit returns (E1027), `match` without the
+           * required parentheses, `fn` members without `public` (E1300), and
+           * stdlib calls that do not exist. No model size fixes that — the 7 B
+           * fails the same way, because the spec was never in the prompt.
+           *
+           * Placement matters. The preamble is byte-stable and leads, and the
+           * primer is byte-stable too, so llama-server's prefix cache still hits
+           * on everything up to the context block. The cost is ~1.2 K prompt
+           * tokens: ~10 ms at the measured 118 t/s prefill, which is noise next
+           * to 12.7 t/s generation.
+           */
+          const primer = await languagePrimer();
+          const system = [chatSystemPreamble(), primer].filter(Boolean).join('\n\n');
           const contextPrefix = context && chatml ? `${context}\n\n` : '';
           const systemWithGrounding = !chatml && context ? `${system}\n\n${context}` : system;
           const withContext = (content) => (contextPrefix ? `${contextPrefix}${content}` : content);
@@ -1226,7 +1253,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin } = {}) {
 
       case 'models': {
         try {
-          send({ type: 'models', models: await listAllModels(), dir: MODELS_DIR, providers: publicProviders() });
+          send({ type: 'models', models: await listAllModels(), dir: getModelsDir(), providers: publicProviders() });
         } catch (err) {
           send({ type: 'error', message: err.message });
         }
@@ -1725,7 +1752,7 @@ export function sanitizeChatMessages(supplied) {
 
 /** Convenience for the REST surface. */
 export async function aiSummary() {
-  return { models: await listAllModels(), dir: MODELS_DIR, hardware: hardwareInfo(), providers: publicProviders() };
+  return { models: await listAllModels(), dir: getModelsDir(), hardware: hardwareInfo(), providers: publicProviders() };
 }
 
 // modelForTask is used indirectly through runtime.ensureStarted; keeping the

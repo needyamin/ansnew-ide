@@ -14,6 +14,7 @@ deliverables/
 # llama.cpp b12977 binaries (65 MB). Fetched separately — see README.
 vendor/llama/
 vendor/colibri/
+vendor/spid3r/
 
 # ------------------------- compiled output (Spid3r toolchain + PoCs)
 *.exe
@@ -31,9 +32,11 @@ vendor/colibri/
 *.part
 models/weights/
 
-# ------------------------------------------- runtime scratch / logs
-shots/*-tmp/
-shots/*.log
+# ------------------------------------------- runtime scratch / logs / shots
+shots/
+*.log
+.env
+.env.local
 workspace/_ai_validate_*
 _ai_validate_*.matrix
 
@@ -52,3 +55,10 @@ _tp.mjs
 # ---------------------------------------------- scratch / test fixtures
 # Throwaway configs and probes (e.g. SPID3R_AI_CONFIG=.tmp/p13-config.json).
 .tmp/
+
+# ---------------------------------------------- generated user projects
+projects/
+.sdk-backup/
+
+# ---------------------------------------------- self-contained IDE data
+.spid3r-data/

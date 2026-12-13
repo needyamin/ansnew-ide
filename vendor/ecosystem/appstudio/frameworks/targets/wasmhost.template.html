@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob: https: appstudio:; connect-src {{APP_CSP_CONNECT_SRC}}; script-src 'self' 'nonce-{{APP_CSP_NONCE}}' 'wasm-unsafe-eval' blob:{{APP_CSP_SCRIPT_EXTRA}}; worker-src 'self' blob:; media-src {{APP_CSP_MEDIA_SRC}}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: appstudio:; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types appstudio;{{APP_CSP_EXTRA}}">
+<title>{{APP_TITLE}}</title>
+{{APP_ICON_TAG}}
+{{APP_PWA_TAGS}}
+<style>
+html,body{margin:0;padding:0;height:100%;background:#ffffff;}
+#studio-splash{position:fixed;inset:0;z-index:20000;background:radial-gradient(circle at 50% 42%,#EFF6FF 0%,#FFFFFF 68%);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;opacity:1;transition:opacity 320ms ease;}
+#studio-splash.hide{opacity:0;pointer-events:none;}
+#studio-splash-icon{width:92px;height:92px;border-radius:26px;background:linear-gradient(145deg,#38BDF8 0%,#007AFF 100%);box-shadow:0 18px 42px rgba(0,122,255,0.28);display:flex;align-items:center;justify-content:center;}
+#studio-splash-title{font:700 24px/1.2 -apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI',Roboto,sans-serif;letter-spacing:-0.4px;color:#1C1C1E;}
+#studio-busy{position:fixed;top:0;left:0;right:0;height:3px;z-index:10000;pointer-events:none;opacity:0;transition:opacity 120ms ease;background:linear-gradient(90deg,transparent,var(--primary,#007AFF),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:studio-busy-slide 1s linear infinite;}
+#studio-busy.on{opacity:1;}
+@keyframes studio-busy-slide{0%{background-position:-40% 0;}100%{background-position:140% 0;}}
+#studio-offline{position:fixed;top:0;left:0;right:0;padding:6px 12px;font:600 12px/1.4 -apple-system,Segoe UI,Roboto,sans-serif;text-align:center;background:#b45309;color:#ffffff;z-index:10001;display:none;}
+#studio-fallback{display:none !important;}
+#studio-boot{position:fixed;inset:auto 0 0 0;padding:10px 14px;font:12px/1.5 ui-monospace,monospace;background:#0b0f17;color:#7dd3fc;white-space:pre-wrap;z-index:20001;display:none;}
+</style>
+</head>
+<body>
+<div id="studio-splash" aria-hidden="true"><div id="studio-splash-icon"><svg width="48" height="48" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h4.1c.7 0 1.35.33 1.77.88l.96 1.24c.28.36.71.58 1.17.58H18.5A2.5 2.5 0 0 1 21 9.2v8.3a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z" fill="#FFFFFF"/></svg></div><div id="studio-splash-title">{{APP_TITLE}}</div></div>
+<div id="spid3r-root"></div>
+<div id="studio-busy" aria-hidden="true"></div>
+<div id="studio-offline" role="status" aria-live="polite">Offline — running from local cache</div>
+<div id="studio-fallback" role="status" aria-live="polite"></div>
+<div id="studio-boot"></div>
+<script src="spid3r.js"{{SPID3R_JS_SRI}}></script>
+<script nonce="{{APP_CSP_NONCE}}">
+// ===== AppStudio wasm host (worker-backed stateless REPL protocol) =====
+// Evaluates app source + driver inside wasmworker.js (with main-thread fallback),
+// passing state/router/storage/theme/caps in and applying atomic @@STUDIO_FRAME@@ updates out.
+(function() {
+  var ttPolicy = null;
+  try {
+    if (typeof window !== 'undefined' && window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+      ttPolicy = window.trustedTypes.createPolicy('appstudio', {
+        createHTML: function(s) { return String(s || ''); },
+        createScriptURL: function(s) { return String(s || ''); }
+      });
+      window.__studioTT = ttPolicy;
+    }
+  } catch (_tte) {}
+  function asTrustedHtml(s) {
+    return (ttPolicy && typeof ttPolicy.createHTML === 'function') ? ttPolicy.createHTML(s) : String(s || '');
+  }
+  function asTrustedScriptUrl(s) {
+    return (ttPolicy && typeof ttPolicy.createScriptURL === 'function') ? ttPolicy.createScriptURL(s) : String(s || '');
+  }
+
+  var splashEl = document.getElementById('studio-splash');
+  var splashStart = Date.now();
+  var splashDone = false;
+  var bootBox = document.getElementById('studio-boot');
+  var busyBar = document.getElementById('studio-busy');
+  var offlineBar = document.getElementById('studio-offline');
+  var fallbackBar = document.getElementById('studio-fallback');
+  var busyTimer = null;
+  function dismissSplashNow() {
+    if (splashDone || !splashEl) { return; }
+    splashDone = true;
+    splashEl.classList.add('hide');
+    setTimeout(function() {
+      if (splashEl && splashEl.parentNode) { splashEl.parentNode.removeChild(splashEl); }
+    }, 340);
+  }
+  function bootLog(s) {
+    if (String(s || '').indexOf('fatal:') === 0) {
+      dismissSplashNow();
+      bootBox.style.display = 'block';
+      bootBox.textContent = s;
+    }
+  }
+  function bootHide() {
+    bootBox.style.display = 'none';
+    if (splashDone || !splashEl) { return; }
+    var remain = Math.max(0, 2000 - (Date.now() - splashStart));
+    setTimeout(dismissSplashNow, remain);
+  }
+  function showBusyDelayed() {
+    clearTimeout(busyTimer);
+    busyTimer = setTimeout(function() {
+      if (busyBar) { busyBar.classList.add('on'); }
+    }, 120);
+  }
+  function hideBusy() {
+    clearTimeout(busyTimer);
+    busyTimer = null;
+    if (busyBar) { busyBar.classList.remove('on'); }
+  }
+  function syncOfflineBanner() {
+    if (!offlineBar || typeof navigator === 'undefined') { return; }
+    offlineBar.style.display = (navigator.onLine === false) ? 'block' : 'none';
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', syncOfflineBanner);
+    window.addEventListener('offline', syncOfflineBanner);
+    syncOfflineBanner();
+  }
+
+  var APP_BUNDLE_ID = {{APP_BUNDLE_ID_JSON}};
+  var APP_THEME_JSON = {{APP_THEME_JSON}};
+  var STORAGE_KEY = 'studio:storage:' + String(APP_BUNDLE_ID || 'default');
+  var THEME_KEY = 'studio:theme:' + String(APP_BUNDLE_ID || 'default');
+
+  function makeSessionNonce() {
+    try {
+      if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+        var buf = new Uint8Array(8);
+        crypto.getRandomValues(buf);
+        var out = '';
+        for (var i = 0; i < buf.length; i++) {
+          out += ('0' + buf[i].toString(16)).slice(-2);
+        }
+        return out;
+      }
+    } catch (_e) {}
+    return Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-6);
+  }
+
+  function readLocalJson(key) {
+    try {
+      if (typeof localStorage === 'undefined') { return null; }
+      var raw = localStorage.getItem(key);
+      if (!raw) { return null; }
+      var parsed = JSON.parse(raw);
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : null;
+    } catch (_e) {
+      return null;
+    }
+  }
+
+  function writeLocalJson(key, val) {
+    try {
+      if (typeof localStorage === 'undefined') { return; }
+      if (val && typeof val === 'object' && !Array.isArray(val)) {
+        localStorage.setItem(key, JSON.stringify(val));
+      } else {
+        localStorage.removeItem(key);
+      }
+    } catch (_e) {}
+  }
+
+  var envelope = {
+    router: null,
+    state: null,
+    storage: readLocalJson(STORAGE_KEY),
+    theme: readLocalJson(THEME_KEY) || APP_THEME_JSON,
+    i18n: null
+  };
+  var cachedLineMap = null;
+  var iosHostBridgeSeq = 0;
+  var iosHostCallbacks = Object.create(null);
+
+  function callIosDurable(action, payload, fireAndForget) {
+    return new Promise(function(resolve) {
+      var h = (typeof window !== 'undefined' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.studioNative);
+      if (!h || typeof h.postMessage !== 'function') { resolve(null); return; }
+      if (fireAndForget) {
+        try {
+          h.postMessage({ id: '', action: action, payload: payload || {} });
+        } catch (_e1) {}
+        resolve(null);
+        return;
+      }
+      var id = 'host_nat_' + (++iosHostBridgeSeq);
+      var settled = false;
+      var finish = function(val) {
+        if (settled) { return; }
+        settled = true;
+        clearTimeout(t);
+        delete iosHostCallbacks[id];
+        resolve(val);
+      };
+      var t = setTimeout(function() { finish(null); }, 1500);
+      iosHostCallbacks[id] = finish;
+      if (!window.__studioHostWrappedCb) {
+        window.__studioHostWrappedCb = true;
+        var origCb = window.__studioNativeCallback;
+        window.__studioNativeCallback = function(reqId, res) {
+          if (iosHostCallbacks[reqId]) {
+            iosHostCallbacks[reqId](res);
+            return;
+          }
+          if (typeof origCb === 'function') { origCb(reqId, res); }
+        };
+      }
+      try {
+        h.postMessage({ id: id, action: action, payload: payload || {} });
+      } catch (_e2) {
+        finish(null);
+      }
+    });
+  }
+
+  function mirrorDurableStorage(val) {
+    if (detectPlatform() !== 'ios') { return; }
+    try {
+      var jsonStr = (val && typeof val === 'object' && !Array.isArray(val)) ? JSON.stringify(val) : '{}';
+      callIosDurable('storage_write', { key: STORAGE_KEY, value: jsonStr }, true);
+    } catch (_e) {}
+  }
+
+  function hydrateDurableIosStorage() {
+    if (detectPlatform() !== 'ios') { return Promise.resolve(); }
+    return callIosDurable('storage_read', { key: STORAGE_KEY }).then(function(res) {
+      if (res && res.ok && typeof res.value === 'string' && res.value.trim() !== '') {
+        try {
+          var parsed = JSON.parse(res.value);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            envelope.storage = parsed;
+            writeLocalJson(STORAGE_KEY, parsed);
+          }
+        } catch (_e) {}
+      }
+    }).catch(function() {});
+  }
+
+  function openStorageIdb() {
+    return new Promise(function(resolve) {
+      if (typeof indexedDB === 'undefined') { resolve(null); return; }
+      try {
+        var req = indexedDB.open('appstudio_storage_v1', 1);
+        req.onupgradeneeded = function() {
+          try { req.result.createObjectStore('kv'); } catch (_e) {}
+        };
+        req.onsuccess = function() { resolve(req.result); };
+        req.onerror = function() { resolve(null); };
+      } catch (_e2) {
+        resolve(null);
+      }
+    });
+  }
+
+  function hydrateWebIndexedDb() {
+    if (detectPlatform() === 'ios' || typeof indexedDB === 'undefined') { return Promise.resolve(); }
+    return openStorageIdb().then(function(db) {
+      if (!db) { return; }
+      return new Promise(function(resolve) {
+        try {
+          var tx = db.transaction('kv', 'readonly');
+          var req = tx.objectStore('kv').get(STORAGE_KEY);
+          req.onsuccess = function() {
+            var val = req.result;
+            if (val && typeof val === 'object' && !Array.isArray(val)) {
+              envelope.storage = val;
+              writeLocalJson(STORAGE_KEY, val);
+            } else if (envelope.storage && typeof envelope.storage === 'object') {
+              mirrorWebIndexedDb(envelope.storage);
+            }
+            resolve();
+          };
+          req.onerror = function() { resolve(); };
+        } catch (_e) { resolve(); }
+      });
+    }).catch(function() {});
+  }
+
+  function mirrorWebIndexedDb(val) {
+    if (detectPlatform() === 'ios' || typeof indexedDB === 'undefined') { return; }
+    openStorageIdb().then(function(db) {
+      if (!db) { return; }
+      try {
+        var tx = db.transaction('kv', 'readwrite');
+        var store = tx.objectStore('kv');
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          store.put(val, STORAGE_KEY);
+        } else {
+          store.delete(STORAGE_KEY);
+        }
+      } catch (_e) {}
+    }).catch(function() {});
+  }
+
+  function resolveSourceLine(flatLine) {
+    if (!flatLine || flatLine <= 0) { return Promise.resolve(''); }
+    var lookup = function(mapArr) {
+      if (!Array.isArray(mapArr)) { return ''; }
+      for (var i = 0; i < mapArr.length; i++) {
+        var m = mapArr[i];
+        if (m && flatLine >= m.start_line && flatLine <= m.end_line) {
+          return String(m.file || m.mod_id || '') + ':' + String(flatLine - m.start_line + 1);
+        }
+      }
+      return '';
+    };
+    if (cachedLineMap !== null) {
+      return Promise.resolve(lookup(cachedLineMap));
+    }
+    if (typeof fetch !== 'function') { return Promise.resolve(''); }
+    return fetch('app.mt.map.json').then(function(r) {
+      if (!r || !r.ok) { cachedLineMap = []; return ''; }
+      return r.json().then(function(arr) {
+        cachedLineMap = Array.isArray(arr) ? arr : [];
+        return lookup(cachedLineMap);
+      });
+    }).catch(function() { cachedLineMap = []; return ''; });
+  }
+  var themeVersion = 0;
+  var storageVersion = 0;
+  var lastStoragePersisted = -1;
+  var lastHtmlHash = '';
+  var sessionNonce = makeSessionNonce();
+  var frameEpoch = 1;
+  var eventQueue = [];
+  var busy = false;
+  var sp = null;
+  var appSrc = '';
+  var worker = null;
+  var workerReady = false;
+  var reqSeq = 0;
+  var workerCallbacks = Object.create(null);
+
+  window.ipc = {
+    postMessage: function(msgStr) {
+      var parsed = null;
+      try { parsed = JSON.parse(msgStr); } catch (_e) { return; }
+      if (!parsed || parsed.event !== 'ui') { return; }
+      var payload = parsed.payload;
+      if (typeof payload === 'string') {
+        try { payload = JSON.parse(payload); } catch (_e2) {}
+      }
+      if (!payload || typeof payload !== 'object') { return; }
+      eventQueue.push(payload);
+      drainQueue();
+    }
+  };
+
+  window.__studioBack = function() {
+    var depth = 1;
+    if (envelope.router && Array.isArray(envelope.router.stacks)) {
+      var idx = (typeof envelope.router.active === 'number') ? envelope.router.active : 0;
+      var st = envelope.router.stacks[idx];
+      depth = Array.isArray(st) ? st.length : 1;
+    }
+    if (depth <= 1) { return false; }
+    eventQueue.push({ sid: '__studio_back__', kind: 'back', value: null, arg: null });
+    drainQueue();
+    return true;
+  };
+
+  function detectPlatform() {
+    try {
+      if (typeof location !== 'undefined') {
+        if (location.protocol === 'appstudio:') { return 'ios'; }
+        if (location.hostname === 'appassets.androidplatform.net') { return 'android'; }
+      }
+    } catch (_e) {}
+    return 'web';
+  }
+
+  function currentCaps() {
+    var dark = false;
+    try {
+      dark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    } catch (_e) {}
+    var plat = detectPlatform();
+    var hasIosNative = !!(typeof window !== 'undefined' && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.studioNative);
+    var hasAndroidNative = !!(typeof window !== 'undefined' && window.StudioAndroid);
+    var hasWebCrypto = !!(typeof crypto !== 'undefined' && crypto.subtle);
+    return {
+      platform: plat,
+      prefers_dark: dark,
+      viewport_width: (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : 0,
+      capabilities: {
+        clipboard: true,
+        open_url: true,
+        haptic: hasIosNative || (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function'),
+        secure_store: hasIosNative || hasAndroidNative || hasWebCrypto,
+        durable_storage: hasIosNative || (typeof indexedDB !== 'undefined') || (typeof localStorage !== 'undefined'),
+        files: true,
+        share: hasIosNative || hasAndroidNative || (typeof navigator !== 'undefined' && typeof navigator.share === 'function'),
+        auth: true,
+        deep_link: true,
+        geolocation: hasIosNative || hasAndroidNative || (typeof navigator !== 'undefined' && !!navigator.geolocation),
+        biometrics: hasIosNative || hasAndroidNative || (typeof window !== 'undefined' && typeof window.PublicKeyCredential === 'function'),
+        camera: hasIosNative || hasAndroidNative || (typeof navigator !== 'undefined' && !!navigator.mediaDevices),
+        notifications: hasIosNative || hasAndroidNative || (typeof window !== 'undefined' && typeof window.Notification === 'function'),
+        contacts: hasIosNative || hasAndroidNative || (typeof navigator !== 'undefined' && !!navigator.contacts),
+        bluetooth: hasIosNative || hasAndroidNative || (typeof navigator !== 'undefined' && !!navigator.bluetooth),
+        background_task: hasIosNative || hasAndroidNative || (typeof navigator !== 'undefined' && !!navigator.serviceWorker)
+      }
+    };
+  }
+
+  function spid3rLiteral(s) {
+    return '"' + String(s)
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/\n/g, '\\n')
+      .replace(/\r/g, '\\r')
+      .replace(/\t/g, '\\t')
+      .replace(/\{/g, '\\{')
+      .replace(/\}/g, '\\}')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029') + '"';
+  }
+
+  function buildEnvelopeJson(evPayload) {
+    return JSON.stringify({
+      event: evPayload,
+      router: envelope.router,
+      state: envelope.state,
+      storage: envelope.storage,
+      storage_version: storageVersion,
+      theme: envelope.theme,
+      theme_version: themeVersion,
+      i18n: envelope.i18n,
+      html_hash: lastHtmlHash,
+      slot_nonce: sessionNonce,
+      frame_epoch: frameEpoch,
+      caps: currentCaps()
+    });
+  }
+
+  function finishEval(res, errMsg) {
+    hideBusy();
+    if (errMsg) {
+      bootLog('studio error: ' + errMsg);
+    } else if (!res || !res.ok) {
+      var r = res || {};
+      var baseMsg = 'app error: ' + (r.error || r.thrown || 'unknown') + (r.line ? (' @' + r.line + ':' + r.col) : '');
+      bootLog(baseMsg);
+      if (r.line) {
+        resolveSourceLine(Number(r.line)).then(function(mapped) {
+          if (mapped) { bootLog(baseMsg + ' (' + mapped + ')'); }
+        });
+      }
+    } else {
+      bootHide();
+      applyProtocol(String(res.stdout || ''));
+    }
+    busy = false;
+    if (eventQueue.length > 0) { setTimeout(drainQueue, 0); }
+  }
+
+  function runInWorker(evJson) {
+    var id = ++reqSeq;
+    workerCallbacks[id] = function(res, errMsg) {
+      finishEval(res, errMsg);
+    };
+    worker.postMessage({ id: id, type: 'eval', evJson: evJson });
+  }
+
+  var mainSessionLoaded = false;
+
+  function runOnMainThread(evJson) {
+    try {
+      if (sp && typeof sp.evalSession === 'function') {
+        if (!mainSessionLoaded) {
+          var cut = appSrc.lastIndexOf('// @@STUDIO_MAIN_START@@');
+          if (cut >= 0) {
+            var initRes = sp.evalSession(appSrc.slice(0, cut), 'vm');
+            if (initRes && initRes.ok) {
+              mainSessionLoaded = true;
+            } else if (typeof sp.resetSession === 'function') {
+              try { sp.resetSession(); } catch (_r) {}
+            }
+          }
+        }
+        if (mainSessionLoaded) {
+          var sres = sp.evalSession('__studio_dispatch(' + spid3rLiteral(evJson) + ');', 'vm');
+          finishEval(sres, null);
+          return;
+        }
+      }
+      var src = appSrc.replace('let STUDIO_EVENT_JSON = "";', function() {
+        return 'let STUDIO_EVENT_JSON = ' + spid3rLiteral(evJson) + ';';
+      });
+      var res = sp.eval(src, 'vm');
+      finishEval(res, null);
+    } catch (e) {
+      finishEval(null, e && e.message ? e.message : String(e));
+    }
+  }
+
+  function drainQueue() {
+    if (busy || eventQueue.length === 0) { return; }
+    if (!workerReady && !sp) { return; }
+    busy = true;
+    showBusyDelayed();
+    var evPayload = eventQueue.shift();
+    var evJson = buildEnvelopeJson(evPayload);
+    if (worker && workerReady) {
+      runInWorker(evJson);
+    } else {
+      runOnMainThread(evJson);
+    }
+  }
+
+  function applyProtocol(stdout) {
+    var lines = stdout.split(/\r?\n/);
+    var frame = null;
+    for (var i = 0; i < lines.length - 1; i++) {
+      if (lines[i] === '@@STUDIO_FRAME@@') {
+        try {
+          frame = JSON.parse(lines[i + 1]);
+        } catch (_e) {
+          frame = null;
+        }
+        break;
+      }
+    }
+    if (!frame || typeof frame !== 'object') { return; }
+
+    var themeChanged = false;
+    if (typeof frame.css === 'string' && frame.css !== '') {
+      var el = document.querySelector('style[data-studio]');
+      if (!el) {
+        el = document.createElement('style');
+        el.setAttribute('data-studio', '1');
+        document.head.appendChild(el);
+      }
+      el.textContent = frame.css;
+    }
+    if (typeof frame.theme_version === 'number' && frame.theme_version > 0) {
+      if (frame.theme_version !== themeVersion) { themeChanged = true; }
+      themeVersion = frame.theme_version;
+    }
+    if (typeof frame.html_hash === 'string' && frame.html_hash !== '') {
+      lastHtmlHash = frame.html_hash;
+    }
+    if (typeof frame.slot_nonce === 'string' && frame.slot_nonce !== '') {
+      sessionNonce = frame.slot_nonce;
+    }
+    if (typeof frame.frame_epoch === 'number' && frame.frame_epoch > 0) {
+      frameEpoch = frame.frame_epoch;
+    }
+    if (typeof frame.html === 'string') {
+      var rootEl = document.getElementById('spid3r-root');
+      if (window.__studio && typeof window.__studio.patch === 'function') {
+        window.__studio.patch(frame.html, rootEl);
+      } else if (rootEl) {
+        rootEl.innerHTML = asTrustedHtml(frame.html);
+      }
+    }
+    if (typeof frame.title === 'string' && frame.title !== '') {
+      document.title = frame.title;
+    }
+    envelope.router = (frame.router && typeof frame.router === 'object') ? frame.router : null;
+    envelope.state = (frame.state && typeof frame.state === 'object') ? frame.state : null;
+    envelope.storage = (frame.storage && typeof frame.storage === 'object') ? frame.storage : null;
+    envelope.theme = (frame.theme && typeof frame.theme === 'object') ? frame.theme : null;
+    if (frame.i18n && typeof frame.i18n === 'object') {
+      envelope.i18n = frame.i18n;
+    }
+    var nextSv = (typeof frame.storage_version === 'number') ? frame.storage_version : storageVersion;
+    if (nextSv !== lastStoragePersisted) {
+      writeLocalJson(STORAGE_KEY, envelope.storage);
+      mirrorDurableStorage(envelope.storage);
+      mirrorWebIndexedDb(envelope.storage);
+      lastStoragePersisted = nextSv;
+    }
+    storageVersion = nextSv;
+    if (themeChanged) {
+      writeLocalJson(THEME_KEY, envelope.theme);
+    }
+    if (Array.isArray(frame.effects) && frame.effects.length > 0 && window.__studio && typeof window.__studio.runEffects === 'function') {
+      window.__studio.runEffects(frame.effects);
+    }
+  }
+
+  function fetchText(url) {
+    return fetch(url).then(function(r) {
+      if (!r.ok) { throw new Error('cannot load ' + url); }
+      return r.text();
+    });
+  }
+
+  async function initMainThreadFallback() {
+    if (typeof window !== 'undefined') {
+      window.__studioWorkerFallback = true;
+      if (fallbackBar && (detectPlatform() === 'ios' || window.__studioShowFallbackBanner === true)) {
+        fallbackBar.style.display = 'block';
+      }
+    }
+    if (typeof console !== 'undefined' && console.warn) {
+      console.warn('[AppStudio] Web Worker unavailable — running persistent evalSession on main thread');
+    }
+    bootLog('loading studio wasm runtime…');
+    if (typeof Spid3r === 'undefined') { throw new Error('spid3r.js missing'); }
+    sp = await Spid3r.init('spid3r.wasm');
+    bootLog('starting app…');
+    drainQueue();
+  }
+
+  function startWorker() {
+    return new Promise(function(resolve) {
+      if (typeof Worker !== 'function') { resolve(false); return; }
+      var settled = false;
+      var w = null;
+      function failWorker() {
+        if (w) { try { w.terminate(); } catch (_e) {} }
+        worker = null;
+        workerReady = false;
+        var ids = Object.keys(workerCallbacks);
+        for (var i = 0; i < ids.length; i++) {
+          var fn = workerCallbacks[ids[i]];
+          delete workerCallbacks[ids[i]];
+          if (fn) { fn(null, 'worker terminated'); }
+        }
+        if (!settled) { settled = true; resolve(false); }
+      }
+      try {
+        w = new Worker(asTrustedScriptUrl('wasmworker.js'));
+      } catch (_we) {
+        resolve(false);
+        return;
+      }
+      worker = w;
+      w.onmessage = function(ev) {
+        var msg = (ev && ev.data) ? ev.data : {};
+        if (msg.type === 'ready') {
+          if (msg.ok) {
+            workerReady = true;
+            if (!settled) { settled = true; resolve(true); }
+          } else {
+            failWorker();
+          }
+          return;
+        }
+        if (msg.type === 'result') {
+          var cb = workerCallbacks[msg.id];
+          if (cb) {
+            delete workerCallbacks[msg.id];
+            cb(msg.res, null);
+          }
+        }
+      };
+      w.onerror = function() {
+        var wasReady = workerReady;
+        failWorker();
+        if (wasReady && !sp) {
+          initMainThreadFallback().catch(function(e) { bootLog('fatal: ' + e.message); });
+        }
+      };
+      var initId = ++reqSeq;
+      w.postMessage({ id: initId, type: 'init', src: appSrc });
+    });
+  }
+
+  async function boot() {
+    try {
+      bootLog('loading studio wasm worker…');
+      await hydrateDurableIosStorage();
+      await hydrateWebIndexedDb();
+      appSrc = await fetchText('app.mt');
+      eventQueue.unshift(null);
+      var ok = await startWorker();
+      if (ok) {
+        bootLog('starting app…');
+        drainQueue();
+      } else {
+        await initMainThreadFallback();
+      }
+    } catch (e) {
+      bootLog('fatal: ' + e.message);
+    }
+  }
+
+  if (typeof navigator !== 'undefined' && navigator.serviceWorker && typeof location !== 'undefined') {
+    var swOk = (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1');
+    if (swOk && location.protocol !== 'appstudio:' && location.hostname !== 'appassets.androidplatform.net') {
+      navigator.serviceWorker.addEventListener('controllerchange', syncOfflineBanner);
+      var swUrl = 'sw.js';
+      try { swUrl = asTrustedScriptUrl('sw.js'); } catch (_swUrlErr) {}
+      try {
+        navigator.serviceWorker.register(swUrl).catch(function(err) {
+          if (typeof console !== 'undefined' && console.warn) {
+            console.warn('[AppStudio] service worker registration failed:', err);
+          }
+        });
+      } catch (_swRegErr) {}
+    }
+  }
+
+  boot();
+})();
+
+// ===== client runtime (same code the native bridge injects) =====
+{{CLIENT_JS}}
+</script>
+</body>
+</html>

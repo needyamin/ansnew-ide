@@ -1,0 +1,42 @@
+// views/HomeView.mt — {{APP_NAME}}
+// Pure declarative view (zero Storage/Http/Service imports).
+
+import "vendor/studio/Components" as ui;
+import "vendor/studio/State" as state;
+import "components/ItemRow" as row_comp;
+
+public fn HomeView() -> map {
+    let items = state.get_list("items");
+    let draft = string(state.get_or("draft", ""));
+    let form_err = string(state.get_or("form_error", ""));
+
+    let rows = [];
+    for item in items {
+        rows.push(row_comp.ItemRow(item));
+    }
+
+    let kids = [
+        ui.navbar("{{APP_NAME}}", [ui.badge(string(items.len()), "primary")]),
+        ui.form([
+            ui.row([
+                ui.input("Add new item...", (ev) => {
+                    state.set("draft", string(ev["value"]));
+                }, draft, "text", {"id": "draft-input", "flex": 1}),
+                ui.button("Add", "add_item"),
+            ], {"gap": 8}),
+        ], "add_item"),
+    ];
+    if form_err != "" {
+        kids.push(ui.spacer(6));
+        kids.push(ui.card([ui.text(form_err, "body")], {
+            "style": "border-color:var(--danger);color:var(--danger);",
+        }));
+    }
+    kids.push(ui.spacer(10));
+    if rows.len() == 0 {
+        kids.push(ui.empty("&#128203;", "No items yet", "Add an item above."));
+    } else {
+        kids.push(ui.column(rows, {"gap": 8}));
+    }
+    return ui.page(kids);
+}

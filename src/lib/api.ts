@@ -42,6 +42,202 @@ async function post<T>(url: string, body: unknown): Promise<T> {
   return json as T;
 }
 
+export type EcosystemMode = 'mobile' | 'native' | 'web' | 'combined' | 'blank' | 'workspace';
+
+export interface EcosystemProjectMeta {
+  slug: string;
+  name: string;
+  mode: EcosystemMode;
+  path: string;
+  hasAppStudio: boolean;
+  hasSpid3rWeb: boolean;
+  appDir: string | null;
+  webDir: string | null;
+  targets: string[];
+  isDefault: boolean;
+}
+
+export interface InstalledSdkVersion {
+  version: string;
+  path: string;
+  valid: boolean;
+  bytes: number;
+  active: boolean;
+}
+
+export interface SdkEntryStatus {
+  id: 'appstudio' | 'spid3r_web';
+  name: string;
+  path: string;
+  source: 'env' | 'ota' | 'uploaded' | 'linked' | 'bundled';
+  version: string;
+  commit: string;
+  bundledVersion: string;
+  hasPrevious: boolean;
+  previousVersion?: string;
+  available: boolean;
+  bytes?: number;
+  installedVersions?: InstalledSdkVersion[];
+  latestVersion: string | null;
+  latestReleaseNotes: string | null;
+  latestSha256: string;
+  compatible: boolean;
+  updateAvailable: boolean;
+}
+
+export interface SdkManagerState {
+  ok: boolean;
+  ideVersion: string;
+  sdkHome: string;
+  channel: 'stable' | 'beta';
+  indexUrl: string;
+  offline: boolean;
+  lastCheckedAt: string | null;
+  lastCheckError: string | null;
+  sdks: {
+    appstudio: SdkEntryStatus;
+    spid3r_web: SdkEntryStatus;
+  };
+}
+
+export interface SdkInstallResponse {
+  ok: boolean;
+  id: 'appstudio' | 'spid3r_web';
+  installed?: { version: string; path: string; sha256: string };
+  state: SdkManagerState;
+}
+
+export interface StorageOverviewResponse {
+  ok: boolean;
+  mode: 'inside-ide' | 'custom';
+  insideIdeRoot: string;
+  rootDir: string;
+  modelsDir: string;
+  sdkDir: string;
+  toolchainDir: string;
+  uploadsDir: string;
+  allInsideIde: boolean;
+  envOverrides: { models: boolean; sdk: boolean; toolchain: boolean };
+  sizes: { models: number; sdk: number; toolchain: number; cache: number; total: number };
+  legacyModels: {
+    exists: boolean;
+    active: boolean;
+    path: string;
+    bytes: number;
+    files: Array<{ name: string; path: string; bytes: number }>;
+  };
+}
+
+export interface StorageMigrateResponse {
+  ok: boolean;
+  movedCount: number;
+  movedBytes: number;
+  overview: StorageOverviewResponse;
+}
+
+export interface StoragePurgeResponse {
+  ok: boolean;
+  freedBytes: number;
+  purged: string[];
+  overview: StorageOverviewResponse;
+}
+
+export interface ToolchainVersionEntry {
+  version: string;
+  dir: string;
+  bytes: number;
+  active: boolean;
+}
+
+export interface ToolchainStatusResponse {
+  ok: boolean;
+  available: boolean;
+  bin: string | null;
+  source: string;
+  version: string | null;
+  platform: string;
+  arch: string;
+  platformKey: string;
+  toolchainDir: string;
+  linkedPath: string | null;
+  installedVersions: ToolchainVersionEntry[];
+  latestRelease: {
+    version: string;
+    archiveUrl: string;
+    sha256: string;
+    source: string;
+  } | null;
+  updateAvailable: boolean;
+  offline: boolean;
+  lastCheckedAt: string | null;
+  lastCheckError: string | null;
+  officialRepo: string;
+  releasesUrl: string;
+}
+
+export interface ToolchainActionResponse {
+  ok: boolean;
+  freedBytes?: number;
+  linked?: string;
+  status: ToolchainStatusResponse;
+}
+
+export interface SdkActionStateResponse {
+  ok: boolean;
+  id: 'appstudio' | 'spid3r_web';
+  freedBytes?: number;
+  linked?: string;
+  state: SdkManagerState;
+}
+
+export interface SdkUpgradeProjectResponse {
+  ok: boolean;
+  upgraded: Array<{ sdk: string; version: string; dir: string }>;
+  backupDirs: string[];
+  sdkVersions: Record<string, string>;
+}
+
+export interface EcosystemStatusResponse {
+  ok: boolean;
+  active: EcosystemProjectMeta;
+  projects: EcosystemProjectMeta[];
+  servers: {
+    web: { running: boolean; port?: number; url?: string };
+    mobilePreview: { running: boolean; port?: number; url?: string };
+  };
+  sdk: {
+    appStudioAvailable: boolean;
+    spid3rWebAvailable: boolean;
+    state?: SdkManagerState;
+  };
+}
+
+export interface EcosystemSwitchResponse {
+  ok: boolean;
+  workspace: string;
+  project: EcosystemProjectMeta;
+  openFiles: string[];
+  activeFile: string | null;
+}
+
+export interface EcosystemActionResponse {
+  ok: boolean;
+  code: number;
+  stdout: string;
+  stderr: string;
+  launched?: boolean;
+}
+
+export interface EcosystemServerResponse {
+  ok: boolean;
+  running?: boolean;
+  stopped?: boolean;
+  target?: 'web' | 'mobile-preview';
+  port?: number;
+  url?: string;
+  logs?: string;
+}
+
 export const api = {
   info: () => get<InfoResponse>('/api/info'),
 
@@ -61,6 +257,127 @@ export const api = {
 
   exec: (body: { action: string; file?: string; engine?: string; jit?: string; extra?: string[] }) =>
     post<ExecResult>('/api/exec', body),
+
+  ecosystemStatus: () => get<EcosystemStatusResponse>('/api/ecosystem/status'),
+
+  ecosystemCreate: (body: { mode: EcosystemMode; name?: string }) =>
+    post<EcosystemSwitchResponse>('/api/ecosystem/create', body),
+
+  ecosystemSelect: (body: { slug: string }) => post<EcosystemSwitchResponse>('/api/ecosystem/select', body),
+
+  ecosystemAction: (body: {
+    action: string;
+    target?: string;
+    release?: boolean;
+    subcommand?: string;
+    entityName?: string;
+  }) => post<EcosystemActionResponse>('/api/ecosystem/action', body),
+
+  ecosystemServer: (body: { target: 'web' | 'mobile-preview'; action: 'start' | 'stop'; port?: number }) =>
+    post<EcosystemServerResponse>('/api/ecosystem/server', body),
+
+  ecosystemSdkStatus: () => get<SdkManagerState>('/api/ecosystem/sdk/status'),
+
+  ecosystemSdkCheck: (indexUrl?: string) => post<SdkManagerState>('/api/ecosystem/sdk/check', { indexUrl }),
+
+  ecosystemSdkUpdate: (body: { id: 'appstudio' | 'spid3r_web'; channel?: 'stable' | 'beta' }) =>
+    post<SdkInstallResponse>('/api/ecosystem/sdk/update', body),
+
+  ecosystemSdkRollback: (id: 'appstudio' | 'spid3r_web') =>
+    post<SdkInstallResponse>('/api/ecosystem/sdk/rollback', { id }),
+
+  ecosystemSdkChannel: (channel: 'stable' | 'beta') =>
+    post<SdkManagerState>('/api/ecosystem/sdk/channel', { channel }),
+
+  ecosystemSdkUpgradeProject: () =>
+    post<SdkUpgradeProjectResponse>('/api/ecosystem/sdk/upgrade-project', {}),
+
+  ecosystemSdkUpload: async (body: { id: 'appstudio' | 'spid3r_web'; file: File; version?: string }) => {
+    const qs = new URLSearchParams({ id: body.id, filename: body.file.name });
+    if (body.version?.trim()) qs.set('version', body.version.trim());
+    const buf = await body.file.arrayBuffer();
+    const res = await fetch(`/api/ecosystem/sdk/upload?${qs.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: buf,
+    });
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error || 'SDK upload failed');
+    return json as SdkInstallResponse;
+  },
+
+  ecosystemSdkLink: (body: { id: 'appstudio' | 'spid3r_web'; target: string; version?: string }) =>
+    post<SdkActionStateResponse>('/api/ecosystem/sdk/link', body),
+
+  ecosystemSdkSwitch: (body: { id: 'appstudio' | 'spid3r_web'; version: string }) =>
+    post<SdkActionStateResponse>('/api/ecosystem/sdk/switch', body),
+
+  ecosystemSdkDelete: (body: { id: 'appstudio' | 'spid3r_web'; version?: string }) =>
+    post<SdkActionStateResponse>('/api/ecosystem/sdk/delete', body),
+
+  storageStatus: () => get<StorageOverviewResponse>('/api/storage/status'),
+
+  storageRelocate: (body: { targetRoot: string; target?: 'all' | 'models' | 'sdk' | 'toolchain'; moveFiles?: boolean }) =>
+    post<StorageOverviewResponse>('/api/storage/relocate', body),
+
+  storageResetInsideIde: (moveFiles = true) =>
+    post<StorageOverviewResponse>('/api/storage/reset-inside-ide', { moveFiles }),
+
+  storageMigrateLegacy: (deleteSource = false) =>
+    post<StorageMigrateResponse>('/api/storage/migrate-legacy', { deleteSource }),
+
+  storagePurge: (body: {
+    includeModels?: boolean;
+    includeSdks?: boolean;
+    includeToolchain?: boolean;
+    includeCache?: boolean;
+    includeLegacy?: boolean;
+  }) => post<StoragePurgeResponse>('/api/storage/purge', body),
+
+  toolchainStatus: () => get<ToolchainStatusResponse>('/api/toolchain/status'),
+
+  toolchainRescan: () => post<ToolchainStatusResponse>('/api/toolchain/rescan', {}),
+
+  toolchainCheck: (indexUrl?: string) => post<ToolchainStatusResponse>('/api/toolchain/check', { indexUrl }),
+
+  toolchainInstall: (body: { url?: string; version?: string; sha256?: string; indexUrl?: string }) =>
+    post<ToolchainActionResponse>('/api/toolchain/install', body),
+
+  toolchainUpload: async (body: { file: File; version?: string }) => {
+    const qs = new URLSearchParams({ filename: body.file.name });
+    if (body.version?.trim()) qs.set('version', body.version.trim());
+    const buf = await body.file.arrayBuffer();
+    const res = await fetch(`/api/toolchain/upload?${qs.toString()}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: buf,
+    });
+    const json = await res.json();
+    if (!json.ok) throw new Error(json.error || 'Toolchain upload failed');
+    return json as ToolchainActionResponse;
+  },
+
+  toolchainLink: (targetPath: string) => post<ToolchainActionResponse>('/api/toolchain/link', { targetPath }),
+
+  toolchainDelete: (version?: string) => post<ToolchainActionResponse>('/api/toolchain/delete', { version }),
+
+  aiPatch: async (body: { baseline: string; proposed: string; hintStart?: number; hintEnd?: number; mode?: string }) => {
+    const res = await fetch('/api/ai/patch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    return (await res.json()) as {
+      ok: boolean;
+      text?: string;
+      start?: number;
+      end?: number;
+      original?: string;
+      replacement?: string;
+      strategy?: string;
+      error?: string;
+    };
+  },
 };
 
 /** WebSocket URL for a bridge endpoint, matching the page's host. */

@@ -54,6 +54,12 @@ export const LANGUAGE_CONTRACT = [
   '- Files end in .matrix or .mt. A runnable program is `fn main() { … return 0; }`; a bare top-level statement is not a program.',
   '- Blocks use braces, statements end with `;`. `//` line comment, `/* */` block comment.',
   '- Parameters and `let` bindings may omit the type: `fn add(a, b)` and `let x = 1;` are valid.',
+  // Verified against v1.7.1: `let x: int = 1;` compiles, but `let x = 1: int;`
+  // is E1027 "expected ; after let, found Colon". A model that has seen too much
+  // TypeScript and Rust puts the annotation after the value, so the *position*
+  // has to be stated, not just the fact that a type is allowed.
+  '- When you DO give a `let` a type, the colon goes BEFORE the `=`: `let x: int = 1;`. Never write `let x = 1: int;` — a colon after the value is E1027 "expected ; after let, found Colon". There is no type ascription on an expression; to convert a value use a cast instead: `let x = 1 as int;`.',
+  '- A destructuring `let` takes no annotation at all: `let (a, b) = (1, 2);`. `let (a, b): (int, int) = (1, 2);` is E1027.',
   // The two mistakes the live model made most often, both measured: it wrote
   // Rust (`i32`, `str`) and it wrote Rust's implicit return. Both are hard
   // errors here (E1304 and E1027), and neither was in the primer.
@@ -65,6 +71,11 @@ export const LANGUAGE_CONTRACT = [
   '- The specifier may be `"lib"`, `"lib.matrix"` or `"./lib.matrix"` — all resolve to the same file.',
   '- A symbol can only be imported if its declaration is `public`. A plain `fn helper` is private and importing it fails with E1300.',
   '- Do not invent module names; if the file you need is not in the context, say so instead of guessing.',
+  // Measured: asked for a GUI, one model wrote `import { gui_set_html } from "gui"`
+  // — a plausible-looking line that fails E1300 "module not found". Builtins are
+  // globals; there is no module that provides them, and no import is ever needed
+  // for `println`, `len`, `gui_*` or anything in STDLIB.
+  '- Builtins are GLOBAL — call them directly and NEVER import them. `import { gui_set_html } from "gui"` is E1300 "module \'gui\' not found"; `println`, `len`, `gui_set_html`, `gui_title` and every STDLIB name are always in scope.',
 
   'FUNCTIONS AND TYPES',
   '- `fn name(a, b) -> int { … }`. Return annotations are optional. Methods take `self` first: `public fn show(self) -> string`.',
@@ -82,7 +93,12 @@ export const LANGUAGE_CONTRACT = [
   '- `option`: `some(v)` / `none`; `result`: `ok(v)` / `err(e)`. Methods: `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(d)`.',
   '- `??` coalesces NULL only: `none ?? x` is still `none` — use `.unwrap_or(x)` for options.',
   '- `?.` is a null-safe field read. `x as int` / `as float` / `as string` / `as bool` cast.',
-  '- Strings: double quotes, one line. Interpolation: `"hi {name}"`, `"n={self.count}"`, `"v={c.bump()}"` — no spaces inside the braces.',
+  // Corrected against v1.7.1: a double-quoted string MAY span lines. The old
+  // wording ("open and close on the SAME line") was false and actively harmful
+  // — it pushed the model away from the natural way to write an HTML document,
+  // and `gui_set_html` needs exactly that. Verified: a multi-line "…" compiles
+  // and `spid3r gui --dry-run` emits it into #spid3r-root unchanged.
+  '- Strings use double quotes and MAY span lines — a multi-line `"…"` is legal and is the easiest way to write HTML. Single quotes (`\'Hello\'`) are a lexer error, and so is a quote still open at end of file. Interpolation: `"hi {name}"`, `"n={self.count}"`, `"v={c.bump()}"` — no spaces inside the braces.',
   '- Literals: `[1, 2, 3]` is a list; `(1, 2)` is a tuple; `let (a, b) = (1, 2);` destructures.',
   '- Truthiness: `false`, `null`, `0`, `0.0`, `""` and `none` are falsy. Empty lists/maps are TRUTHY.',
   '- Integer division or modulo by zero THROWS at runtime — guard it.',
@@ -98,6 +114,15 @@ export const LANGUAGE_CONTRACT = [
   'CONCURRENCY',
   '- `spawn f;` starts a task; `await t;` joins it — but `await` is only legal inside an `async fn`, never in plain `main`.',
   '- `channel()` / `channel(n)`; `ch.send(v);` `ch.recv();` `ch.close();`.',
+
+  // Verified against v1.7.1 (`spid3r check` on each call, and `spid3r gui
+  // --dry-run` to confirm the page target). This section exists because a model
+  // asked for "a GUI" reached for Python and Tkinter: it had been told what
+  // Spid3r's syntax is, never that Spid3r has a window of its own.
+  'GUI — a Spid3r program CAN open a window. NEVER answer a GUI request with Python, Tkinter, Electron, or HTML alone.',
+  '- `gui_set_html("<h1>hi</h1>");` fills the window. It is a webview whose root div is `#spid3r-root`, so build the markup as a string and pass it. `gui_title("…");` sets the title, `gui_size(900, 600);` the size.',
+  '- `gui_on("name", handler);` receives a message from the page; `gui_emit("name", value);` sends one to it; `gui_eval("js");` runs JavaScript. Also `gui_close`, `gui_message_dialog`, `gui_open_url`.',
+  '- Run a GUI program with `spid3r gui app.matrix` — not `run`.',
 
   'CANONICAL EXAMPLE (compiles and runs on this compiler)',
   '```matrix',

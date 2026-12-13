@@ -7,6 +7,27 @@ interface Props {
   className?: string;
 }
 
+export function Codicon({
+  name,
+  size = 16,
+  className = '',
+  title,
+}: {
+  name: string;
+  size?: number;
+  className?: string;
+  title?: string;
+}) {
+  return (
+    <span
+      className={`codicon codicon-${name}${className ? ` ${className}` : ''}`}
+      style={{ fontSize: size, lineHeight: 1 }}
+      aria-hidden={!title}
+      title={title}
+    />
+  );
+}
+
 const base = (size: number) => ({
   width: size,
   height: size,

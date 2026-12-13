@@ -1,0 +1,78 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-13T00:00:00.000Z",
+  "toolchain": {
+    "name": "Spid3r Language Toolchain",
+    "repo": "needyamin/spid3r",
+    "latest": "1.7.1",
+    "releasesUrl": "https://github.com/needyamin/spid3r/releases",
+    "platforms": {
+      "win32-x64": {
+        "version": "1.7.1",
+        "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-windows-x64.zip",
+        "sha256": ""
+      },
+      "darwin-arm64": {
+        "version": "1.7.1",
+        "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-macos-arm64.tar.gz",
+        "sha256": ""
+      },
+      "darwin-x64": {
+        "version": "1.7.1",
+        "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-macos-x64.tar.gz",
+        "sha256": ""
+      },
+      "linux-x64": {
+        "version": "1.7.1",
+        "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-linux-x64.tar.gz",
+        "sha256": ""
+      }
+    }
+  },
+  "sdks": {
+    "appstudio": {
+      "name": "AppStudio",
+      "repo": "needyamin/spid3r-studio",
+      "stable": {
+        "version": "1.5.0",
+        "commit": "2155b976eecb095daf8ffec4e26660904c041f01",
+        "publishedAt": "2026-12-07T00:00:00.000Z",
+        "archiveUrl": "https://github.com/needyamin/spid3r-studio/archive/2155b976eecb095daf8ffec4e26660904c041f01.tar.gz",
+        "sha256": "",
+        "minIdeVersion": "0.1.0",
+        "releaseNotes": "Bundled AppStudio SDK v1.5.0 (Android APK, iOS IPA, Desktop, Web PWA)."
+      },
+      "beta": {
+        "version": "1.5.0",
+        "commit": "2155b976eecb095daf8ffec4e26660904c041f01",
+        "publishedAt": "2026-12-07T00:00:00.000Z",
+        "archiveUrl": "https://github.com/needyamin/spid3r-studio/archive/2155b976eecb095daf8ffec4e26660904c041f01.tar.gz",
+        "sha256": "",
+        "minIdeVersion": "0.1.0",
+        "releaseNotes": "AppStudio Beta channel tracks stable until the next pre-release tag."
+      }
+    },
+    "spid3r_web": {
+      "name": "Spid3rWeb",
+      "repo": "needyamin/spid3r_web",
+      "stable": {
+        "version": "2.0.0",
+        "commit": "969d1f05e86090143d27ba52980dcd5bea3b13ab",
+        "publishedAt": "2026-12-04T00:00:00.000Z",
+        "archiveUrl": "https://github.com/needyamin/spid3r_web/archive/969d1f05e86090143d27ba52980dcd5bea3b13ab.tar.gz",
+        "sha256": "",
+        "minIdeVersion": "0.1.0",
+        "releaseNotes": "Bundled Spid3rWeb v2.0.0 full-stack MVC framework, ORM, and Magic CLI."
+      },
+      "beta": {
+        "version": "2.0.0",
+        "commit": "969d1f05e86090143d27ba52980dcd5bea3b13ab",
+        "publishedAt": "2026-12-04T00:00:00.000Z",
+        "archiveUrl": "https://github.com/needyamin/spid3r_web/archive/969d1f05e86090143d27ba52980dcd5bea3b13ab.tar.gz",
+        "sha256": "",
+        "minIdeVersion": "0.1.0",
+        "releaseNotes": "Spid3rWeb Beta channel tracks stable until the next pre-release tag."
+      }
+    }
+  }
+}

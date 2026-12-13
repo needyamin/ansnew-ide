@@ -3,13 +3,12 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import { useIde, type PanelTab } from '../state/ide';
-import { wsUrl, type Diagnostic } from '../lib/api';
-import { IconError, IconInfo, IconWarning, IconClose, IconMaximize, IconRestore } from './icons';
+import { api, wsUrl, type Diagnostic } from '../lib/api';
+import { Codicon } from './icons';
 
 interface Props {
   onOpenFile: (path: string, name: string) => void;
   onClose: () => void;
-  /** Queues a diagnosis request for the AI chat sidebar (Problems-row action). */
   onDiagnose: (diagnostic: Diagnostic & { path: string }) => void;
 }
 
@@ -28,13 +27,11 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
   const allDiagnostics = Object.entries(state.diagnostics).flatMap(([path, list]) =>
     list.map((d) => ({ ...d, path }))
   );
-  const errorCount = allDiagnostics.filter((d) => d.severity === 'error').length;
-  const warnCount = allDiagnostics.filter((d) => d.severity === 'warning').length;
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       if (!draggingRef.current) return;
-      const next = window.innerHeight - e.clientY - 24;
+      const next = window.innerHeight - e.clientY - 22;
       setMaximized(false);
       setHeight(clampPanelHeight(next));
     };
@@ -45,8 +42,6 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
     const onWindowResize = () => {
       setHeight((h) => (maximized ? clampPanelHeight(window.innerHeight - 220) : clampPanelHeight(h)));
     };
-    // The AI pane asks for room when it has a diff to show. Without this the
-    // approval card opens below the fold of a 232 px panel and reads as empty.
     const onRequestHeight = (e: Event) => {
       const wanted = Number((e as CustomEvent).detail?.height) || 420;
       setMaximized(false);
@@ -77,15 +72,13 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
     }
   };
 
-  // The panel is hidden with CSS rather than unmounted: unmounting the terminal
-  // would close its socket, and the bridge would kill the shell along with any
-  // `cd`, environment or running `spid3r repl`.
   const hidden = !state.panelVisible;
 
-  const tabs: Array<{ id: PanelTab; label: string; count?: number; countClass?: string }> = [
-    { id: 'problems', label: 'Problems', count: allDiagnostics.length, countClass: errorCount > 0 ? 'panel__count--error' : '' },
+  const tabs: Array<{ id: PanelTab; label: string; count?: number }> = [
+    { id: 'problems', label: 'Problems', count: allDiagnostics.length },
     { id: 'output', label: 'Output' },
     { id: 'terminal', label: 'Terminal' },
+    { id: 'preview', label: 'Preview' },
     { id: 'bytecode', label: 'Bytecode' },
     { id: 'profile', label: 'Profile' },
   ];
@@ -109,9 +102,7 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
               onClick={() => dispatch({ type: 'setPanelTab', tab: t.id })}
             >
               {t.label}
-              {t.count !== undefined && t.count > 0 && (
-                <span className={`panel__count ${t.countClass || ''}`}>{t.count}</span>
-              )}
+              {t.count !== undefined && t.count > 0 && <span className="panel__count">{t.count}</span>}
             </button>
           ))}
         </div>
@@ -119,12 +110,12 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
           <button
             className="iconbtn"
             onClick={toggleMaximize}
-            title={maximized ? 'Restore panel size' : 'Maximize panel'}
+            title={maximized ? 'Restore Panel Size' : 'Maximize Panel Size'}
           >
-            {maximized ? <IconRestore size={12} /> : <IconMaximize size={12} />}
+            <Codicon name={maximized ? 'chevron-down' : 'chevron-up'} size={15} />
           </button>
-          <button className="iconbtn" onClick={onClose} title="Close panel">
-            <IconClose size={12} />
+          <button className="iconbtn" onClick={onClose} title="Close Panel">
+            <Codicon name="close" size={15} />
           </button>
         </div>
       </div>
@@ -145,10 +136,10 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
           />
         )}
         {state.panelTab === 'output' && <Output />}
-        {/* Kept mounted for its whole lifetime; only its visibility changes. */}
         <div style={{ display: state.panelTab === 'terminal' ? 'block' : 'none', height: '100%' }}>
           <TerminalPane />
         </div>
+        {state.panelTab === 'preview' && <PreviewPane />}
         {state.panelTab === 'bytecode' && <Bytecode />}
         {state.panelTab === 'profile' && <Profile />}
       </div>
@@ -167,8 +158,10 @@ function Problems({
   onSelect: (d: Diagnostic & { path: string }) => void;
   onDiagnose: (d: Diagnostic & { path: string }) => void;
 }) {
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+
   if (diagnostics.length === 0) {
-    return <div className="empty">No problems detected in the workspace.</div>;
+    return <div className="empty">No problems have been detected in the workspace.</div>;
   }
 
   const byFile = new Map<string, Array<Diagnostic & { path: string }>>();
@@ -180,52 +173,196 @@ function Problems({
 
   return (
     <div className="problems">
-      {[...byFile.entries()].map(([path, list]) => (
-        <div key={path}>
-          <div className="problems__group">{path}</div>
-          {list.map((d, i) => (
-            <div key={`${path}-${i}`} className="problem" onClick={() => onSelect(d)}>
-              <span
-                className="problem__icon"
-                style={{ color: d.severity === 'error' ? 'var(--error)' : 'var(--warning)' }}
-              >
-                {d.severity === 'error' ? <IconError size={13} /> : <IconWarning size={13} />}
+      {[...byFile.entries()].map(([path, list]) => {
+        const isCollapsed = Boolean(collapsed[path]);
+        const parts = path.split('/');
+        const fileName = parts.pop() || path;
+        const dirPath = parts.join('/');
+        return (
+          <div key={path}>
+            <div
+              className="problems__group"
+              onClick={() => setCollapsed((cur) => ({ ...cur, [path]: !cur[path] }))}
+            >
+              <Codicon name={isCollapsed ? 'chevron-right' : 'chevron-down'} size={14} />
+              <span style={{ color: '#519ABA', display: 'grid', placeItems: 'center' }}>
+                <Codicon name="file-code" size={14} />
               </span>
-              <span className="problem__msg">
-                {d.message}
-                {d.help && <span style={{ color: 'var(--fg-tertiary)' }}> — {d.help}</span>}
-              </span>
-              <span
-                className="problem__src"
-                style={{ color: 'var(--fg-tertiary)', fontSize: 10, letterSpacing: '.04em' }}
-                title={
-                  d.source === 'check'
-                    ? 'Reported by the compiler check pass (file on disk)'
-                    : 'Reported by the language server (live buffer)'
-                }
-              >
-                {d.source === 'check' ? 'CHECK' : 'LSP'}
-              </span>
-              <span className="problem__code">{d.code}</span>
-              <span className="problem__loc">
-                {d.line}:{d.col}
-              </span>
-              <button
-                className="problem__ai"
-                title="Explain this diagnostic with the local AI"
-                onClick={(e) => {
-                  // Revealing the location is the row's job; this button is a
-                  // second action and must not also navigate.
-                  e.stopPropagation();
-                  onDiagnose(d);
-                }}
-              >
-                AI
-              </button>
+              <span className="problems__group-name">{fileName}</span>
+              {dirPath && <span className="problems__group-dir">{dirPath}</span>}
+              <span className="panel__count">{list.length}</span>
             </div>
-          ))}
+            {!isCollapsed &&
+              list.map((d, i) => {
+                const iconName = d.severity === 'error' ? 'error' : d.severity === 'warning' ? 'warning' : 'info';
+                const iconColor =
+                  d.severity === 'error' ? 'var(--error)' : d.severity === 'warning' ? 'var(--warning)' : 'var(--info)';
+                const srcLabel = d.source === 'check' ? 'spid3r' : 'lsp';
+                return (
+                  <div key={`${path}-${i}`} className="problem" onClick={() => onSelect(d)}>
+                    <span className="problem__icon" style={{ color: iconColor }}>
+                      <Codicon name={iconName} size={14} />
+                    </span>
+                    <span className="problem__msg" title={d.help ? `${d.message} — ${d.help}` : d.message}>
+                      {d.message}
+                    </span>
+                    <span
+                      className="problem__src"
+                      title={
+                        d.source === 'check'
+                          ? 'Reported by the compiler check pass'
+                          : 'Reported by the language server'
+                      }
+                    >
+                      {srcLabel}
+                      {d.code ? `(${d.code})` : ''}
+                    </span>
+                    <span className="problem__loc">
+                      [Ln {d.line}, Col {d.col}]
+                    </span>
+                    <button
+                      className="problem__ai"
+                      title="Explain this diagnostic with the local AI"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDiagnose(d);
+                      }}
+                    >
+                      <Codicon name="sparkle" size={13} />
+                    </button>
+                  </div>
+                );
+              })}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------------ preview
+
+function PreviewPane() {
+  const { state, dispatch } = useIde();
+  const [nonce, setNonce] = useState(0);
+  const [starting, setStarting] = useState(false);
+  const eco = state.ecosystem;
+  const activeUrl = eco.previewUrl;
+  const externalUrl = eco.webServerUrl || eco.mobilePreviewUrl || eco.previewUrl;
+
+  const startTarget = async (target: 'web' | 'mobile-preview') => {
+    setStarting(true);
+    try {
+      const res = await api.ecosystemServer({ target, action: 'start' });
+      const extUrl = res.url || null;
+      const iframeUrl = extUrl ? `/eco-preview/${target}/` : null;
+      dispatch({
+        type: 'setEcosystem',
+        patch:
+          target === 'web'
+            ? { webServerUrl: extUrl, previewUrl: iframeUrl, previewDevice: 'desktop' }
+            : { mobilePreviewUrl: extUrl, previewUrl: iframeUrl, previewDevice: eco.mode === 'mobile' ? 'mobile' : 'desktop' },
+      });
+      setNonce((n) => n + 1);
+    } catch (err) {
+      dispatch({ type: 'appendOutput', lines: [{ kind: 'error', text: (err as Error).message }] });
+      dispatch({ type: 'setPanelTab', tab: 'output' });
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  return (
+    <div className="preview">
+      <div className="preview__bar">
+        <div className="preview__url">
+          <Codicon name="globe" size={13} />
+          <span>{externalUrl || 'No live server running'}</span>
         </div>
-      ))}
+        <div className="preview__controls">
+          <button
+            type="button"
+            className={`mini${eco.previewDevice === 'desktop' ? ' mini--active' : ''}`}
+            onClick={() => dispatch({ type: 'setEcosystem', patch: { previewDevice: 'desktop' } })}
+            title="Desktop viewport"
+          >
+            Desktop
+          </button>
+          <button
+            type="button"
+            className={`mini${eco.previewDevice === 'tablet' ? ' mini--active' : ''}`}
+            onClick={() => dispatch({ type: 'setEcosystem', patch: { previewDevice: 'tablet' } })}
+            title="Tablet viewport"
+          >
+            Tablet
+          </button>
+          <button
+            type="button"
+            className={`mini${eco.previewDevice === 'mobile' ? ' mini--active' : ''}`}
+            onClick={() => dispatch({ type: 'setEcosystem', patch: { previewDevice: 'mobile' } })}
+            title="Mobile phone viewport"
+          >
+            Mobile
+          </button>
+          {activeUrl && (
+            <>
+              <button type="button" className="iconbtn" onClick={() => setNonce((n) => n + 1)} title="Reload preview">
+                <Codicon name="refresh" size={14} />
+              </button>
+              <a
+                className="iconbtn"
+                href={externalUrl || activeUrl}
+                target="_blank"
+                rel="noreferrer"
+                title="Open in External Browser"
+              >
+                <Codicon name="link-external" size={14} />
+              </a>
+            </>
+          )}
+        </div>
+      </div>
+
+      {!activeUrl ? (
+        <div className="empty preview__empty">
+          <p>Start a Spid3rWeb server or AppStudio preview to see your live app inside the IDE.</p>
+          <div className="preview__launchers">
+            {(eco.mode === 'web' || eco.mode === 'combined') && (
+              <button
+                type="button"
+                className="vsbutton"
+                disabled={starting}
+                onClick={() => void startTarget('web')}
+              >
+                <Codicon name="globe" size={14} />
+                <span>{starting ? 'Starting Server…' : 'Start Website Server'}</span>
+              </button>
+            )}
+            {(eco.mode === 'mobile' || eco.mode === 'native' || eco.mode === 'combined') && (
+              <button
+                type="button"
+                className="vsbutton vsbutton--secondary"
+                disabled={starting}
+                onClick={() => void startTarget('mobile-preview')}
+              >
+                <Codicon name="device-mobile" size={14} />
+                <span>{starting ? 'Building Preview…' : 'Start Mobile / PWA Preview'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="preview__stage">
+          <div className={`preview__frame-wrap preview__frame-wrap--${eco.previewDevice}`}>
+            <iframe
+              key={`${activeUrl}-${nonce}`}
+              src={activeUrl}
+              className="preview__iframe"
+              title="Ecosystem Live Preview"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -268,37 +405,31 @@ function TerminalPane() {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  // The server tells us which mode it is in after the socket opens, which is
-  // after the input handler is registered. A ref avoids the stale closure that
-  // a `useState` value would create inside the long-lived onData callback.
   const modeRef = useRef<'pty' | 'line'>('pty');
-  const [mode, setMode] = useState<'pty' | 'line'>('pty');
+  const [, setMode] = useState<'pty' | 'line'>('pty');
 
   useEffect(() => {
     if (!hostRef.current) return;
 
-    const css = getComputedStyle(document.documentElement);
-    const v = (n: string, f: string) => css.getPropertyValue(n).trim() || f;
-
     const term = new XTerm({
-      fontFamily: "'Cascadia Code', 'Cascadia Mono', Consolas, monospace",
-      fontSize: 12.5,
+      fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
+      fontSize: 13,
       lineHeight: 1.35,
       cursorBlink: true,
       allowProposedApi: true,
       theme: {
-        background: v('--bg-app', '#0b0e14'),
-        foreground: v('--fg-primary', '#e4e9f2'),
-        cursor: v('--accent', '#4c8dff'),
-        selectionBackground: v('--editor-selection', '#1d3355'),
-        black: '#0b0e14',
-        red: v('--error', '#f05252'),
-        green: v('--success', '#2ea043'),
-        yellow: v('--warning', '#e3a008'),
-        blue: v('--accent', '#4c8dff'),
-        magenta: '#b392f0',
-        cyan: v('--syn-operator', '#56d4dd'),
-        white: '#e4e9f2',
+        background: '#181818',
+        foreground: '#CCCCCC',
+        cursor: '#AEAFAD',
+        selectionBackground: '#264F78',
+        black: '#181818',
+        red: '#F14C4C',
+        green: '#89D185',
+        yellow: '#CCA700',
+        blue: '#3794FF',
+        magenta: '#C586C0',
+        cyan: '#4EC9B0',
+        white: '#CCCCCC',
       },
     });
     const fit = new FitAddon();
@@ -335,7 +466,6 @@ function TerminalPane() {
       }
     };
 
-    // One handler for both modes; it dispatches on the live mode ref.
     let lineBuffer = '';
     term.onData((data) => {
       if (ws.readyState !== WebSocket.OPEN) return;
@@ -363,8 +493,6 @@ function TerminalPane() {
     const onResize = () => {
       try {
         fit.fit();
-        // Line-mode fallback has no PTY to size — each command is a separate
-        // `cmd /c` on pipes, so a resize frame would be dropped by the bridge.
         if (modeRef.current === 'pty' && ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
         }

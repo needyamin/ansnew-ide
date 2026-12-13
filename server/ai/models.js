@@ -19,11 +19,16 @@ import { createReadStream, statSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import { getActiveModelsDir } from '../storage-manager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 
-export const MODELS_DIR = process.env.SPID3R_AI_MODELS || path.join(os.homedir(), 'AppData', 'Local', 'Spid3rIDE', 'models');
+export function getModelsDir() {
+  return getActiveModelsDir(PROJECT_ROOT);
+}
+
+export const MODELS_DIR = getModelsDir();
 /**
  * Manifest location. Overridable so a packaged build can ship its own manifest
  * and so the download tests can point at a fixture without touching the real
@@ -47,7 +52,7 @@ export function resetManifestCache() {
 }
 
 export function pathForModel(entry) {
-  return path.join(MODELS_DIR, entry.file);
+  return path.join(getModelsDir(), entry.file);
 }
 
 /** Manifest entries decorated with on-disk presence and size. */
@@ -165,7 +170,7 @@ export async function downloadModel(id, onProgress, { signal } = {}) {
   const manifest = await loadManifest();
   const entry = manifest.models.find((m) => m.id === id);
   if (!entry) throw new Error(`unknown model id: ${id}`);
-  await fs.mkdir(MODELS_DIR, { recursive: true });
+  await fs.mkdir(getModelsDir(), { recursive: true });
   const dest = pathForModel(entry);
   const partial = `${dest}.part`;
 
@@ -266,7 +271,7 @@ async function treeSize(dir) {
  * handle fails messily instead of cleanly), so it refuses while the model is
  * loaded or transferring.
  */
-export async function deleteModel(modelId, { modelsDir = MODELS_DIR } = {}) {
+export async function deleteModel(modelId, { modelsDir = getModelsDir() } = {}) {
   const manifest = await loadManifest();
   const entry = manifest.models.find((m) => m.id === modelId);
   if (!entry) throw new Error(`unknown model: ${modelId}`);

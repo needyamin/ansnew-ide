@@ -1,181 +1,242 @@
 /**
- * Design tokens. Every colour in the app comes from here — components reference
- * variables only, so a theme change is a single-file edit.
- *
- * Dark is the primary theme; light is provided for completeness.
+ * Design tokens — Visual Studio Code Dark Modern (primary) & Light Modern.
+ * Every existing variable name is preserved and mapped to VS Code tokens.
  */
 
 :root,
 [data-theme='dark'] {
-  /* Background layers, darkest to lightest */
-  --bg-app: #14181c;
-  --bg-panel: #191e23;
-  --bg-editor: #14181c;
-  --bg-elevated: #1f252b;
-  /* Surface for raised content inside a panel (chat bubbles, text areas).
-     Referenced by app.css since Phase 4 but never defined — every use fell
-     back to transparent. Defined here rather than patched at each call site. */
-  --bg-surface: #1f252b;
-  --bg-overlay: #1f252b;
-  --bg-hover: #222930;
-  --bg-active: #2c343c;
-  --bg-selected: #26313a;
+  color-scheme: dark;
+  /* Background layers */
+  --bg-app: #181818;
+  --bg-panel: #181818;
+  --bg-editor: #1f1f1f;
+  --bg-elevated: #202020;
+  --bg-surface: #2b2b2b;
+  --bg-overlay: #222222;
+  --bg-hover: #2a2d2e;
+  --bg-active: #37373d;
+  --bg-selected: #37373d;
 
   /* Foreground ramp */
-  --fg-primary: #d6dde4;
-  --fg-secondary: #9ba7b3;
-  --fg-tertiary: #7e8a97;
-  --fg-disabled: #5a646e;
-  --fg-inverse: #0b1417;
+  --fg-primary: #cccccc;
+  --fg-secondary: #9d9d9d;
+  --fg-tertiary: #868686;
+  --fg-disabled: #6e6e6e;
+  --fg-inverse: #ffffff;
 
-  /* Lines — only `contrast` is meaningful on its own */
-  --border: #232a31;
-  --border-strong: #3c4650;
-  --border-contrast: #68737f;
-  --focus-ring: #38bdd0;
+  /* Borders & accent */
+  --border: #2b2b2b;
+  --border-strong: #3c3c3c;
+  --border-contrast: #616161;
+  --focus-ring: #0078d4;
 
-  /* Accent */
-  --accent: #38bdd0;
-  --accent-hover: #4fd0e2;
-  --accent-muted: #1b3d45;
-  --accent-fg: #0b1417;
+  --accent: #0078d4;
+  --accent-hover: #026ec1;
+  --accent-muted: #04395e;
+  --accent-fg: #ffffff;
 
   /* Status */
-  --error: #e5646a;
-  --error-bg: #3a1d20;
-  --warning: #dfae55;
-  --warning-bg: #35290f;
-  --info: #5fa8e0;
-  --info-bg: #16293a;
-  --success: #63be7b;
-  --success-bg: #14301c;
+  --error: #f14c4c;
+  --error-bg: #5a1d1d;
+  --warning: #cca700;
+  --warning-bg: #352a05;
+  --info: #3794ff;
+  --info-bg: #063b49;
+  --success: #89d185;
+  --success-bg: #1e3a1e;
 
-  /* Engine hues — one per backend */
-  --engine-tree: #6fbf73;
-  --engine-vm: #38bdd0;
-  --engine-native: #e08c4a;
-  --engine-wasm: #a98be0;
+  /* Engine hues */
+  --engine-tree: #89d185;
+  --engine-vm: #0078d4;
+  --engine-native: #cca700;
+  --engine-wasm: #c586c0;
 
-  /* Syntax — 5-hue budget across the 16 TextMate scopes, all AA on editor bg */
-  --syn-keyword: #c79aea;
-  --syn-keyword-control: #c79aea;
-  --syn-type: #6fcfc0;
-  --syn-class: #e2c08b;
-  --syn-interface: #c0a8e8;
-  --syn-enum: #d9b87a;
-  --syn-function: #82c0ee;
-  --syn-method: #82c0ee;
-  --syn-variable: #d6dde4;
-  --syn-parameter: #b4c0cc;
-  --syn-property: #a8b6c4;
-  --syn-constant: #e2c08b;
-  --syn-number: #e2a87a;
-  --syn-string: #9cc97a;
-  --syn-string-template: #9cc97a;
-  --syn-escape: #6fcfc0;
-  --syn-comment: #8895a3;
-  --syn-comment-doc: #9ba7b3;
-  --syn-operator: #9ba7b3;
-  --syn-regexp: #e2a87a;
-  --syn-decorator: #e58fa8;
-  --syn-invalid: #e5646a;
+  /* Syntax — VS Code Dark+ */
+  --syn-keyword: #569cd6;
+  --syn-keyword-control: #c586c0;
+  --syn-type: #4ec9b0;
+  --syn-class: #4ec9b0;
+  --syn-interface: #b8d7a3;
+  --syn-enum: #4ec9b0;
+  --syn-function: #dcdcaa;
+  --syn-method: #dcdcaa;
+  --syn-variable: #9cdcfe;
+  --syn-parameter: #9cdcfe;
+  --syn-property: #9cdcfe;
+  --syn-constant: #4fc1ff;
+  --syn-number: #b5cea8;
+  --syn-string: #ce9178;
+  --syn-string-template: #ce9178;
+  --syn-escape: #d7ba7d;
+  --syn-comment: #6a9955;
+  --syn-comment-doc: #6a9955;
+  --syn-operator: #d4d4d4;
+  --syn-regexp: #d16969;
+  --syn-decorator: #dcdcaa;
+  --syn-invalid: #f44747;
 
   /* Editor furniture */
-  --editor-line-highlight: #181d22;
-  --editor-selection: #233c46;
-  --editor-gutter: #14181c;
-  --editor-gutter-fg: #6b7684;
-  --editor-indent-guide: #232a31;
-  --editor-minimap: #14181c;
+  --editor-line-highlight: #282828;
+  --editor-selection: #264f78;
+  --editor-gutter: #1f1f1f;
+  --editor-gutter-fg: #6e7681;
+  --editor-indent-guide: #404040;
+  --editor-minimap: #1f1f1f;
+
+  /* VS Code workbench tokens */
+  --titlebar-bg: #181818;
+  --statusbar-bg: #181818;
+  --statusbar-fg: #cccccc;
+  --statusbar-running-bg: #0078d4;
+  --statusbar-remote-bg: #0078d4;
+  --statusbar-item-hover: rgba(255, 255, 255, 0.12);
+  --tab-active-fg: #ffffff;
+  --tab-inactive-fg: #9d9d9d;
+  --list-focus-bg: #04395e;
+  --list-focus-outline: #0078d4;
+  --input-bg: #313131;
+  --input-border: #3c3c3c;
+  --button-bg: #0078d4;
+  --button-hover: #026ec1;
+  --button-fg: #ffffff;
+  --button-secondary-bg: #313131;
+  --badge-bg: #616161;
+  --badge-fg: #f8f8f8;
+  --activity-badge-bg: #0078d4;
+  --menu-bg: #1f1f1f;
+  --menu-border: #454545;
+  --menu-selection-bg: #0078d4;
+  --keybinding-bg: rgba(128, 128, 128, 0.17);
+  --keybinding-border: rgba(51, 51, 51, 0.6);
+  --sash-hover: #0078d4;
+  --scrollbar: rgba(121, 121, 121, 0.4);
+  --scrollbar-hover: rgba(100, 100, 100, 0.7);
+  --scrollbar-active: rgba(191, 191, 191, 0.4);
+  --activity-fg: #d7d7d7;
+  --activity-inactive-fg: #868686;
 
   /* Chrome metrics */
   --h-activitybar: 48px;
-  --h-titlebar: 34px;
-  --h-tabbar: 36px;
-  --h-statusbar: 24px;
-  --w-sidebar: 248px;
-  --h-panel: 208px;
+  --h-titlebar: 35px;
+  --h-tabbar: 35px;
+  --h-statusbar: 22px;
+  --w-sidebar: 256px;
+  --h-panel: 220px;
   --h-row: 22px;
-  --radius: 4px;
+  --radius: 3px;
   --radius-lg: 6px;
-  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.6), 0 0 0 1px var(--border-strong);
-  --shadow-float: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --shadow-overlay: 0 0 8px 2px rgba(0, 0, 0, 0.36);
+  --shadow-float: 0 2px 8px rgba(0, 0, 0, 0.36);
 
   /* Typography */
-  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-mono: 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
-  --fs-ui: 12px;
-  --fs-small: 11px;
-  --fs-mono: 13px;
-  --lh-ui: 1.5;
-  --lh-mono: 1.54;
+  --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, Ubuntu, 'Droid Sans', sans-serif;
+  --font-mono: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  --fs-ui: 13px;
+  --fs-small: 12px;
+  --fs-mono: 14px;
+  --lh-ui: 1.4;
+  --lh-mono: 1.36;
 }
 
 [data-theme='light'] {
-  --bg-app: #ffffff;
-  --bg-panel: #f6f8fa;
+  color-scheme: light;
+  --bg-app: #f8f8f8;
+  --bg-panel: #f8f8f8;
   --bg-editor: #ffffff;
-  --bg-elevated: #ffffff;
-  --bg-surface: #ffffff;
+  --bg-elevated: #f3f3f3;
+  --bg-surface: #eeeeee;
   --bg-overlay: #ffffff;
-  --bg-hover: #eef1f5;
-  --bg-active: #e3e8ef;
-  --bg-selected: #dbeafe;
+  --bg-hover: #f2f2f2;
+  --bg-active: #e4e6f1;
+  --bg-selected: #e4e6f1;
 
-  --fg-primary: #1c2129;
-  --fg-secondary: #57606a;
-  --fg-tertiary: #8b949e;
-  --fg-disabled: #b1b8c0;
+  --fg-primary: #3b3b3b;
+  --fg-secondary: #616161;
+  --fg-tertiary: #868686;
+  --fg-disabled: #a0a0a0;
   --fg-inverse: #ffffff;
 
-  --border: #e1e6ec;
-  --border-strong: #cdd5de;
-  --focus-ring: #0969da;
+  --border: #e5e5e5;
+  --border-strong: #cecece;
+  --border-contrast: #999999;
+  --focus-ring: #005fb8;
 
-  --accent: #0969da;
-  --accent-hover: #0a5fc2;
-  --accent-muted: #dbeafe;
+  --accent: #005fb8;
+  --accent-hover: #0258a8;
+  --accent-muted: #cce5ff;
   --accent-fg: #ffffff;
 
-  --error: #cf222e;
-  --error-bg: #ffebe9;
-  --warning: #9a6700;
-  --warning-bg: #fff8c5;
-  --info: #0969da;
-  --info-bg: #ddf4ff;
-  --success: #1a7f37;
-  --success-bg: #dafbe1;
+  --error: #e51400;
+  --error-bg: #f8d7da;
+  --warning: #bf8803;
+  --warning-bg: #fff3cd;
+  --info: #1a85ff;
+  --info-bg: #d6ebff;
+  --success: #388a34;
+  --success-bg: #d4edda;
 
-  --syn-keyword: #cf222e;
-  --syn-keyword-control: #cf222e;
-  --syn-type: #953800;
-  --syn-class: #953800;
-  --syn-interface: #953800;
-  --syn-enum: #953800;
-  --syn-function: #8250df;
-  --syn-method: #8250df;
-  --syn-variable: #1c2129;
-  --syn-parameter: #953800;
-  --syn-property: #0550ae;
-  --syn-constant: #0550ae;
-  --syn-number: #0550ae;
-  --syn-string: #0a7d3e;
-  --syn-string-template: #0a7d3e;
-  --syn-escape: #0f7b8a;
-  --syn-comment: #6e7781;
-  --syn-comment-doc: #57606a;
-  --syn-operator: #0f7b8a;
-  --syn-regexp: #953800;
-  --syn-decorator: #8250df;
-  --syn-invalid: #cf222e;
+  /* Syntax — VS Code Light+ */
+  --syn-keyword: #0000ff;
+  --syn-keyword-control: #af00db;
+  --syn-type: #267f99;
+  --syn-class: #267f99;
+  --syn-interface: #267f99;
+  --syn-enum: #267f99;
+  --syn-function: #795e26;
+  --syn-method: #795e26;
+  --syn-variable: #001080;
+  --syn-parameter: #001080;
+  --syn-property: #001080;
+  --syn-constant: #0070c1;
+  --syn-number: #098658;
+  --syn-string: #a31515;
+  --syn-string-template: #a31515;
+  --syn-escape: #ee0000;
+  --syn-comment: #008000;
+  --syn-comment-doc: #008000;
+  --syn-operator: #000000;
+  --syn-regexp: #811f3f;
+  --syn-decorator: #795e26;
+  --syn-invalid: #cd3131;
 
-  --editor-line-highlight: #f6f8fa;
-  --editor-selection: #dbeafe;
+  --editor-line-highlight: #eeeeee;
+  --editor-selection: #add6ff;
   --editor-gutter: #ffffff;
-  --editor-gutter-fg: #8b949e;
-  --editor-indent-guide: #eaeef2;
+  --editor-gutter-fg: #6e7681;
+  --editor-indent-guide: #d3d3d3;
   --editor-minimap: #ffffff;
 
-  --shadow-overlay: 0 12px 32px rgba(31, 35, 40, 0.18), 0 0 0 1px var(--border-strong);
-  --shadow-float: 0 6px 18px rgba(31, 35, 40, 0.14);
+  --titlebar-bg: #f8f8f8;
+  --statusbar-bg: #f8f8f8;
+  --statusbar-fg: #3b3b3b;
+  --statusbar-running-bg: #005fb8;
+  --statusbar-remote-bg: #005fb8;
+  --statusbar-item-hover: rgba(0, 0, 0, 0.08);
+  --tab-active-fg: #3b3b3b;
+  --tab-inactive-fg: #616161;
+  --list-focus-bg: #cce5ff;
+  --list-focus-outline: #005fb8;
+  --input-bg: #ffffff;
+  --input-border: #cecece;
+  --button-bg: #005fb8;
+  --button-hover: #0258a8;
+  --button-fg: #ffffff;
+  --button-secondary-bg: #e5e5e5;
+  --badge-bg: #cccccc;
+  --badge-fg: #3b3b3b;
+  --activity-badge-bg: #005fb8;
+  --menu-bg: #ffffff;
+  --menu-border: #cecece;
+  --menu-selection-bg: #005fb8;
+  --keybinding-bg: rgba(221, 221, 221, 0.4);
+  --keybinding-border: rgba(204, 204, 204, 0.6);
+  --sash-hover: #005fb8;
+  --scrollbar: rgba(100, 100, 100, 0.4);
+  --scrollbar-hover: rgba(100, 100, 100, 0.7);
+  --scrollbar-active: rgba(0, 0, 0, 0.6);
+  --activity-fg: #3b3b3b;
+  --activity-inactive-fg: #616161;
+
+  --shadow-overlay: 0 0 8px 2px rgba(0, 0, 0, 0.16);
+  --shadow-float: 0 2px 8px rgba(0, 0, 0, 0.16);
 }

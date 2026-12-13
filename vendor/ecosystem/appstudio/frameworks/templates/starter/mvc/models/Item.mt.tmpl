@@ -1,0 +1,22 @@
+// models/Item.mt — {{APP_NAME}}
+// Pure domain model & input validation (no UI or Storage imports).
+
+import "vendor/studio/Validate" as val;
+
+public fn make_item(id: string, title: string, done: bool = false) -> map {
+    return {
+        "id": id,
+        "title": title,
+        "done": done,
+    };
+}
+
+public fn validate_item(title: string) -> map {
+    let v = val.validator()
+        .field("title", title, [
+            (x) => val.required(x, "Item title is required"),
+            (x) => val.min_len(x, 2, "Title must be at least 2 characters"),
+            (x) => val.max_len(x, 80, "Title cannot exceed 80 characters"),
+        ]);
+    return v.to_result({"title": string(title).trim()});
+}

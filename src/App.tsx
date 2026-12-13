@@ -1,29 +1,35 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import * as monaco from 'monaco-editor';
-import { Editor } from './components/Editor';
+import { Editor, isSpid3rSource, languageForPath } from './components/Editor';
 import { Explorer } from './components/Explorer';
 import { Panel } from './components/Panel';
 import { StatusBar } from './components/StatusBar';
 import { Tabs } from './components/Tabs';
 import { AIPane } from './components/AIPane';
 import { Palette, type Command } from './components/Palette';
-import {
-  IconFiles,
-  IconLogo,
-  IconOutline,
-  IconSearch,
-  IconRefresh,
-  IconSidebar,
-} from './components/icons';
+import { MenuBar, type TopMenu } from './components/MenuBar';
+import { RunView } from './components/RunView';
+import { EcosystemView } from './components/EcosystemView';
+import { SplashScreen } from './components/SplashScreen';
+import { EcosystemWizard } from './components/EcosystemWizard';
+import { Codicon, IconFileCode } from './components/icons';
 import { IdeContext, initialState, reducer, type SidebarView } from './state/ide';
 import { setupMonaco, applyTheme } from './lib/monaco-setup';
 import { LspClient, pathToUri } from './lib/lsp';
 import { uriToPath } from './lib/uri';
 import { AiClient, statusToAction, type Proposal } from './lib/ai';
+import {
+  isDestructiveSnippetOverwrite,
+  minimalLineSpan,
+  relocateSpan,
+  surgicalRevert,
+} from './lib/exact-patch';
 import { ChangeJournal } from './lib/change-journal';
 import { normalizeWorkspacePath } from './lib/chat-actions';
 import { ModelSetup } from './components/ModelSetup';
 import { ProvidersSetup } from './components/ProvidersSetup';
+import { StorageHubModal, type StorageHubTab } from './components/StorageHubModal';
+import { ToolchainSetupModal } from './components/ToolchainSetupModal';
 import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
 import {
   api,
@@ -34,6 +40,9 @@ import {
   parseDisasm,
   wsUrl,
   type Diagnostic,
+  type EcosystemMode,
+  type EcosystemProjectMeta,
+  type EcosystemSwitchResponse,
 } from './lib/api';
 
 interface Toast {
@@ -46,25 +55,60 @@ export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [cursor, setCursor] = useState({ line: 1, column: 1, selected: 0 });
   const [palette, setPalette] = useState<'commands' | 'files' | null>(null);
+  const [paletteQuery, setPaletteQuery] = useState('');
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [outline, setOutline] = useState<Array<{ name: string; kind: number; line: number }>>([]);
   const [booted, setBooted] = useState(false);
+
+  const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const forceWizard = Boolean(searchParams?.has('wizard'));
+  const forceSplash = Boolean(searchParams?.has('splash'));
+  const isAutomated =
+    typeof navigator !== 'undefined' && Boolean(navigator.webdriver) && !forceSplash && !forceWizard;
+  const [showSplash, setShowSplash] = useState(() => !isAutomated && !forceWizard);
+  const [wizardOpen, setWizardOpen] = useState(() => !isAutomated && forceWizard);
+  const [ecoProjects, setEcoProjects] = useState<EcosystemProjectMeta[]>([]);
+  const [ecoBusy, setEcoBusy] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const [manageOpen, setManageOpen] = useState(false);
+  const manageRef = useRef<HTMLDivElement>(null);
+
+  const openPalette = useCallback((mode: 'commands' | 'files', initialQuery = '') => {
+    setPaletteQuery(initialQuery);
+    setPalette(mode);
+  }, []);
+
   /** First-run model manager (Phase 8). */
   const [setupOpen, setSetupOpen] = useState(false);
-  /**
-   * The model the manager should download immediately on open, when the caller
-   * names one (the pane's "…— download" button). The palette and first-run
-   * auto-open pass no target: they want the plain inventory view.
-   */
   const [setupTarget, setSetupTarget] = useState<string | null>(null);
   const openSetup = useCallback((modelId?: string) => {
     setSetupTarget(modelId ?? null);
     setSetupOpen(true);
   }, []);
-  /** Custom-endpoint manager — "bring your own OpenAI-compatible API". */
   const [providersOpen, setProvidersOpen] = useState(false);
   const openProviders = useCallback(() => setProvidersOpen(true), []);
-  const [sidebarWidth, setSidebarWidth] = useState(248);
+  const [storageHubOpen, setStorageHubOpen] = useState(false);
+  const [storageHubTab, setStorageHubTab] = useState<StorageHubTab>('storage');
+  const [toolchainOpen, setToolchainOpen] = useState(false);
+  const [toolchainBannerDismissed, setToolchainBannerDismissed] = useState(false);
+  const openStorageHub = useCallback((initialTab: StorageHubTab = 'storage') => {
+    setSetupOpen(false);
+    setProvidersOpen(false);
+    setToolchainOpen(false);
+    setStorageHubTab(initialTab);
+    setStorageHubOpen(true);
+  }, []);
+  const openToolchain = useCallback(() => {
+    setSetupOpen(false);
+    setProvidersOpen(false);
+    setStorageHubOpen(false);
+    setToolchainOpen(true);
+  }, []);
+  const [sidebarWidth, setSidebarWidth] = useState(256);
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  );
   const [isNarrow, setIsNarrow] = useState(() =>
     typeof window !== 'undefined' ? window.matchMedia('(max-width: 860px)').matches : false
   );
@@ -123,7 +167,9 @@ export function App() {
 
   /** Forwards edited text to the language server (debounced inside the client). */
   const handleContentChange = useCallback((path: string, value: string) => {
-    lspRef.current?.changeDocument(pathToUri(path), value);
+    if (isSpid3rSource(path)) {
+      lspRef.current?.changeDocument(pathToUri(path), value);
+    }
   }, []);
 
   useEffect(() => {
@@ -157,6 +203,7 @@ export function App() {
       document.body.style.cursor = '';
     };
     const onResize = () => {
+      setViewportWidth(window.innerWidth);
       const max = Math.max(180, Math.min(480, window.innerWidth - 220));
       setSidebarWidth((w) => Math.max(160, Math.min(max, w)));
     };
@@ -194,7 +241,26 @@ export function App() {
           rootPath: info.workspace,
         });
         if (!info.spid3r.available) {
-          toast('spid3r executable not found — set SPID3R_BIN or install the toolchain.', 'error');
+          toast('spid3r executable not found — install or link the toolchain inside IDE.', 'warning');
+        }
+        const eco = await api.ecosystemStatus().catch(() => null);
+        if (eco && !cancelled) {
+          setEcoProjects(eco.projects);
+          dispatch({
+            type: 'setEcosystem',
+            patch: {
+              mode: eco.active.mode,
+              projectName: eco.active.name,
+              slug: eco.active.slug,
+              webServerUrl: eco.servers.web.url || null,
+              mobilePreviewUrl: eco.servers.mobilePreview.url || null,
+              previewUrl: eco.servers.web.url
+                ? '/eco-preview/web/'
+                : eco.servers.mobilePreview.url
+                  ? '/eco-preview/mobile-preview/'
+                  : null,
+            },
+          });
         }
       } catch (err) {
         toast(`Bridge unreachable: ${(err as Error).message}`, 'error');
@@ -316,6 +382,32 @@ export function App() {
     if (!state.ai.enabled) aiRef.current?.stop();
   }, [state.ai.enabled]);
 
+  useEffect(() => {
+    const onToolchainChanged = async () => {
+      try {
+        const info = await api.info();
+        dispatch({
+          type: 'setInfo',
+          version: info.spid3r.version,
+          available: info.spid3r.available,
+          rootPath: info.workspace,
+        });
+        if (info.spid3r.available) {
+          setToolchainBannerDismissed(false);
+          const docs = stateRef.current.tabs
+            .filter((t) => isSpid3rSource(t.path))
+            .map((t) => ({ uri: pathToUri(t.path), text: t.content }));
+          lspRef.current?.restart(wsUrl('/lsp'));
+          setTimeout(() => lspRef.current?.reopenDocuments(docs), 700);
+        }
+      } catch {
+        /* ignore transient bridge errors */
+      }
+    };
+    window.addEventListener('spid3r:toolchain-changed', onToolchainChanged);
+    return () => window.removeEventListener('spid3r:toolchain-changed', onToolchainChanged);
+  }, []);
+
   const openFile = useCallback(
     async (path: string, name: string) => {
       const existing = stateRef.current.tabs.find((t) => t.path === path);
@@ -330,9 +422,11 @@ export function App() {
         const res = await api.readFile(path);
         dispatch({
           type: 'openTab',
-          tab: { path, name, content: res.content, savedContent: res.content, language: 'spid3r' },
+          tab: { path, name, content: res.content, savedContent: res.content, language: languageForPath(path) },
         });
-        lspRef.current?.openDocument(pathToUri(path), res.content);
+        if (isSpid3rSource(path)) {
+          lspRef.current?.openDocument(pathToUri(path), res.content);
+        }
         if (window.matchMedia('(max-width: 860px)').matches) {
           dispatch({ type: 'setSidebarVisible', visible: false });
         }
@@ -373,25 +467,18 @@ export function App() {
     [openFile, toast]
   );
 
-  /** Closes a tab, prompting first if the buffer has unsaved edits. */
   const closeTabSafe = useCallback((path: string) => {
     const tab = stateRef.current.tabs.find((t) => t.path === path);
     if (tab && tab.content !== tab.savedContent) {
       if (!window.confirm(`"${tab.name}" has unsaved changes. Close without saving?`)) return;
     }
-    lspRef.current?.closeDocument(pathToUri(path));
+    if (isSpid3rSource(path)) lspRef.current?.closeDocument(pathToUri(path));
     dispatch({ type: 'closeTab', path });
   }, []);
 
-  /**
-   * Keeps the language server in step with a file rename: drop the document at
-   * the old URI so the server stops publishing diagnostics for a path that no
-   * longer exists, then announce the buffer under its new URI so the renamed
-   * file keeps hover, completion and diagnostics.
-   */
   const handleTabRenamed = useCallback((from: string, to: string, content: string) => {
-    lspRef.current?.closeDocument(pathToUri(from));
-    lspRef.current?.openDocument(pathToUri(to), content);
+    if (isSpid3rSource(from)) lspRef.current?.closeDocument(pathToUri(from));
+    if (isSpid3rSource(to)) lspRef.current?.openDocument(pathToUri(to), content);
   }, []);
 
   const saveActive = useCallback(async () => {
@@ -401,7 +488,7 @@ export function App() {
       await api.writeFile(tab.path, tab.content);
       dispatch({ type: 'markSaved', path: tab.path, content: tab.content });
       dispatch({ type: 'setStatus', status: `Saved ${tab.name}` });
-      void checkFile(tab.path);
+      if (isSpid3rSource(tab.path)) void checkFile(tab.path);
     } catch (err) {
       toast(`Save failed: ${(err as Error).message}`, 'error');
     }
@@ -459,19 +546,29 @@ export function App() {
 
         let nextContent: string;
         if (proposal) {
-          const stillMatches = baseline.slice(proposal.regionStart, proposal.regionEnd) === proposal.original;
-          if (!stillMatches) {
+          const located = relocateSpan(baseline, proposal.original, proposal.regionStart, proposal.regionEnd);
+          if (!located) {
             toast(
               `${target} changed since this change was proposed — ask the AI again so the diff is recomputed.`,
               'error'
             );
             return false;
           }
-          nextContent = baseline.slice(0, proposal.regionStart) + proposal.proposed + baseline.slice(proposal.regionEnd);
+          nextContent = baseline.slice(0, located.start) + proposal.proposed + baseline.slice(located.end);
+        } else if (isDestructiveSnippetOverwrite(baseline, content)) {
+          // AI returned a short snippet without a precomputed span: anchor it via the AST/patch engine
+          // instead of replacing the entire file and destroying surrounding code.
+          const patched = await api.aiPatch({ baseline, proposed: content }).catch(() => null);
+          if (!patched?.ok || typeof patched.text !== 'string') {
+            toast(
+              `Blocked partial overwrite of ${target} (${patched?.error || 'could not locate target region'}). Ask the AI to target a specific function or block.`,
+              'error'
+            );
+            return false;
+          }
+          nextContent = patched.text;
         } else {
-          // No proposal means a whole-file write (create, or an agent result
-          // that carries the full candidate). It is still compared against the
-          // baseline so an accidental empty write is impossible.
+          // Whole-file create or verified full-file replacement.
           nextContent = content;
         }
 
@@ -479,22 +576,19 @@ export function App() {
           const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
           if (model) {
             const editor = monaco.editor.getEditors().find((e) => e.getModel() === model);
-            const useSpan =
-              proposal && model.getValue().slice(proposal.regionStart, proposal.regionEnd) === proposal.original;
-            const range = useSpan
-              ? (() => {
-                  const s = model.getPositionAt(proposal!.regionStart);
-                  const e = model.getPositionAt(proposal!.regionEnd);
-                  return new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column);
-                })()
-              : model.getFullModelRange();
-            const text = useSpan ? proposal!.proposed : nextContent;
-            if (editor) {
-              editor.executeEdits('spid3r-ai', [{ range, text, forceMoveMarkers: true }]);
-            } else {
-              model.pushEditOperations([], [{ range, text }], () => null);
+            const curVal = model.getValue();
+            const diffSpan = minimalLineSpan(curVal, nextContent);
+            if (diffSpan.changed) {
+              const s = model.getPositionAt(diffSpan.start);
+              const e = model.getPositionAt(diffSpan.end);
+              const range = new monaco.Range(s.lineNumber, s.column, e.lineNumber, e.column);
+              if (editor) {
+                editor.executeEdits('spid3r-ai', [{ range, text: diffSpan.replacement, forceMoveMarkers: true }]);
+              } else {
+                model.pushEditOperations([], [{ range, text: diffSpan.replacement }], () => null);
+              }
+              nextContent = model.getValue();
             }
-            nextContent = model.getValue();
           }
           await api.writeFile(target, nextContent);
           dispatch({ type: 'markSaved', path: target, content: nextContent });
@@ -1029,9 +1123,10 @@ export function App() {
     const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
     if (!model) return false;
     const current = model.getValue();
-    if (current.slice(proposal.regionStart, proposal.regionEnd) !== proposal.original) return false;
-    const start = model.getPositionAt(proposal.regionStart);
-    const end = model.getPositionAt(proposal.regionEnd);
+    const located = relocateSpan(current, proposal.original, proposal.regionStart, proposal.regionEnd);
+    if (!located) return false;
+    const start = model.getPositionAt(located.start);
+    const end = model.getPositionAt(located.end);
     const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
     const editors = monaco.editor.getEditors();
     const editor = editors.find((e) => e.getModel() === model);
@@ -1054,21 +1149,22 @@ export function App() {
   }, []);
 
   /**
-   * Replaces a whole buffer through the editor, so the change lands on Monaco's
-   * undo stack and the tab is marked dirty rather than saved.
-   *
-   * A file that is not open has no buffer to edit, so the reversal goes to disk
-   * instead — the user clicked Undo on a change that was already written, and
-   * leaving the file in the assistant's state would be the wrong answer.
+   * Replaces only the minimal changed span through the editor, preserving cursor, folds,
+   * and unrelated edits on Monaco's undo stack while marking the tab dirty.
    */
   const setBufferContent = useCallback(async (path: string, text: string): Promise<boolean> => {
     const target = normalizeWorkspacePath(path);
     const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(target));
     if (model) {
-      const range = model.getFullModelRange();
+      const cur = model.getValue();
+      const span = minimalLineSpan(cur, text);
+      if (!span.changed) return true;
+      const start = model.getPositionAt(span.start);
+      const end = model.getPositionAt(span.end);
+      const range = new monaco.Range(start.lineNumber, start.column, end.lineNumber, end.column);
       const editor = monaco.editor.getEditors().find((e) => e.getModel() === model);
-      if (editor) editor.executeEdits('spid3r-ai-journal', [{ range, text, forceMoveMarkers: true }]);
-      else model.pushEditOperations([], [{ range, text }], () => null);
+      if (editor) editor.executeEdits('spid3r-ai-journal', [{ range, text: span.replacement, forceMoveMarkers: true }]);
+      else model.pushEditOperations([], [{ range, text: span.replacement }], () => null);
       return true;
     }
     const tab = stateRef.current.tabs.find((t) => t.path === target);
@@ -1101,7 +1197,7 @@ export function App() {
     return tab ? tab.content : null;
   }, []);
 
-  /** Takes back the last AI change to a file. */
+  /** Takes back the last AI change to a file cleanly without clobbering unrelated edits. */
   const undoAiChange = useCallback(
     async (path: string): Promise<boolean> => {
       const target = normalizeWorkspacePath(path);
@@ -1111,14 +1207,18 @@ export function App() {
         return false;
       }
       const current = currentTextOf(target);
-      if (current !== null && current !== record.after) {
+      const revertPlan =
+        current === null
+          ? { ok: true as const, text: record.before }
+          : surgicalRevert(current, record.before, record.after);
+      if (!revertPlan.ok) {
         toast(
-          `${target} changed after the assistant edited it — undo would overwrite your edits. Use Revert to review, or Ctrl+Z in the editor.`,
+          `${target} changed right inside the AI-edited block — undo would overwrite your edits. Use Ctrl+Z in the editor.`,
           'warning'
         );
         return false;
       }
-      if (!(await setBufferContent(target, record.before))) return false;
+      if (!(await setBufferContent(target, revertPlan.text))) return false;
       journalRef.current.markUndone(target);
       toast(`Undid the AI change to ${target} — Ctrl+S to save.`, 'success');
       return true;
@@ -1126,7 +1226,7 @@ export function App() {
     [currentTextOf, setBufferContent, toast]
   );
 
-  /** Re-applies an AI change that was undone. */
+  /** Re-applies an AI change that was undone cleanly. */
   const redoAiChange = useCallback(
     async (path: string): Promise<boolean> => {
       const target = normalizeWorkspacePath(path);
@@ -1136,11 +1236,15 @@ export function App() {
         return false;
       }
       const current = currentTextOf(target);
-      if (current !== null && current !== record.before) {
-        toast(`${target} changed since the undo — redo would overwrite your edits.`, 'warning');
+      const redoPlan =
+        current === null
+          ? { ok: true as const, text: record.after }
+          : surgicalRevert(current, record.after, record.before);
+      if (!redoPlan.ok) {
+        toast(`${target} changed right inside that block since undo — redo would overwrite your edits.`, 'warning');
         return false;
       }
-      if (!(await setBufferContent(target, record.after))) return false;
+      if (!(await setBufferContent(target, redoPlan.text))) return false;
       journalRef.current.markRedone(target);
       toast(`Re-applied the AI change to ${target} — Ctrl+S to save.`, 'success');
       return true;
@@ -1149,9 +1253,8 @@ export function App() {
   );
 
   /**
-   * Puts a file back the way it was before the assistant first touched it.
-   * Deliberately distinct from Undo: after five AI edits, "get me back to where
-   * I started" is one click, not five.
+   * Puts the AI-edited regions back the way they were before the assistant first touched the file,
+   * preserving unrelated user edits outside the AI hunks when safe.
    */
   const revertAiChange = useCallback(
     async (path: string): Promise<boolean> => {
@@ -1162,14 +1265,18 @@ export function App() {
         return false;
       }
       const current = currentTextOf(target);
-      if (current !== null && current !== revert.expect) {
+      const revertPlan =
+        current === null
+          ? { ok: true as const, text: revert.text }
+          : surgicalRevert(current, revert.text, revert.expect);
+      if (!revertPlan.ok) {
         toast(
-          `${target} changed after the assistant's last edit — revert would overwrite your work. Save or copy it first.`,
+          `${target} changed right inside the assistant's edited block — revert would overwrite your work. Save or copy it first.`,
           'warning'
         );
         return false;
       }
-      if (!(await setBufferContent(target, revert.text))) return false;
+      if (!(await setBufferContent(target, revertPlan.text))) return false;
       journalRef.current.markReverted(target);
       toast(
         `Reverted ${revert.count} AI change${revert.count === 1 ? '' : 's'} to ${target} — Ctrl+S to save.`,
@@ -1249,35 +1356,184 @@ export function App() {
     };
   }, [state.activePath, state.tabs, state.lspStatus]);
 
+  // ------------------------------------------------------------ ecosystem
+
+  const refreshWorkspaceTree = useCallback(async () => {
+    try {
+      const res = await api.listDir('.');
+      const toNode = (e: { name: string; path: string; isDir: boolean }) => ({
+        name: e.name,
+        path: e.path,
+        isDir: e.isDir,
+        children: e.isDir ? [] : undefined,
+        expanded: false,
+      });
+      dispatch({ type: 'setTree', tree: res.items.map(toNode), rootPath: res.path });
+      const eco = await api.ecosystemStatus().catch(() => null);
+      if (eco) setEcoProjects(eco.projects);
+    } catch (err) {
+      toast(`Could not refresh workspace: ${(err as Error).message}`, 'error');
+    }
+  }, [toast]);
+
+  const applyEcosystemSwitch = useCallback(
+    async (res: EcosystemSwitchResponse) => {
+      for (const tab of stateRef.current.tabs) {
+        if (isSpid3rSource(tab.path)) lspRef.current?.closeDocument(pathToUri(tab.path));
+      }
+      dispatch({
+        type: 'resetWorkspace',
+        rootPath: res.workspace,
+        mode: res.project.mode,
+        projectName: res.project.name,
+        slug: res.project.slug,
+      });
+      lspRef.current?.restart(wsUrl('/lsp'));
+      aiRef.current?.reconnect();
+
+      const treeRes = await api.listDir('.');
+      const toNode = (e: { name: string; path: string; isDir: boolean }) => ({
+        name: e.name,
+        path: e.path,
+        isDir: e.isDir,
+        children: e.isDir ? [] : undefined,
+        expanded: false,
+      });
+      dispatch({ type: 'setTree', tree: treeRes.items.map(toNode), rootPath: res.workspace });
+
+      for (const rel of res.openFiles) {
+        try {
+          const f = await api.readFile(rel);
+          const name = rel.split('/').pop() || rel;
+          dispatch({
+            type: 'openTab',
+            tab: { path: rel, name, content: f.content, savedContent: f.content, language: languageForPath(rel) },
+          });
+          if (isSpid3rSource(rel)) {
+            setTimeout(() => lspRef.current?.openDocument(pathToUri(rel), f.content), 350);
+          }
+        } catch {
+          /* skip missing optional file */
+        }
+      }
+      if (res.activeFile) dispatch({ type: 'activateTab', path: res.activeFile });
+
+      const eco = await api.ecosystemStatus().catch(() => null);
+      if (eco) setEcoProjects(eco.projects);
+
+      if (res.project.mode === 'mobile' || res.project.mode === 'native' || res.project.mode === 'web' || res.project.mode === 'combined') {
+        dispatch({ type: 'setSidebarView', view: 'ecosystem' });
+      } else {
+        dispatch({ type: 'setSidebarView', view: 'explorer' });
+      }
+      try {
+        sessionStorage.setItem('spid3r.ide.wizardDone', '1');
+      } catch {
+        /* ignore */
+      }
+      setWizardOpen(false);
+      toast(`Opened ${res.project.name} (${res.project.mode})`, 'success');
+    },
+    [toast]
+  );
+
+  const handleCreateEcosystem = useCallback(
+    async (mode: EcosystemMode, name: string) => {
+      setEcoBusy(true);
+      try {
+        const res = await api.ecosystemCreate({ mode, name });
+        await applyEcosystemSwitch(res);
+      } catch (err) {
+        toast(`Could not create project: ${(err as Error).message}`, 'error');
+      } finally {
+        setEcoBusy(false);
+      }
+    },
+    [applyEcosystemSwitch, toast]
+  );
+
+  const handleSelectEcosystem = useCallback(
+    async (slug: string) => {
+      setEcoBusy(true);
+      try {
+        const res = await api.ecosystemSelect({ slug });
+        await applyEcosystemSwitch(res);
+      } catch (err) {
+        toast(`Could not switch project: ${(err as Error).message}`, 'error');
+      } finally {
+        setEcoBusy(false);
+      }
+    },
+    [applyEcosystemSwitch, toast]
+  );
+
+  useEffect(() => {
+    if (state.sidebarVisible && state.sidebarView === 'search') {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+  }, [state.sidebarVisible, state.sidebarView]);
+
+  useEffect(() => {
+    if (!manageOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (manageRef.current && !manageRef.current.contains(e.target as Node)) setManageOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setManageOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [manageOpen]);
+
   // ------------------------------------------------------------ keyboard
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.ctrlKey || e.metaKey;
-      if (mod && e.shiftKey && e.key.toLowerCase() === 'p') {
+      const key = e.key.toLowerCase();
+      if (mod && e.shiftKey && key === 'p') {
         e.preventDefault();
-        setPalette('commands');
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'p') {
+        openPalette('commands');
+      } else if (mod && e.shiftKey && key === 'e') {
         e.preventDefault();
-        setPalette('files');
-      } else if (mod && e.key.toLowerCase() === 's') {
+        dispatch({ type: 'setSidebarView', view: 'explorer' });
+      } else if (mod && e.shiftKey && key === 'f') {
         e.preventDefault();
-        void saveActive();
-      } else if (mod && e.key.toLowerCase() === 'j') {
+        dispatch({ type: 'setSidebarView', view: 'search' });
+      } else if (mod && e.shiftKey && key === 'd') {
         e.preventDefault();
-        dispatch({ type: 'togglePanel' });
-      } else if (mod && e.shiftKey && e.key.toLowerCase() === 'b') {
+        dispatch({ type: 'setSidebarView', view: 'run' });
+      } else if (mod && e.shiftKey && key === 'm') {
+        e.preventDefault();
+        dispatch({ type: 'setPanelTab', tab: 'problems' });
+      } else if (mod && e.shiftKey && key === 'b') {
         e.preventDefault();
         void buildNative();
-      } else if (mod && !e.shiftKey && e.key.toLowerCase() === 'b') {
+      } else if (mod && e.altKey && key === 'i') {
+        e.preventDefault();
+        dispatch({ type: 'setAiChatVisible', visible: !stateRef.current.aiChatVisible });
+      } else if (mod && e.altKey && key === 'n') {
+        e.preventDefault();
+        setWizardOpen(true);
+      } else if (mod && !e.shiftKey && key === 'p') {
+        e.preventDefault();
+        openPalette('files');
+      } else if (mod && !e.shiftKey && key === 's') {
+        e.preventDefault();
+        void saveActive();
+      } else if (mod && !e.shiftKey && key === 'j') {
+        e.preventDefault();
+        dispatch({ type: 'togglePanel' });
+      } else if (mod && !e.shiftKey && key === 'b') {
         e.preventDefault();
         dispatch({ type: 'toggleSidebar' });
       } else if (mod && e.key === '`') {
         e.preventDefault();
         dispatch({ type: 'setPanelTab', tab: 'terminal' });
-      } else if (mod && e.altKey && e.key.toLowerCase() === 'i') {
-        e.preventDefault();
-        dispatch({ type: 'setAiChatVisible', visible: !stateRef.current.aiChatVisible });
       } else if (e.key === 'F5' && !e.shiftKey) {
         e.preventDefault();
         void runActive();
@@ -1288,12 +1544,47 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [saveActive, runActive, stopRun, buildNative]);
+  }, [saveActive, runActive, stopRun, buildNative, openPalette]);
 
   // ------------------------------------------------------------ commands
 
+  const editorAction = useCallback((id: string) => {
+    window.dispatchEvent(new CustomEvent('spid3r:editor-action', { detail: { id } }));
+  }, []);
+
   const commands: Command[] = useMemo(
     () => [
+      {
+        id: 'ecosystem.wizard',
+        title: 'File: New Ecosystem Project…',
+        group: 'File',
+        detail: 'Ctrl+Alt+N',
+        run: () => setWizardOpen(true),
+      },
+      {
+        id: 'ecosystem.storageHub',
+        title: 'Spid3r: Storage, AI Models & SDK Hub',
+        group: 'Ecosystem',
+        run: () => openStorageHub('storage'),
+      },
+      {
+        id: 'ecosystem.toolchain',
+        title: 'Spid3r: Install / Configure Spid3r Language Toolchain',
+        group: 'Ecosystem',
+        run: () => openToolchain(),
+      },
+      {
+        id: 'file.newFile',
+        title: 'File: New File',
+        group: 'File',
+        run: () => window.dispatchEvent(new Event('spid3r:explorer-new-file')),
+      },
+      {
+        id: 'file.newFolder',
+        title: 'File: New Folder',
+        group: 'File',
+        run: () => window.dispatchEvent(new Event('spid3r:explorer-new-folder')),
+      },
       { id: 'file.save', title: 'File: Save', group: 'File', detail: 'Ctrl+S', run: () => void saveActive() },
       {
         id: 'file.close',
@@ -1303,6 +1594,142 @@ export function App() {
           const p = stateRef.current.activePath;
           if (p) closeTabSafe(p);
         },
+      },
+      { id: 'edit.undo', title: 'Edit: Undo', group: 'Edit', detail: 'Ctrl+Z', run: () => editorAction('undo') },
+      { id: 'edit.redo', title: 'Edit: Redo', group: 'Edit', detail: 'Ctrl+Y', run: () => editorAction('redo') },
+      {
+        id: 'edit.cut',
+        title: 'Edit: Cut',
+        group: 'Edit',
+        detail: 'Ctrl+X',
+        run: () => editorAction('editor.action.clipboardCutAction'),
+      },
+      {
+        id: 'edit.copy',
+        title: 'Edit: Copy',
+        group: 'Edit',
+        detail: 'Ctrl+C',
+        run: () => editorAction('editor.action.clipboardCopyAction'),
+      },
+      {
+        id: 'edit.paste',
+        title: 'Edit: Paste',
+        group: 'Edit',
+        detail: 'Ctrl+V',
+        run: () => editorAction('editor.action.clipboardPasteAction'),
+      },
+      { id: 'edit.find', title: 'Edit: Find', group: 'Edit', detail: 'Ctrl+F', run: () => editorAction('actions.find') },
+      {
+        id: 'edit.replace',
+        title: 'Edit: Replace',
+        group: 'Edit',
+        detail: 'Ctrl+H',
+        run: () => editorAction('editor.action.startFindReplaceAction'),
+      },
+      {
+        id: 'edit.comment',
+        title: 'Edit: Toggle Line Comment',
+        group: 'Edit',
+        detail: 'Ctrl+/',
+        run: () => editorAction('editor.action.commentLine'),
+      },
+      {
+        id: 'format.document',
+        title: 'Format Document',
+        group: 'Editor',
+        detail: 'Shift+Alt+F',
+        run: () => void formatActive(),
+      },
+      {
+        id: 'selection.all',
+        title: 'Selection: Select All',
+        group: 'Selection',
+        detail: 'Ctrl+A',
+        run: () => editorAction('editor.action.selectAll'),
+      },
+      {
+        id: 'selection.expand',
+        title: 'Selection: Expand Selection',
+        group: 'Selection',
+        detail: 'Shift+Alt+Right',
+        run: () => editorAction('editor.action.smartSelect.expand'),
+      },
+      {
+        id: 'selection.shrink',
+        title: 'Selection: Shrink Selection',
+        group: 'Selection',
+        detail: 'Shift+Alt+Left',
+        run: () => editorAction('editor.action.smartSelect.shrink'),
+      },
+      {
+        id: 'selection.copyUp',
+        title: 'Selection: Copy Line Up',
+        group: 'Selection',
+        detail: 'Shift+Alt+Up',
+        run: () => editorAction('editor.action.copyLinesUpAction'),
+      },
+      {
+        id: 'selection.copyDown',
+        title: 'Selection: Copy Line Down',
+        group: 'Selection',
+        detail: 'Shift+Alt+Down',
+        run: () => editorAction('editor.action.copyLinesDownAction'),
+      },
+      {
+        id: 'selection.moveUp',
+        title: 'Selection: Move Line Up',
+        group: 'Selection',
+        detail: 'Alt+Up',
+        run: () => editorAction('editor.action.moveLinesUpAction'),
+      },
+      {
+        id: 'selection.moveDown',
+        title: 'Selection: Move Line Down',
+        group: 'Selection',
+        detail: 'Alt+Down',
+        run: () => editorAction('editor.action.moveLinesDownAction'),
+      },
+      {
+        id: 'selection.cursorAbove',
+        title: 'Selection: Add Cursor Above',
+        group: 'Selection',
+        detail: 'Ctrl+Alt+Up',
+        run: () => editorAction('editor.action.insertCursorAbove'),
+      },
+      {
+        id: 'selection.cursorBelow',
+        title: 'Selection: Add Cursor Below',
+        group: 'Selection',
+        detail: 'Ctrl+Alt+Down',
+        run: () => editorAction('editor.action.insertCursorBelow'),
+      },
+      {
+        id: 'go.file',
+        title: 'Go: Go to File…',
+        group: 'Go',
+        detail: 'Ctrl+P',
+        run: () => openPalette('files'),
+      },
+      {
+        id: 'go.line',
+        title: 'Go: Go to Line/Column…',
+        group: 'Go',
+        detail: 'Ctrl+G',
+        run: () => editorAction('editor.action.gotoLine'),
+      },
+      {
+        id: 'go.symbol',
+        title: 'Go: Go to Symbol in Editor…',
+        group: 'Go',
+        detail: 'Ctrl+Shift+O',
+        run: () => editorAction('editor.action.quickOutline'),
+      },
+      {
+        id: 'go.definition',
+        title: 'Go: Go to Definition',
+        group: 'Go',
+        detail: 'F12',
+        run: () => editorAction('editor.action.revealDefinition'),
       },
       { id: 'run.file', title: 'Run: Run Current File', group: 'Run', detail: 'F5', run: () => void runActive() },
       { id: 'run.profile', title: 'Run: Profile Current File', group: 'Run', run: () => void runActive(true) },
@@ -1315,6 +1742,7 @@ export function App() {
         run: () => void runComparison(),
       },
       { id: 'run.stop', title: 'Run: Stop', group: 'Run', detail: 'Shift+F5', run: stopRun },
+      { id: 'run.debug', title: 'Spid3r: Start Debug Session', group: 'Spid3r', run: debugActive },
       {
         id: 'run.bytecode',
         title: 'Spid3r: Show Bytecode / Disassembly',
@@ -1324,8 +1752,37 @@ export function App() {
           if (p) void loadBytecode(p);
         },
       },
-      { id: 'build.native', title: 'Spid3r: Build Native Executable', group: 'Spid3r', run: () => void buildNative() },
+      { id: 'build.native', title: 'Spid3r: Build Native Executable', group: 'Spid3r', detail: 'Ctrl+Shift+B', run: () => void buildNative() },
       { id: 'build.wasm', title: 'Spid3r: Bundle to WebAssembly', group: 'Spid3r', run: () => void bundleWasm() },
+      {
+        id: 'engine.tree',
+        title: 'Engine: Use AST Interpreter (tree)',
+        group: 'Engine',
+        run: () => dispatch({ type: 'setEngine', engine: 'tree' }),
+      },
+      {
+        id: 'engine.vm',
+        title: 'Engine: Use Bytecode VM (vm)',
+        group: 'Engine',
+        run: () => dispatch({ type: 'setEngine', engine: 'vm' }),
+      },
+      {
+        id: 'engine.native',
+        title: 'Engine: Use Native AOT (native)',
+        group: 'Engine',
+        run: () => dispatch({ type: 'setEngine', engine: 'native' }),
+      },
+      {
+        id: 'engine.jit',
+        title: 'Engine: Cycle JIT Mode (off / auto / eager)',
+        group: 'Engine',
+        detail: 'vm only',
+        run: () => {
+          const order = ['off', 'auto', 'eager'] as const;
+          const next = order[(order.indexOf(stateRef.current.jit) + 1) % order.length];
+          dispatch({ type: 'setJit', jit: next });
+        },
+      },
       { id: 'ai.complete', title: 'AI: Complete Current File (streaming test)', group: 'AI', run: () => void aiTestCompletion() },
       { id: 'ai.status', title: 'AI: Show Status and Models', group: 'AI', run: () => void aiShowStatus() },
       {
@@ -1379,48 +1836,26 @@ export function App() {
         detail: 'OpenAI-compatible',
         run: () => openProviders(),
       },
-      { id: 'run.debug', title: 'Spid3r: Start Debug Session', group: 'Spid3r', run: debugActive },
       {
-        id: 'engine.tree',
-        title: 'Engine: Use AST Interpreter (tree)',
-        group: 'Engine',
-        run: () => dispatch({ type: 'setEngine', engine: 'tree' }),
-      },
-      {
-        id: 'engine.vm',
-        title: 'Engine: Use Bytecode VM (vm)',
-        group: 'Engine',
-        run: () => dispatch({ type: 'setEngine', engine: 'vm' }),
-      },
-      {
-        id: 'engine.native',
-        title: 'Engine: Use Native AOT (native)',
-        group: 'Engine',
-        run: () => dispatch({ type: 'setEngine', engine: 'native' }),
-      },
-      {
-        id: 'engine.jit',
-        title: 'Engine: Cycle JIT Mode (off / auto / eager)',
-        group: 'Engine',
-        detail: 'vm only',
-        run: () => {
-          const order = ['off', 'auto', 'eager'] as const;
-          const next = order[(order.indexOf(stateRef.current.jit) + 1) % order.length];
-          dispatch({ type: 'setJit', jit: next });
-        },
-      },
-      {
-        id: 'format.document',
-        title: 'Format Document',
-        group: 'Editor',
-        detail: 'Shift+Alt+F',
-        run: () => void formatActive(),
+        id: 'palette.commands',
+        title: 'View: Show All Commands',
+        group: 'View',
+        detail: 'Ctrl+Shift+P',
+        run: () => openPalette('commands'),
       },
       {
         id: 'view.explorer',
         title: 'View: Show Explorer',
         group: 'View',
+        detail: 'Ctrl+Shift+E',
         run: () => dispatch({ type: 'setSidebarView', view: 'explorer' }),
+      },
+      {
+        id: 'view.search',
+        title: 'View: Show Search',
+        group: 'View',
+        detail: 'Ctrl+Shift+F',
+        run: () => dispatch({ type: 'setSidebarView', view: 'search' }),
       },
       {
         id: 'view.outline',
@@ -1429,10 +1864,30 @@ export function App() {
         run: () => dispatch({ type: 'setSidebarView', view: 'outline' }),
       },
       {
+        id: 'view.run',
+        title: 'View: Show Run and Debug',
+        group: 'View',
+        detail: 'Ctrl+Shift+D',
+        run: () => dispatch({ type: 'setSidebarView', view: 'run' }),
+      },
+      {
+        id: 'view.ecosystem',
+        title: 'View: Show Spid3r Ecosystem',
+        group: 'View',
+        run: () => dispatch({ type: 'setSidebarView', view: 'ecosystem' }),
+      },
+      {
         id: 'view.problems',
         title: 'View: Show Problems',
         group: 'View',
+        detail: 'Ctrl+Shift+M',
         run: () => dispatch({ type: 'setPanelTab', tab: 'problems' }),
+      },
+      {
+        id: 'view.output',
+        title: 'View: Show Output',
+        group: 'View',
+        run: () => dispatch({ type: 'setPanelTab', tab: 'output' }),
       },
       {
         id: 'view.terminal',
@@ -1442,11 +1897,52 @@ export function App() {
         run: () => dispatch({ type: 'setPanelTab', tab: 'terminal' }),
       },
       {
+        id: 'view.preview',
+        title: 'View: Show Live Web / Mobile Preview',
+        group: 'View',
+        run: () => dispatch({ type: 'setPanelTab', tab: 'preview' }),
+      },
+      {
+        id: 'view.bytecode',
+        title: 'View: Show Bytecode',
+        group: 'View',
+        run: () => dispatch({ type: 'setPanelTab', tab: 'bytecode' }),
+      },
+      {
+        id: 'view.profile',
+        title: 'View: Show Profile',
+        group: 'View',
+        run: () => dispatch({ type: 'setPanelTab', tab: 'profile' }),
+      },
+      {
+        id: 'view.toggleSidebar',
+        title: 'View: Toggle Primary Side Bar',
+        group: 'View',
+        detail: 'Ctrl+B',
+        run: () => dispatch({ type: 'toggleSidebar' }),
+      },
+      {
+        id: 'view.togglePanel',
+        title: 'View: Toggle Panel',
+        group: 'View',
+        detail: 'Ctrl+J',
+        run: () => dispatch({ type: 'togglePanel' }),
+      },
+      {
+        id: 'view.toggleChat',
+        title: 'View: Toggle Secondary Side Bar (Chat)',
+        group: 'View',
+        detail: 'Ctrl+Alt+I',
+        run: () => dispatch({ type: 'setAiChatVisible', visible: !stateRef.current.aiChatVisible }),
+      },
+      {
         id: 'lsp.restart',
         title: 'Language Server: Restart',
         group: 'Language',
         run: () => {
-          const docs = stateRef.current.tabs.map((t) => ({ uri: pathToUri(t.path), text: t.content }));
+          const docs = stateRef.current.tabs
+            .filter((t) => isSpid3rSource(t.path))
+            .map((t) => ({ uri: pathToUri(t.path), text: t.content }));
           lspRef.current?.restart(wsUrl('/lsp'));
           setTimeout(() => lspRef.current?.reopenDocuments(docs), 700);
           toast('Restarting language server…', 'info');
@@ -1461,14 +1957,234 @@ export function App() {
           applyTheme(next);
         },
       },
+      {
+        id: 'help.about',
+        title: 'Help: About Spid3r Studio',
+        group: 'Help',
+        run: () =>
+          toast(
+            `Spid3r Studio 0.1.0 · ${stateRef.current.spid3rVersion ? `spid3r v${stateRef.current.spid3rVersion}` : 'spid3r'}`,
+            'info'
+          ),
+      },
     ],
-    [saveActive, closeTabSafe, runActive, stopRun, runCoverage, runComparison, loadBytecode, buildNative, bundleWasm, debugActive, formatActive, aiTestCompletion, aiShowStatus, aiShowProject, aiShowPerf, queueAi, aiFixProblems, toast]
+    [
+      saveActive,
+      closeTabSafe,
+      editorAction,
+      openPalette,
+      runActive,
+      stopRun,
+      runCoverage,
+      runComparison,
+      loadBytecode,
+      buildNative,
+      bundleWasm,
+      debugActive,
+      formatActive,
+      aiTestCompletion,
+      aiShowStatus,
+      aiShowProject,
+      aiShowPerf,
+      queueAi,
+      aiFixProblems,
+      openSetup,
+      openProviders,
+      toast,
+    ]
   );
+
+  const cmdMap = useMemo(() => new Map(commands.map((c) => [c.id, c])), [commands]);
+
+  const menus: TopMenu[] = useMemo(() => {
+    const item = (id: string, labelOverride?: string, opts?: { checked?: boolean; disabled?: boolean }) => {
+      const cmd = cmdMap.get(id);
+      return {
+        label: labelOverride || cmd?.title.replace(/^[^:]+:\s*/, '') || id,
+        keybinding: cmd?.detail,
+        checked: opts?.checked,
+        disabled: opts?.disabled,
+        run: () => cmd?.run(),
+      };
+    };
+    return [
+      {
+        label: 'File',
+        items: [
+          item('ecosystem.wizard', 'New Ecosystem Project…'),
+          item('file.newFile', 'New File'),
+          item('file.newFolder', 'New Folder'),
+          'separator',
+          item('file.save', 'Save', { disabled: !state.activePath }),
+          item('file.close', 'Close Editor', { disabled: !state.activePath }),
+          'separator',
+          item('theme.toggle', 'Toggle Light / Dark Theme'),
+          item('ai.models', 'AI Model Setup…'),
+          item('ai.providers', 'Custom API Providers…'),
+        ],
+      },
+      {
+        label: 'Edit',
+        items: [
+          item('edit.undo', 'Undo'),
+          item('edit.redo', 'Redo'),
+          'separator',
+          item('edit.cut', 'Cut'),
+          item('edit.copy', 'Copy'),
+          item('edit.paste', 'Paste'),
+          'separator',
+          item('edit.find', 'Find'),
+          item('edit.replace', 'Replace'),
+          'separator',
+          item('edit.comment', 'Toggle Line Comment'),
+          item('format.document', 'Format Document'),
+        ],
+      },
+      {
+        label: 'Selection',
+        items: [
+          item('selection.all', 'Select All'),
+          item('selection.expand', 'Expand Selection'),
+          item('selection.shrink', 'Shrink Selection'),
+          'separator',
+          item('selection.copyUp', 'Copy Line Up'),
+          item('selection.copyDown', 'Copy Line Down'),
+          item('selection.moveUp', 'Move Line Up'),
+          item('selection.moveDown', 'Move Line Down'),
+          'separator',
+          item('selection.cursorAbove', 'Add Cursor Above'),
+          item('selection.cursorBelow', 'Add Cursor Below'),
+        ],
+      },
+      {
+        label: 'View',
+        items: [
+          item('palette.commands', 'Command Palette…'),
+          'separator',
+          item('view.explorer', 'Explorer'),
+          item('view.search', 'Search'),
+          item('view.outline', 'Outline'),
+          item('view.run', 'Run and Debug'),
+          item('view.ecosystem', 'Spid3r Ecosystem'),
+          'separator',
+          item('view.problems', 'Problems'),
+          item('view.output', 'Output'),
+          item('view.terminal', 'Terminal'),
+          item('view.preview', 'Live Preview'),
+          item('view.bytecode', 'Bytecode'),
+          item('view.profile', 'Profile'),
+          'separator',
+          item('view.toggleSidebar', 'Primary Side Bar', { checked: state.sidebarVisible }),
+          item('view.togglePanel', 'Panel', { checked: state.panelVisible }),
+          item('view.toggleChat', 'Secondary Side Bar (Chat)', { checked: state.aiChatVisible }),
+          'separator',
+          item('theme.toggle', 'Toggle Light / Dark Theme'),
+        ],
+      },
+      {
+        label: 'Go',
+        items: [
+          item('go.file', 'Go to File…'),
+          item('go.line', 'Go to Line/Column…'),
+          item('go.symbol', 'Go to Symbol in Editor…'),
+          item('go.definition', 'Go to Definition'),
+        ],
+      },
+      {
+        label: 'Run',
+        items: [
+          item('run.file', 'Run File', { disabled: !state.activePath }),
+          item('run.debug', 'Debug (DAP)', { disabled: !state.activePath }),
+          item('run.stop', 'Stop', { disabled: !state.running }),
+          'separator',
+          item('run.profile', 'Profile', { disabled: !state.activePath }),
+          item('run.coverage', 'Measure Coverage', { disabled: !state.activePath }),
+          item('run.compare', 'Compare All Engines', { disabled: !state.activePath }),
+          'separator',
+          {
+            label: 'Engine: Tree',
+            checked: state.engine === 'tree',
+            run: () => dispatch({ type: 'setEngine', engine: 'tree' }),
+          },
+          {
+            label: 'Engine: VM',
+            checked: state.engine === 'vm',
+            run: () => dispatch({ type: 'setEngine', engine: 'vm' }),
+          },
+          {
+            label: 'Engine: Native',
+            checked: state.engine === 'native',
+            run: () => dispatch({ type: 'setEngine', engine: 'native' }),
+          },
+          {
+            label: 'JIT: Off',
+            checked: state.jit === 'off',
+            disabled: state.engine !== 'vm',
+            run: () => dispatch({ type: 'setJit', jit: 'off' }),
+          },
+          {
+            label: 'JIT: Auto',
+            checked: state.jit === 'auto',
+            disabled: state.engine !== 'vm',
+            run: () => dispatch({ type: 'setJit', jit: 'auto' }),
+          },
+          {
+            label: 'JIT: Eager',
+            checked: state.jit === 'eager',
+            disabled: state.engine !== 'vm',
+            run: () => dispatch({ type: 'setJit', jit: 'eager' }),
+          },
+          'separator',
+          item('build.native', 'Build Native Executable', { disabled: !state.activePath }),
+          item('build.wasm', 'Bundle to WebAssembly', { disabled: !state.activePath }),
+          item('run.bytecode', 'Show Bytecode', { disabled: !state.activePath }),
+        ],
+      },
+      {
+        label: 'Terminal',
+        items: [
+          item('view.terminal', 'New Terminal'),
+          item('run.file', 'Run Active File', { disabled: !state.activePath }),
+          item('build.native', 'Run Build Task', { disabled: !state.activePath }),
+        ],
+      },
+      {
+        label: 'Help',
+        items: [
+          item('palette.commands', 'Show All Commands'),
+          item('ai.status', 'AI: Show Status and Models'),
+          item('lsp.restart', 'Restart Language Server'),
+          'separator',
+          item('help.about', 'About'),
+        ],
+      },
+    ];
+  }, [cmdMap, state.activePath, state.running, state.sidebarVisible, state.panelVisible, state.aiChatVisible, state.engine, state.jit]);
 
   const files = useMemo(
     () => flattenTree(state.tree).map((f) => ({ path: f.path, name: f.name })),
     [state.tree]
   );
+
+  const searchMatches = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return files.slice(0, 80);
+    return files
+      .filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
+      .slice(0, 80);
+  }, [files, searchQuery]);
+
+  const errorCount = useMemo(
+    () => Object.values(state.diagnostics).flat().filter((d) => d.severity === 'error').length,
+    [state.diagnostics]
+  );
+
+  const folderName = (state.rootPath || 'workspace').split(/[/\\]/).filter(Boolean).pop() || 'workspace';
+  const activeFileName = state.activePath ? state.activePath.split('/').pop() || state.activePath : null;
+  const centerLabel = activeFileName ? `${activeFileName} — ${folderName}` : folderName;
+  const effectiveChatWidth = isNarrow
+    ? undefined
+    : Math.min(state.aiChatWidth, Math.max(280, Math.floor(viewportWidth * 0.32)));
 
   // ------------------------------------------------------------ render
 
@@ -1478,40 +2194,55 @@ export function App() {
     <IdeContext.Provider value={ctx}>
       <div className="shell">
         <div className="titlebar">
-          <button
-            className="iconbtn titlebar__sidebar-btn"
-            title="Toggle sidebar (Ctrl+B)"
-            onClick={() => dispatch({ type: 'toggleSidebar' })}
-          >
-            <IconSidebar size={14} />
-          </button>
-          <div className="titlebar__brand">
-            <IconLogo size={16} />
-            <span className="titlebar__brand-text">SPID3R STUDIO</span>
+          <div className="titlebar__left">
+            <img src="/company_logo.png" alt="Spid3r" className="titlebar__logo-img" />
+            <MenuBar menus={menus} />
           </div>
-          <div className="titlebar__menu">
-            <button onClick={() => setPalette('commands')}>Go</button>
-            <button onClick={() => void runActive()}>Run</button>
-            <button onClick={() => void runComparison()} title="Run on every engine and compare timings">
-              Compare
+
+          <button
+            type="button"
+            className="commandcenter"
+            onClick={() => openPalette('files')}
+            title="Search files (Ctrl+P)"
+          >
+            <Codicon name="search" size={14} />
+            <span className="commandcenter__text">{centerLabel}</span>
+          </button>
+
+          <div className="titlebar__right">
+            <button
+              type="button"
+              className="iconbtn"
+              title="New / Switch Ecosystem Project (Ctrl+Alt+N)"
+              onClick={() => setWizardOpen(true)}
+            >
+              <Codicon name="layers" size={15} />
             </button>
-            <button onClick={() => void buildNative()}>Build</button>
-            <button onClick={() => dispatch({ type: 'setPanelTab', tab: 'terminal' })}>Terminal</button>
+            <button
+              type="button"
+              className="iconbtn"
+              title="Toggle Primary Side Bar (Ctrl+B)"
+              onClick={() => dispatch({ type: 'toggleSidebar' })}
+            >
+              <Codicon name={state.sidebarVisible ? 'layout-sidebar-left' : 'layout-sidebar-left-off'} size={16} />
+            </button>
+            <button
+              type="button"
+              className="iconbtn"
+              title="Toggle Panel (Ctrl+J)"
+              onClick={() => dispatch({ type: 'togglePanel' })}
+            >
+              <Codicon name={state.panelVisible ? 'layout-panel' : 'layout-panel-off'} size={16} />
+            </button>
+            <button
+              type="button"
+              className="iconbtn"
+              title="Toggle Secondary Side Bar (Ctrl+Alt+I)"
+              onClick={() => dispatch({ type: 'setAiChatVisible', visible: !state.aiChatVisible })}
+            >
+              <Codicon name={state.aiChatVisible ? 'layout-sidebar-right' : 'layout-sidebar-right-off'} size={16} />
+            </button>
           </div>
-          <div className="titlebar__center">
-            <span className="titlebar__path">{state.activePath || state.rootPath || 'no folder open'}</span>
-          </div>
-          <button
-            className="iconbtn"
-            title="Restart language server"
-            onClick={() => {
-              const docs = state.tabs.map((t) => ({ uri: pathToUri(t.path), text: t.content }));
-              lspRef.current?.restart(wsUrl('/lsp'));
-              setTimeout(() => lspRef.current?.reopenDocuments(docs), 700);
-            }}
-          >
-            <IconRefresh size={13} />
-          </button>
         </div>
 
         <div className="shell__body">
@@ -1523,8 +2254,19 @@ export function App() {
               onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
               onToggle={() => dispatch({ type: 'toggleSidebar' })}
               title="Explorer (Ctrl+Shift+E)"
+              badge={errorCount > 0 ? errorCount : undefined}
             >
-              <IconFiles size={19} />
+              <Codicon name="files" size={24} />
+            </ActivityButton>
+            <ActivityButton
+              view="search"
+              current={state.sidebarView}
+              sidebarVisible={state.sidebarVisible}
+              onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
+              onToggle={() => dispatch({ type: 'toggleSidebar' })}
+              title="Search (Ctrl+Shift+F)"
+            >
+              <Codicon name="search" size={24} />
             </ActivityButton>
             <ActivityButton
               view="outline"
@@ -1534,19 +2276,137 @@ export function App() {
               onToggle={() => dispatch({ type: 'toggleSidebar' })}
               title="Outline"
             >
-              <IconOutline size={19} />
+              <Codicon name="list-tree" size={24} />
             </ActivityButton>
             <ActivityButton
-              view="search"
+              view="run"
               current={state.sidebarView}
               sidebarVisible={state.sidebarVisible}
               onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
               onToggle={() => dispatch({ type: 'toggleSidebar' })}
-              title="Quick open (Ctrl+P)"
+              title="Run and Debug (Ctrl+Shift+D)"
             >
-              <IconSearch size={19} />
+              <Codicon name="debug-alt" size={24} />
             </ActivityButton>
+            <ActivityButton
+              view="ecosystem"
+              current={state.sidebarView}
+              sidebarVisible={state.sidebarVisible}
+              onSelect={(v) => dispatch({ type: 'setSidebarView', view: v })}
+              onToggle={() => dispatch({ type: 'toggleSidebar' })}
+              title="Spid3r Ecosystem (AppStudio + Spid3rWeb)"
+            >
+              <Codicon name="layers" size={24} />
+            </ActivityButton>
+
             <div className="activitybar__spacer" />
+
+            <div className="activitybar__manage" ref={manageRef}>
+              <button
+                type="button"
+                className="activitybar__item"
+                title="Manage"
+                onClick={() => setManageOpen((v) => !v)}
+              >
+                <Codicon name="settings-gear" size={24} />
+              </button>
+              {manageOpen && (
+                <div className="menu menu--manage" role="menu">
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      setWizardOpen(true);
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">New Ecosystem Project…</span>
+                    <span className="menu__key">Ctrl+Alt+N</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      openPalette('commands');
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">Command Palette…</span>
+                    <span className="menu__key">Ctrl+Shift+P</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      openPalette('commands');
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">Keyboard Shortcuts</span>
+                  </button>
+                  <div className="menu__sep" />
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      const next = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+                      applyTheme(next);
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">Color Theme (Light / Dark)</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      openSetup();
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">AI: Model Setup</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      openStorageHub('storage');
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">Storage, AI Models &amp; SDK Hub…</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      openToolchain();
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">Spid3r Language Toolchain…</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="menu__item"
+                    onClick={() => {
+                      setManageOpen(false);
+                      openProviders();
+                    }}
+                  >
+                    <span className="menu__check" />
+                    <span className="menu__label">AI: Custom API Providers</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
 
           {state.sidebarVisible && isNarrow && (
@@ -1564,6 +2424,49 @@ export function App() {
               {state.sidebarView === 'explorer' && (
                 <Explorer onOpenFile={openFile} onToast={toast} onTabRenamed={handleTabRenamed} />
               )}
+              {state.sidebarView === 'search' && (
+                <>
+                  <div className="sidebar__header">
+                    <span>Search</span>
+                  </div>
+                  <div className="searchview__box">
+                    <input
+                      ref={searchInputRef}
+                      className="vsinput"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search files by name"
+                      aria-label="Search files by name"
+                    />
+                  </div>
+                  <div className="sidebar__scroll">
+                    {searchMatches.length === 0 ? (
+                      <div className="empty">No results found.</div>
+                    ) : (
+                      <div className="tree" tabIndex={0}>
+                        {searchMatches.map((f) => {
+                          const dir = f.path.includes('/') ? f.path.slice(0, f.path.lastIndexOf('/')) : '';
+                          return (
+                            <div
+                              key={f.path}
+                              className={`tree__row${state.activePath === f.path ? ' tree__row--selected' : ''}`}
+                              style={{ paddingLeft: 12 }}
+                              onClick={() => openFile(f.path, f.name)}
+                              title={f.path}
+                            >
+                              <span className="tree__icon" style={{ color: '#519ABA' }}>
+                                <IconFileCode size={14} />
+                              </span>
+                              <span className="tree__name">{f.name}</span>
+                              {dir && <span className="searchview__dir">{dir}</span>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
               {state.sidebarView === 'outline' && (
                 <>
                   <div className="sidebar__header">
@@ -1573,11 +2476,12 @@ export function App() {
                     {outline.length === 0 ? (
                       <div className="empty">No symbols. Open a file with declarations.</div>
                     ) : (
-                      <div className="tree">
+                      <div className="tree" tabIndex={0}>
                         {outline.map((s, i) => (
                           <div
                             key={i}
                             className="tree__row"
+                            style={{ paddingLeft: 12 }}
                             onClick={() => {
                               const path = state.activePath;
                               if (path)
@@ -1586,7 +2490,9 @@ export function App() {
                                 );
                             }}
                           >
-                            <span className="tree__chevron" />
+                            <span className="tree__icon" style={{ color: '#B180D7' }}>
+                              <Codicon name="symbol-method" size={14} />
+                            </span>
                             <span className="tree__name" style={{ fontFamily: 'var(--font-mono)', fontSize: 12 }}>
                               {s.name}
                             </span>
@@ -1597,27 +2503,29 @@ export function App() {
                   </div>
                 </>
               )}
-              {state.sidebarView === 'search' && (
-                <>
-                  <div className="sidebar__header">
-                    <span>Quick Open</span>
-                  </div>
-                  <div className="sidebar__scroll">
-                    <div style={{ padding: 12 }}>
-                      <button className="btn btn--outline" onClick={() => setPalette('files')} style={{ width: '100%', justifyContent: 'center' }}>
-                        Search files (Ctrl+P)
-                      </button>
-                    </div>
-                    <div className="tree">
-                      {files.slice(0, 60).map((f) => (
-                        <div key={f.path} className="tree__row" onClick={() => openFile(f.path, f.name)} title={f.path}>
-                          <span className="tree__chevron" />
-                          <span className="tree__name">{f.name}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </>
+              {state.sidebarView === 'run' && (
+                <RunView
+                  onRun={() => void runActive()}
+                  onStop={stopRun}
+                  onDebug={debugActive}
+                  onProfile={() => void runActive(true)}
+                  onCoverage={() => void runCoverage()}
+                  onCompare={() => void runComparison()}
+                  onBuild={() => void buildNative()}
+                  onBundle={() => void bundleWasm()}
+                  onBytecode={() => {
+                    const p = stateRef.current.activePath;
+                    if (p) void loadBytecode(p);
+                  }}
+                />
+              )}
+              {state.sidebarView === 'ecosystem' && (
+                <EcosystemView
+                  onOpenWizard={() => setWizardOpen(true)}
+                  onRefreshTree={refreshWorkspaceTree}
+                  onToast={toast}
+                  onOpenStorageHub={openStorageHub}
+                />
               )}
               {!isNarrow && (
                 <div
@@ -1639,18 +2547,52 @@ export function App() {
               onRun={() => void runActive()}
               onStop={stopRun}
               onDebug={debugActive}
+              onProfile={() => void runActive(true)}
+              onCoverage={() => void runCoverage()}
+              onCompare={() => void runComparison()}
               onBuild={() => void buildNative()}
               onBundle={() => void bundleWasm()}
-              onTogglePanel={() => dispatch({ type: 'togglePanel' })}
-              onToggleChat={() => dispatch({ type: 'setAiChatVisible', visible: !state.aiChatVisible })}
+              onBytecode={() => {
+                const p = stateRef.current.activePath;
+                if (p) void loadBytecode(p);
+              }}
+              onFormat={() => void formatActive()}
+              onCloseActive={() => {
+                const p = stateRef.current.activePath;
+                if (p) closeTabSafe(p);
+              }}
+              onOpenPreview={() => {
+                dispatch({ type: 'setPanelVisible', visible: true });
+                dispatch({ type: 'setPanelTab', tab: 'preview' });
+              }}
+              onOpenWizard={() => setWizardOpen(true)}
             />
-            <Breadcrumbs path={state.activePath} />
+            <Breadcrumbs path={state.activePath} folderName={folderName} />
+            {booted && !state.spid3rAvailable && !toolchainBannerDismissed && (
+              <div className="toolchain-banner" role="alert">
+                <Codicon name="warning" size={14} />
+                <span className="toolchain-banner__text">
+                  Spid3r language toolchain is not installed on this machine. Install it inside the IDE or link an existing binary.
+                </span>
+                <button className="vsbutton" onClick={openToolchain}>
+                  Install / Link Spid3r…
+                </button>
+                <button
+                  className="iconbtn"
+                  title="Dismiss"
+                  onClick={() => setToolchainBannerDismissed(true)}
+                >
+                  <Codicon name="close" size={14} />
+                </button>
+              </div>
+            )}
             <Editor
               onCursorChange={(line, column, selected) => setCursor({ line, column, selected })}
               onSave={() => void saveActive()}
               onFormat={() => void formatActive()}
-              onOpenPalette={() => setPalette('commands')}
-              onQuickOpen={() => setPalette('files')}
+              onOpenPalette={() => openPalette('commands')}
+              onQuickOpen={() => openPalette('files')}
+              onOpenWizard={() => setWizardOpen(true)}
               onContentChange={handleContentChange}
             />
             <Panel
@@ -1661,16 +2603,21 @@ export function App() {
           </div>
 
           {state.aiChatVisible && (
-            <aside className="aichat" style={{ width: state.aiChatWidth }}>
-              <div
-                className="aichat__resizer"
-                title="Drag to resize"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  chatDragRef.current = true;
-                  document.body.style.cursor = 'ew-resize';
-                }}
-              />
+            <aside
+              className={`aichat${isNarrow ? ' aichat--drawer' : ''}`}
+              style={isNarrow ? undefined : { width: effectiveChatWidth }}
+            >
+              {!isNarrow && (
+                <div
+                  className="aichat__resizer"
+                  title="Drag to resize"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    chatDragRef.current = true;
+                    document.body.style.cursor = 'ew-resize';
+                  }}
+                />
+              )}
               <AIPane
                 ai={aiClient}
                 onGetSelection={getSelection}
@@ -1695,18 +2642,24 @@ export function App() {
         <StatusBar
           cursor={cursor}
           onRestartLsp={() => {
-            const docs = state.tabs.map((t) => ({ uri: pathToUri(t.path), text: t.content }));
+            const docs = state.tabs
+              .filter((t) => isSpid3rSource(t.path))
+              .map((t) => ({ uri: pathToUri(t.path), text: t.content }));
             lspRef.current?.restart(wsUrl('/lsp'));
             setTimeout(() => lspRef.current?.reopenDocuments(docs), 700);
           }}
           onShowOutput={() => dispatch({ type: 'setPanelTab', tab: 'output' })}
-          onOpenPalette={() => setPalette('commands')}
+          onOpenPalette={(q) => openPalette('commands', q || '')}
+          onOpenWizard={() => setWizardOpen(true)}
+          onOpenToolchain={openToolchain}
+          onNotify={(msg) => toast(msg, 'info')}
         />
       </div>
 
       {palette && (
         <Palette
           mode={palette}
+          initialQuery={paletteQuery}
           commands={commands}
           files={files}
           onOpenFile={openFile}
@@ -1717,12 +2670,51 @@ export function App() {
       <div className="toasts">
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast--${t.kind}`}>
-            {t.message}
+            <span className="toast__icon">
+              <Codicon
+                name={t.kind === 'error' ? 'error' : t.kind === 'warning' ? 'warning' : t.kind === 'success' ? 'pass' : 'info'}
+                size={16}
+              />
+            </span>
+            <span className="toast__msg">{t.message}</span>
           </div>
         ))}
       </div>
 
-      {!booted && (
+      {showSplash && (
+        <SplashScreen
+          booted={booted}
+          onDone={() => {
+            setShowSplash(false);
+            try {
+              const seen = sessionStorage.getItem('spid3r.ide.wizardDone') === '1';
+              if (!seen || forceWizard || forceSplash) setWizardOpen(true);
+            } catch {
+              setWizardOpen(true);
+            }
+          }}
+        />
+      )}
+
+      {!showSplash && wizardOpen && (
+        <EcosystemWizard
+          projects={ecoProjects}
+          activeSlug={state.ecosystem.slug}
+          busy={ecoBusy}
+          onCreate={handleCreateEcosystem}
+          onSelect={handleSelectEcosystem}
+          onSkip={() => {
+            try {
+              sessionStorage.setItem('spid3r.ide.wizardDone', '1');
+            } catch {
+              /* ignore */
+            }
+            setWizardOpen(false);
+          }}
+        />
+      )}
+
+      {!booted && !showSplash && (
         <div className="scrim" style={{ alignItems: 'center', paddingTop: 0 }}>
           <div style={{ color: 'var(--fg-secondary)', fontSize: 13 }}>Starting Spid3r Studio…</div>
         </div>
@@ -1735,6 +2727,26 @@ export function App() {
           onClose={() => setSetupOpen(false)}
           onToast={toast}
           onOpenProviders={openProviders}
+          onOpenStorageHub={openStorageHub}
+        />
+      )}
+
+      {storageHubOpen && (
+        <StorageHubModal
+          ai={aiClient}
+          initialTab={storageHubTab}
+          onClose={() => setStorageHubOpen(false)}
+          onToast={toast}
+          onOpenModelDownloader={() => openSetup()}
+          onOpenToolchain={openToolchain}
+          onRefreshEcosystem={refreshWorkspaceTree}
+        />
+      )}
+
+      {toolchainOpen && (
+        <ToolchainSetupModal
+          onClose={() => setToolchainOpen(false)}
+          onToast={toast}
         />
       )}
 
@@ -1754,17 +2766,29 @@ export function App() {
   );
 }
 
-function Breadcrumbs({ path }: { path: string | null }) {
+function Breadcrumbs({ path, folderName }: { path: string | null; folderName: string }) {
   if (!path) return null;
-  const parts = path.split('/');
+  const parts = [folderName, ...path.split('/').filter(Boolean)];
   return (
     <div className="breadcrumbs">
-      {parts.map((part, i) => (
-        <span key={i} className="breadcrumbs__part">
-          {i > 0 && <span className="breadcrumbs__sep">›</span>}
-          <span className={i === parts.length - 1 ? 'breadcrumbs__leaf' : ''}>{part}</span>
-        </span>
-      ))}
+      {parts.map((part, i) => {
+        const isLeaf = i === parts.length - 1;
+        return (
+          <span key={i} className="breadcrumbs__part">
+            {i > 0 && (
+              <span className="breadcrumbs__sep">
+                <Codicon name="chevron-right" size={14} />
+              </span>
+            )}
+            {isLeaf && (
+              <span className="breadcrumbs__icon">
+                <Codicon name="file-code" size={13} />
+              </span>
+            )}
+            <span className={isLeaf ? 'breadcrumbs__leaf' : ''}>{part}</span>
+          </span>
+        );
+      })}
     </div>
   );
 }
@@ -1776,6 +2800,7 @@ function ActivityButton({
   onSelect,
   onToggle,
   title,
+  badge,
   children,
 }: {
   view: SidebarView;
@@ -1784,24 +2809,22 @@ function ActivityButton({
   onSelect: (v: SidebarView) => void;
   onToggle: () => void;
   title: string;
+  badge?: number;
   children: React.ReactNode;
 }) {
   const active = sidebarVisible && current === view;
   return (
     <button
+      type="button"
       className={`activitybar__item${active ? ' activitybar__item--active' : ''}`}
       onClick={() => {
-        if (view === 'search') {
-          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true }));
-        } else if (active) {
-          onToggle();
-        } else {
-          onSelect(view);
-        }
+        if (active) onToggle();
+        else onSelect(view);
       }}
       title={title}
     >
       {children}
+      {badge !== undefined && badge > 0 && <span className="activitybar__badge">{badge > 99 ? '99+' : badge}</span>}
     </button>
   );
 }

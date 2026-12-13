@@ -1,4 +1,5 @@
 import { wsUrl } from './api';
+export { shortModelName } from './exact-patch';
 
 /**
  * Renderer-side AI client — talks to the bridge's `/ai` WebSocket (plan §6).
@@ -1064,6 +1065,12 @@ export class AiClient {
   /** Stops the inference server (user toggled AI off — plan §8). */
   stop(): void {
     this.send({ type: 'stop' });
+  }
+
+  /** Reconnects the AI WebSocket so workspaceRoot refreshes on project switch. */
+  reconnect(): void {
+    if (this.intentionalClose) return;
+    this.ws?.close();
   }
 
   close(): void {

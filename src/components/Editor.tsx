@@ -4,6 +4,28 @@ import { SPID3R_LANGUAGE } from '../lib/monaco-setup';
 import { recordSuggestionAccepted } from '../lib/completion';
 import { pathToUri } from '../lib/uri';
 import { useIde } from '../state/ide';
+import { Codicon, IconBigLogo } from './icons';
+
+export function isSpid3rSource(path: string | null | undefined): boolean {
+  if (!path) return false;
+  return /\.(mt|matrix)$/i.test(path) || /(^|\/)magic$/i.test(path);
+}
+
+export function languageForPath(path: string | null | undefined): string {
+  if (!path) return 'plaintext';
+  if (isSpid3rSource(path)) return SPID3R_LANGUAGE;
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
+  if (lower.endsWith('.json')) return 'json';
+  if (lower.endsWith('.md')) return 'markdown';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'javascript';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
+  if (lower.endsWith('.css')) return 'css';
+  if (lower.endsWith('.toml') || lower.endsWith('.ini') || lower.endsWith('.env') || lower.endsWith('.env.example')) {
+    return 'ini';
+  }
+  return 'plaintext';
+}
 
 interface Props {
   onCursorChange: (line: number, column: number, selected: number) => void;
@@ -11,6 +33,7 @@ interface Props {
   onFormat: () => void;
   onOpenPalette: () => void;
   onQuickOpen: () => void;
+  onOpenWizard?: () => void;
   /** Pushes the edited text to the language server so diagnostics stay live. */
   onContentChange: (path: string, value: string) => void;
 }
@@ -19,7 +42,15 @@ interface Props {
  * One Monaco instance is reused across tabs; documents live as separate models
  * so undo history, scroll position and cursor survive tab switches.
  */
-export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange }: Props) {
+export function Editor({
+  onCursorChange,
+  onSave,
+  onFormat,
+  onOpenPalette,
+  onQuickOpen,
+  onOpenWizard,
+  onContentChange,
+}: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
@@ -38,19 +69,18 @@ export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuic
     const editor = monaco.editor.create(hostRef.current, {
       theme: 'spid3r-dark',
       automaticLayout: true,
-      fontSize: 13,
-      fontFamily: "'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', Consolas, monospace",
-      fontLigatures: true,
-      lineHeight: 20,
-      minimap: { enabled: true, renderCharacters: false, maxColumn: 90, scale: 1 },
+      fontSize: 14,
+      fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
+      fontLigatures: false,
+      lineHeight: 19,
+      minimap: { enabled: true, renderCharacters: true, maxColumn: 90, scale: 1 },
       scrollBeyondLastLine: false,
       smoothScrolling: true,
-      cursorBlinking: 'smooth',
-      cursorSmoothCaretAnimation: 'on',
-      renderLineHighlight: 'all',
+      cursorBlinking: 'blink',
+      renderLineHighlight: 'line',
       renderWhitespace: 'selection',
       bracketPairColorization: { enabled: true },
-      guides: { bracketPairs: true, indentation: true, highlightActiveIndentation: true },
+      guides: { bracketPairs: false, indentation: true, highlightActiveIndentation: true },
       folding: true,
       foldingHighlight: true,
       showFoldingControls: 'mouseover',
@@ -65,7 +95,7 @@ export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuic
       inlineSuggest: { enabled: true },
       fixedOverflowWidgets: true,
       padding: { top: 8, bottom: 8 },
-      scrollbar: { verticalScrollbarSize: 10, horizontalScrollbarSize: 10, useShadows: false },
+      scrollbar: { verticalScrollbarSize: 14, horizontalScrollbarSize: 12, useShadows: true },
       overviewRulerBorder: false,
       occurrencesHighlight: 'singleFile',
       selectionHighlight: true,
@@ -153,7 +183,7 @@ export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuic
 
     let model = modelsRef.current.get(tab.path);
     if (!model || model.isDisposed()) {
-      model = monaco.editor.createModel(tab.content, SPID3R_LANGUAGE, monaco.Uri.parse(pathToUri(tab.path)));
+      model = monaco.editor.createModel(tab.content, languageForPath(tab.path), monaco.Uri.parse(pathToUri(tab.path)));
       modelsRef.current.set(tab.path, model);
 
       // Capture the path by value: the model outlives this closure, and a rename
@@ -206,63 +236,72 @@ export function Editor({ onCursorChange, onSave, onFormat, onOpenPalette, onQuic
     return () => window.removeEventListener('spid3r:reveal', handler as EventListener);
   }, []);
 
+  // Trigger Monaco actions from the VS Code menu bar / command palette.
+  useEffect(() => {
+    const onAction = (e: Event) => {
+      const id = (e as CustomEvent).detail?.id as string | undefined;
+      const editor = editorRef.current;
+      if (!id || !editor) return;
+      editor.focus();
+      try {
+        editor.trigger('menu', id, null);
+      } catch {
+        /* browser clipboard paste may be refused */
+      }
+    };
+    window.addEventListener('spid3r:editor-action', onAction as EventListener);
+    return () => window.removeEventListener('spid3r:editor-action', onAction as EventListener);
+  }, []);
+
   const activeTab = state.tabs.find((t) => t.path === state.activePath);
 
   return (
     <div className="editorwrap">
       <div ref={hostRef} className="editor-host" style={{ display: activeTab ? 'block' : 'none' }} />
-      {!activeTab && <Welcome />}
+      {!activeTab && <Welcome onOpenWizard={onOpenWizard} />}
     </div>
   );
 }
 
-function Welcome() {
+function Welcome({ onOpenWizard }: { onOpenWizard?: () => void }) {
   return (
     <div className="welcome">
-      <BigMark />
-      <div className="welcome__title">SPID3R STUDIO</div>
-      <div className="welcome__hint">Open a .matrix or .mt file from the explorer to begin</div>
+      <div className="welcome__logo">
+        <IconBigLogo size={120} />
+      </div>
       <dl className="welcome__keys">
-        <dt>Command palette</dt>
+        <dt>Show All Commands</dt>
         <dd>
           <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd>
         </dd>
-        <dt>Quick open</dt>
+        <dt>Go to File</dt>
         <dd>
           <kbd>Ctrl</kbd> <kbd>P</kbd>
         </dd>
-        <dt>Run current file</dt>
+        <dt>Find in Files</dt>
+        <dd>
+          <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd>
+        </dd>
+        <dt>Start Running</dt>
         <dd>
           <kbd>F5</kbd>
         </dd>
-        <dt>Format document</dt>
-        <dd>
-          <kbd>Shift</kbd> <kbd>Alt</kbd> <kbd>F</kbd>
-        </dd>
-        <dt>Toggle terminal</dt>
+        <dt>Toggle Terminal</dt>
         <dd>
           <kbd>Ctrl</kbd> <kbd>`</kbd>
         </dd>
-        <dt>Go to definition</dt>
+        <dt>Toggle Chat</dt>
         <dd>
-          <kbd>F12</kbd>
+          <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>I</kbd>
         </dd>
       </dl>
+      {onOpenWizard && (
+        <button className="welcome__wizard-btn" onClick={onOpenWizard}>
+          <Codicon name="layers" size={14} />
+          <span>New Ecosystem Project (Mobile · Native · Web · All-in-One)…</span>
+        </button>
+      )}
     </div>
-  );
-}
-
-function BigMark() {
-  return (
-    <svg width="72" height="72" viewBox="0 0 24 24" fill="none" className="welcome__logo">
-      <path d="M12 2.4 20.4 7v10L12 21.6 3.6 17V7z" stroke="var(--fg-tertiary)" strokeWidth="0.6" strokeLinejoin="round" />
-      <path d="M12 7.2 16.4 9.6v4.8L12 16.8 7.6 14.4V9.6z" fill="var(--fg-tertiary)" opacity="0.13" />
-      <path
-        d="M12 2.4v4.8M20.4 7l-4 2.6M3.6 7l4 2.6M12 16.8v4.8M7.6 14.4 3.6 17M16.4 14.4l4 2.6"
-        stroke="var(--fg-tertiary)"
-        strokeWidth="0.5"
-      />
-    </svg>
   );
 }
 

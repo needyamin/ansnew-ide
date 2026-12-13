@@ -1,0 +1,60 @@
+name: Sync Ecosystem SDKs (AppStudio & Spid3rWeb)
+
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: 'Sync source (github)'
+        required: false
+        default: 'github'
+  repository_dispatch:
+    types: [appstudio-released, spid3rweb-released]
+  schedule:
+    # Weekly Monday 03:00 UTC check for new upstream tags
+    - cron: '0 3 * * 1'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync-sdks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout spid3r-ide
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Sync AppStudio & Spid3rWeb SDK snapshots + update ecosystem-index.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/sync-ecosystem.mjs --source=github
+
+      - name: Verify Typecheck, Production Build & SDK Manager Tests
+        run: |
+          npm run typecheck
+          npm run build
+          npm run test:sdk
+
+      - name: Create Pull Request with Updated SDK Snapshots
+        uses: peter-evans/create-pull-request@v6
+        with:
+          commit-message: 'chore(sdk): sync AppStudio & Spid3rWeb ecosystem SDKs'
+          branch: chore/sync-ecosystem-sdks
+          delete-branch: true
+          title: 'chore(sdk): update bundled AppStudio & Spid3rWeb SDKs + OTA index'
+          body: |
+            Automated Ecosystem SDK sync triggered by `${{ github.event_name }}`.
+
+            - Updated `vendor/ecosystem/appstudio` and `vendor/ecosystem/spid3r_web`
+            - Updated `vendor/ecosystem/manifest.json`
+            - Updated `ecosystem-index.json` with SHA-256 digests for Worldwide OTA delivery
+            - Verified `npm run typecheck`, `npm run build`, and `npm run test:sdk`

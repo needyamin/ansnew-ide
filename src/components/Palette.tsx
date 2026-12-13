@@ -10,13 +10,13 @@ export interface Command {
 
 interface Props {
   mode: 'commands' | 'files';
+  initialQuery?: string;
   commands: Command[];
   files: Array<{ path: string; name: string }>;
   onOpenFile: (path: string, name: string) => void;
   onClose: () => void;
 }
 
-/** Subsequence fuzzy match with a simple score that rewards prefix and boundary hits. */
 function score(query: string, target: string): number {
   if (!query) return 1;
   const q = query.toLowerCase();
@@ -41,26 +41,49 @@ function score(query: string, target: string): number {
   return 100 + hits + boundaryBonus - t.length * 0.05;
 }
 
-export function Palette({ mode, commands, files, onOpenFile, onClose }: Props) {
-  const [query, setQuery] = useState('');
+function isShortcutDetail(detail: string): boolean {
+  return /\b(Ctrl|Shift|Alt)\b/.test(detail) || /^F\d+$/.test(detail.trim());
+}
+
+export function Palette({ mode, initialQuery = '', commands, files, onOpenFile, onClose }: Props) {
+  const [query, setQuery] = useState(initialQuery);
   const [active, setActive] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    setQuery(initialQuery);
+  }, [initialQuery, mode]);
+
+  useEffect(() => {
     inputRef.current?.focus();
+    inputRef.current?.select();
   }, []);
 
   const items = useMemo(() => {
     if (mode === 'commands') {
       return commands
-        .map((c) => ({ key: c.id, label: c.title, group: c.group, detail: c.detail, score: score(query, `${c.title} ${c.group || ''}`), run: c.run }))
+        .map((c) => ({
+          key: c.id,
+          label: c.title,
+          group: c.group,
+          detail: c.detail,
+          score: score(query, `${c.title} ${c.group || ''}`),
+          run: c.run,
+        }))
         .filter((i) => i.score > 0)
         .sort((a, b) => b.score - a.score)
         .slice(0, 60);
     }
     return files
-      .map((f) => ({ key: f.path, label: f.name, group: 'files', detail: f.path, score: score(query, `${f.name} ${f.path}`), run: () => {} }))
+      .map((f) => ({
+        key: f.path,
+        label: f.name,
+        group: 'files',
+        detail: f.path,
+        score: score(query, `${f.name} ${f.path}`),
+        run: () => {},
+      }))
       .filter((i) => i.score > 0)
       .sort((a, b) => b.score - a.score)
       .slice(0, 60);
@@ -79,7 +102,6 @@ export function Palette({ mode, commands, files, onOpenFile, onClose }: Props) {
     const item = items[idx];
     if (!item) return;
     if (mode === 'files') {
-      // File results carry the path in `key`; commands carry their own action.
       onOpenFile(item.key, item.label);
       onClose();
       return;
@@ -107,7 +129,7 @@ export function Palette({ mode, commands, files, onOpenFile, onClose }: Props) {
   let lastGroup = '';
 
   return (
-    <div className="scrim" onMouseDown={onClose}>
+    <div className="scrim scrim--palette" onMouseDown={onClose}>
       <div className="palette" onMouseDown={(e) => e.stopPropagation()}>
         <input
           ref={inputRef}
@@ -121,20 +143,28 @@ export function Palette({ mode, commands, files, onOpenFile, onClose }: Props) {
         <div className="palette__list" ref={listRef}>
           {items.length === 0 && <div className="palette__empty">No matching results</div>}
           {items.map((item, i) => {
-            const showGroup = item.group && item.group !== lastGroup && mode === 'commands';
+            const showGroup = Boolean(item.group && item.group !== lastGroup && mode === 'commands' && i > 0);
             lastGroup = item.group || lastGroup;
             return (
-              <div key={item.key}>
-                {showGroup && <div className="palette__group">{item.group}</div>}
-                <div
-                  data-idx={i}
-                  className={`palette__row${i === active ? ' palette__row--active' : ''}`}
-                  onMouseEnter={() => setActive(i)}
-                  onClick={() => choose(i)}
-                >
-                  <span className="palette__title">{item.label}</span>
-                  {item.detail && <span className="palette__detail">{item.detail}</span>}
-                </div>
+              <div
+                key={item.key}
+                data-idx={i}
+                className={`palette__row${i === active ? ' palette__row--active' : ''}${showGroup ? ' palette__row--group-start' : ''}`}
+                onMouseEnter={() => setActive(i)}
+                onClick={() => choose(i)}
+              >
+                <span className="palette__title">{item.label}</span>
+                {showGroup && <span className="palette__group">{item.group}</span>}
+                {item.detail &&
+                  (isShortcutDetail(item.detail) ? (
+                    <span className="palette__detail">
+                      {item.detail.split('+').map((part, k) => (
+                        <kbd key={k}>{part}</kbd>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="palette__detail">{item.detail}</span>
+                  ))}
               </div>
             );
           })}

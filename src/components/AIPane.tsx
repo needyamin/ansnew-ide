@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { AiClient, statusToAction, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
+import { AiClient, shortModelName, statusToAction, type AgentProposal, type AiModelInfo, type Proposal } from '../lib/ai';
 import { api } from '../lib/api';
 import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
 import { ConversationStore, deriveTitle, type Conversation } from '../lib/conversations';
@@ -13,7 +13,7 @@ import {
 import { parseDiff } from '../lib/diff';
 import { useIde, type FileNode } from '../state/ide';
 import { DiffView, type ProposalStatus } from './DiffView';
-import { IconSend, IconStop, IconSparkle, IconFiles, IconPlus, IconCircleOff, IconUser, IconPencil, IconTrash } from './icons';
+import { Codicon } from './icons';
 
 /**
  * Host of a custom endpoint, for display. Never the full URL: a base URL can
@@ -1858,7 +1858,7 @@ export function AIPane({
   const activeHost = activeIsRemote ? hostOf(activeModel?.baseUrl ?? '') : null;
   const phaseLabel =
     state.ai.phase === 'ready'
-      ? `ready — ${(state.ai.modelId ?? chatModel?.id ?? '').replace(/^custom:/, '')}`
+      ? `ready — ${shortModelName(state.ai.modelId ?? chatModel?.id, activeIsRemote ? activeModel?.label : null)}`
       : state.ai.phase === 'error'
         ? 'error'
         : state.ai.phase === 'stopped'
@@ -1895,7 +1895,10 @@ export function AIPane({
   );
   const switching = switchingModel !== null;
   const switchModel = (modelId: string) => {
-    if (!ai || switching || modelId === state.ai.preferredChatModelId) return;
+    if (!ai || switching) return;
+    if (modelId === state.ai.preferredChatModelId && state.ai.phase !== 'error' && state.ai.phase !== 'stopped') {
+      return;
+    }
     setSwitchingModel(modelId);
     dispatch({ type: 'setAiStatus', phase: 'starting', modelId, lastError: null });
     ai.selectModel(modelId, {
@@ -1903,7 +1906,7 @@ export function AIPane({
         setSwitchingModel(null);
         // The status frame already refreshed the reducer; make the chip honest.
         dispatch({ type: 'setAiStatus', phase: 'ready', modelId, lastError: null });
-        onToast(`Chat model: ${modelId}`, 'success');
+        onToast(`Chat model: ${shortModelName(modelId)}`, 'success');
       },
       onError: (message) => {
         setSwitchingModel(null);
@@ -1918,10 +1921,9 @@ export function AIPane({
   return (
     <div className="aipane" ref={paneRef}>
       <div className="aipane__header">
-        <IconSparkle size={14} />
         <span className="aipane__title">CHAT</span>
         <span className={`status-dot status-dot--${state.ai.phase === 'ready' ? 'ready' : state.ai.phase === 'error' ? 'error' : 'connecting'}`} />
-        <span className="aipane__phase">{phaseLabel}</span>
+        <span className="aipane__phase" title={state.ai.modelId ?? phaseLabel}>{phaseLabel}</span>
         {state.ai.phase === 'ready' && state.ai.startupMs ? (
           <span className="aipane__startup" title="How long the engine took to load and prove it can generate">
             {Math.round(state.ai.startupMs / 100) / 10}s
@@ -1941,8 +1943,6 @@ export function AIPane({
           <button
             className="mini"
             style={{ color: 'var(--warning)' }}
-            // Naming the model makes the manager start its download on open —
-            // the click is the whole setup, not a detour into a list.
             onClick={() => onOpenSetup(missingModelIds[0])}
             title={
               activeIsRemote
@@ -1971,7 +1971,7 @@ export function AIPane({
           title="Project context: include a real index of this project's .matrix files in every request, chat included (plan §5F: only when permitted). The open file and any selection are always sent."
           aria-pressed={state.ai.projectContext}
         >
-          <IconFiles size={14} />
+          <Codicon name="book" size={14} />
         </button>
         <button
           className="iconbtn"
@@ -1980,23 +1980,24 @@ export function AIPane({
           title="New chat — starts a new conversation and keeps this one in the list"
           data-testid="chat-new"
         >
-          <IconPlus size={14} />
+          <Codicon name="add" size={15} />
         </button>
         <button
           className="iconbtn"
           onClick={() => dispatch({ type: 'toggleAi' })}
           title={state.ai.enabled ? 'Disable AI' : 'Enable AI'}
         >
-          <IconCircleOff size={14} />
+          <Codicon name="circle-slash" size={14} />
+        </button>
+        <button
+          className="iconbtn"
+          onClick={() => dispatch({ type: 'setAiChatVisible', visible: false })}
+          title="Hide Chat (Ctrl+Alt+I)"
+        >
+          <Codicon name="close" size={14} />
         </button>
       </div>
 
-      {/**
-       * Conversation bar — the VS Code Copilot "chat history" affordance the
-       * pane never had. A native <select> rather than a custom popup: it is
-       * keyboard-navigable, screen-reader correct, and cannot get stuck behind
-       * the pane's stacking contexts.
-       */}
       {state.ai.enabled && (
         <div className="aipane__convos" data-testid="chat-convos">
           {renaming ? (
@@ -2043,7 +2044,7 @@ export function AIPane({
             title="Rename this conversation"
             aria-label="Rename conversation"
           >
-            <IconPencil size={12} />
+            <Codicon name="pencil" size={13} />
           </button>
           <button
             className="iconbtn iconbtn--sm"
@@ -2052,7 +2053,7 @@ export function AIPane({
             title="Delete this conversation (undoable for a few seconds)"
             aria-label="Delete conversation"
           >
-            <IconTrash size={12} />
+            <Codicon name="trash" size={13} />
           </button>
           {deleted && (
             <button
@@ -2119,20 +2120,26 @@ export function AIPane({
             }}
           >
             {messages.length === 0 && (
-              <div className="empty">
-                {activeIsRemote ? (
-                  <>
-                    Assistant on {activeHost ?? 'your endpoint'} — messages leave this machine.
-                    <br />
-                    Ask about the open file, or select code and use <strong>Explain</strong>.
-                  </>
-                ) : (
-                  <>
-                    Local assistant — nothing leaves this machine.
-                    <br />
-                    Select code and use <strong>Refactor</strong>, describe a change and use <strong>Generate</strong>, or just ask.
-                  </>
-                )}
+              <div className="empty aipane__welcome">
+                <span className="aipane__welcome-icon">
+                  <Codicon name="sparkle" size={40} />
+                </span>
+                <div className="aipane__welcome-title">Ask Spid3r</div>
+                <div className="aipane__welcome-sub">
+                  {activeIsRemote ? (
+                    <>
+                      Assistant on {activeHost ?? 'your endpoint'} — messages leave this machine.
+                      <br />
+                      Ask about the open file, or select code and use <strong>Explain</strong>.
+                    </>
+                  ) : (
+                    <>
+                      Local assistant — nothing leaves this machine.
+                      <br />
+                      Select code and use <strong>Refactor</strong>, describe a change and use <strong>Generate</strong>, or just ask.
+                    </>
+                  )}
+                </div>
               </div>
             )}
             {messages.map((m, i) => {
@@ -2152,7 +2159,7 @@ export function AIPane({
                     in this row too — "Thinking…" below wasted a whole line. */}
                 <div className="aipane__msg-head">
                   <span className="aipane__msg-avatar" aria-hidden>
-                    {m.role === 'user' ? <IconUser size={13} /> : <IconSparkle size={13} />}
+                    <Codicon name={m.role === 'user' ? 'account' : 'sparkle'} size={13} />
                   </span>
                   <span className="aipane__msg-role">{m.role === 'user' ? 'You' : 'Spid3r'}</span>
                   {m.streaming && m.role === 'assistant' && !m.content && (
@@ -2442,6 +2449,55 @@ export function AIPane({
             )}
           </div>
 
+          <div className="aipane__quick">
+            <button
+              className="mini"
+              disabled={busy}
+              onClick={() => runCodeTask('generate', input)}
+              title="Replace the selection (or the whole file) with code generated from the instruction"
+            >
+              <Codicon name="wand" size={14} />
+              <span>Generate</span>
+            </button>
+            <button
+              className="mini"
+              disabled={busy}
+              onClick={() => runCodeTask('refactor', input)}
+              title="Refactor the selection (or the whole file) — shown as a diff first"
+            >
+              <Codicon name="lightbulb" size={14} />
+              <span>Refactor</span>
+            </button>
+            <button
+              className="mini"
+              disabled={busy}
+              onClick={() => runAgent(input)}
+              title="Change several files from one instruction — each file arrives as its own diff, compiler-checked"
+            >
+              <Codicon name="files" size={14} />
+              <span>Multi-file</span>
+            </button>
+            <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
+              <Codicon name="comment-discussion" size={14} />
+              <span>Explain</span>
+            </button>
+            <button
+              className="mini"
+              disabled={busy}
+              onClick={fixProblems}
+              title="Send this file's compiler diagnostics to the assistant"
+            >
+              <Codicon name="tools" size={14} />
+              <span>Fix problems{problemCount ? ` (${problemCount})` : ''}</span>
+            </button>
+            {busy && (
+              <button className="mini" onClick={stopGeneration}>
+                <Codicon name="debug-stop" size={14} />
+                <span>Stop</span>
+              </button>
+            )}
+          </div>
+
           <div className="aipane__composer">
             {/* Editing an earlier turn: say so, and make it cancellable. A send
                 here replaces the turn and everything after it. */}
@@ -2575,7 +2631,7 @@ export function AIPane({
               />
               {busy ? (
                 <button className="aipane__send aipane__send--stop" onClick={stopGeneration} title="Stop generation">
-                  <IconStop size={12} />
+                  <Codicon name="debug-stop" size={16} />
                 </button>
               ) : (
                 <button
@@ -2584,14 +2640,23 @@ export function AIPane({
                   onClick={() => sendChat(input)}
                   title="Send message (Enter)"
                 >
-                  <IconSend size={13} />
+                  <Codicon name="send" size={16} />
                 </button>
               )}
             </div>
             <div className="aipane__actions">
-              {/* The model picker lives in the composer row, like VS Code's
-                  Copilot model dropdown — and renders even before the model
-                  list arrives, so its place is always discoverable. */}
+              <button
+                type="button"
+                className="iconbtn iconbtn--sm"
+                title="Add Context (@)"
+                onClick={() => {
+                  setInput((v) => (v && !v.endsWith(' ') ? `${v} @` : `${v}@`));
+                  setAtQuery('');
+                  requestAnimationFrame(() => taRef.current?.focus());
+                }}
+              >
+                <Codicon name="mention" size={14} />
+              </button>
               {chatCandidates.length > 0 ? (
                 <select
                   className="mini aipane__model-select"
@@ -2603,16 +2668,13 @@ export function AIPane({
                 >
                   {chatCandidates.map((m) => {
                     const usable = m.usable !== false && m.present;
-                    // A remote entry is named by the host it talks to: "where
-                    // does this go" is the question a user with their own API
-                    // is actually asking, and "api" alone does not answer it.
                     const remote = m.backend === 'remote';
                     const tag = remote ? hostOf(m.baseUrl ?? '') : 'llama';
-                    const name = remote ? (m.label ?? m.id) : m.id;
+                    const name = shortModelName(m.id, remote ? m.label : null);
                     return (
-                      <option key={m.id} value={m.id} disabled={!usable}>
+                      <option key={m.id} value={m.id} disabled={!usable} title={m.id}>
                         {name} · {tag}
-                        {usable ? '' : ' · not downloaded'}
+                        {usable ? '' : ' · get'}
                       </option>
                     );
                   })}
@@ -2622,53 +2684,7 @@ export function AIPane({
                   <option>{state.ai.phase === 'error' ? 'AI offline' : 'loading models…'}</option>
                 </select>
               )}
-              <button
-                className="mini"
-                disabled={busy}
-                onClick={() => runCodeTask('generate', input)}
-                title="Replace the selection (or the whole file) with code generated from the instruction"
-              >
-                Generate
-              </button>
-              <button
-                className="mini"
-                disabled={busy}
-                onClick={() => runCodeTask('refactor', input)}
-                title="Refactor the selection (or the whole file) — shown as a diff first"
-              >
-                Refactor
-              </button>
-              <button
-                className="mini"
-                disabled={busy}
-                onClick={() => runAgent(input)}
-                title="Change several files from one instruction — each file arrives as its own diff, compiler-checked"
-              >
-                Multi-file
-              </button>
-              <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
-                Explain
-              </button>
-              <button
-                className="mini"
-                disabled={busy}
-                onClick={fixProblems}
-                title="Send this file's compiler diagnostics to the assistant"
-              >
-                Fix problems{problemCount ? ` (${problemCount})` : ''}
-              </button>
-              {busy && (
-                <button className="mini" onClick={stopGeneration}>
-                  Stop
-                </button>
-              )}
-              {/*
-                Context meter. Deliberately an estimate with a `≈`: the exact
-                tokenizer is server-side, and a precise-looking number that is
-                off by 30 % would be worse than an honest approximation. It
-                turns warning-coloured before the window is full, which is the
-                only moment the information is actionable.
-              */}
+              <div style={{ flex: 1 }} />
               <span
                 className={`aipane__meter${
                   state.ai.ctxTokens && contextEstimate > state.ai.ctxTokens * 0.8 ? ' aipane__meter--high' : ''
@@ -2686,21 +2702,21 @@ export function AIPane({
                 {state.ai.ctxTokens ? ` / ${fmtTokens(state.ai.ctxTokens)}` : ' tok'}
               </span>
             </div>
-            <div
-              className="aipane__footnote"
-              // One line, always: the composer has no room to grow, and a
-              // disclaimer that is clipped by the pane edge is worse than a
-              // short one. The full sentence is in the tooltip.
-              title={
-                activeIsRemote
-                  ? `Chat runs on ${activeHost ?? 'your custom endpoint'} — your messages and any attached code leave this machine. Inline completion stays local. The API key is stored on disk. Verify generated code.`
-                  : 'Runs locally — nothing leaves this machine. Verify generated code.'
-              }
-            >
-              {activeIsRemote
-                ? `Chat runs on ${activeHost ?? 'your endpoint'} — messages and code leave this machine.`
-                : 'Runs locally — nothing leaves this machine. Verify generated code.'}
-            </div>
+          </div>
+          <div
+            className="aipane__footnote"
+            // One line, always: the composer has no room to grow, and a
+            // disclaimer that is clipped by the pane edge is worse than a
+            // short one. The full sentence is in the tooltip.
+            title={
+              activeIsRemote
+                ? `Chat runs on ${activeHost ?? 'your custom endpoint'} — your messages and any attached code leave this machine. Inline completion stays local. The API key is stored on disk. Verify generated code.`
+                : 'Runs locally — nothing leaves this machine. Verify generated code.'
+            }
+          >
+            {activeIsRemote
+              ? `Chat runs on ${activeHost ?? 'your endpoint'} — messages and code leave this machine.`
+              : 'Runs locally — nothing leaves this machine. Verify generated code.'}
           </div>
         </>
       )}

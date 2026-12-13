@@ -1,0 +1,41 @@
+# Copy this file to `needyamin/spid3r_web/.github/workflows/release-sdk.yml`
+# Whenever you push a tag like `v2.1.0` in Spid3rWeb, it packages a clean archive + SHA-256
+# and notifies `needyamin/ansnew-ide` to publish the OTA update worldwide.
+name: Publish Spid3rWeb SDK Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release-sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package clean Spid3rWeb SDK tarball & SHA-256
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ARCHIVE="spid3r_web-${TAG}.tar.gz"
+          tar --exclude='.git' --exclude='node_modules' --exclude='storage' -czf "${ARCHIVE}" .
+          sha256sum "${ARCHIVE}" > "${ARCHIVE}.sha256"
+
+      - name: Upload GitHub Release Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            spid3r_web-*.tar.gz
+            spid3r_web-*.tar.gz.sha256
+
+      - name: Notify Spid3r IDE to update OTA index & bundled snapshot
+        if: ${{ secrets.IDE_DISPATCH_TOKEN != '' }}
+        uses: peter-evans/repository-dispatch@v3
+        with:
+          token: ${{ secrets.IDE_DISPATCH_TOKEN }}
+          repository: needyamin/ansnew-ide
+          event-type: spid3rweb-released
+          client-payload: '{"version": "${{ github.ref_name }}"}'

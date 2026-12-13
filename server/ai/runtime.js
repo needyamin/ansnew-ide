@@ -21,7 +21,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
-import { modelForTask, pathForModel, MODELS_DIR } from './models.js';
+import { modelForTask, pathForModel, getModelsDir } from './models.js';
 import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf, describeEndpointHttp } from './providers.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
@@ -57,7 +57,7 @@ const STARTUP_TIMEOUT_MS = 90000;
  * prefill of a two-token prompt. If it cannot answer in this budget the engine
  * is not usable, and saying so now is better than hanging the first question.
  */
-const READY_PROBE_MS = 20000;
+const READY_PROBE_MS = 45000;
 /**
  * How long a custom endpoint has to answer with response headers. Under the
  * renderer's 90 s silence watchdog on purpose: the user should see "did not
@@ -257,7 +257,23 @@ export class AiRuntime {
    * two tasks on the same weights must not reload a 1.1 GB file.
    */
   async ensureStarted(task) {
-    const preferredId = task === 'chat' ? getConfig().chatModelId : null;
+    // The picker in the chat pane is labelled "chat model", but Generate,
+    // Refactor and the multi-file agent run on the *same* local weights. With
+    // one bundled model that distinction did not exist; now that a 7 B entry
+    // exists, honouring the preference only for `chat` would leave the agent on
+    // the 1.5 B — the upgrade would be invisible exactly where quality matters
+    // most. So a local preference applies to `code` too.
+    //
+    // Two exceptions, both deliberate:
+    //  - `completion` never follows the preference. Ghost text fires on every
+    //    keystroke; a 7 B model at ~1/3 the throughput is unusable there, and
+    //    manifest order (1.5 B first) keeps it pinned.
+    //  - a `custom:` preference is never carried into `code`. A remote endpoint
+    //    serves chat only, and handing the code path a chat endpoint throws at
+    //    request time instead of at selection time.
+    const chatPreference = getConfig().chatModelId;
+    const localPreference = isCustomModelId(chatPreference) ? null : chatPreference;
+    const preferredId = task === 'completion' ? null : task === 'chat' ? chatPreference : localPreference;
 
     // A custom endpoint has no weights, no child process and no memory gate,
     // and it serves chat only. Branch *before* modelForTask: otherwise a remote
@@ -274,7 +290,7 @@ export class AiRuntime {
       const remoteHint = isCustomModelId(getConfig().chatModelId)
         ? ' Chat is set to a custom API, which serves chat only — Generate, Refactor, Multi-file and inline completion still need local weights.'
         : '';
-      const msg = `no ${task} model found on disk (looked in ${MODELS_DIR}).${remoteHint} See models/manifests/models.json.`;
+      const msg = `no ${task} model found on disk (looked in ${getModelsDir()}).${remoteHint} See models/manifests/models.json.`;
       // Inline completion fires on every keystroke. A hard error there would
       // flip the status chip to "error" while the user types, so a machine
       // that deliberately keeps no local weights stays quiet in the background
@@ -492,6 +508,8 @@ export class AiRuntime {
       this.#cancelRestart();
       if (this.child) {
         await this.#killChild(`switching to ${entry.id}`);
+        // Let the OS reclaim resident pages & socket handles before checking free RAM.
+        await sleep(150);
       }
       // Local weights are about to become the resident engine, so any remote
       // endpoint is no longer the one answering — clear it explicitly rather
@@ -1164,7 +1182,30 @@ export class AiRuntime {
               stream: true,
               ...(remote
                 ? { model: this.gatewayModelId || this.modelEntry?.id }
-                : { cache_prompt: true, stream_options: { include_usage: true } }),
+                : {
+                    cache_prompt: true,
+                    stream_options: { include_usage: true },
+                    /**
+                     * Per-model template switch, driven by the manifest.
+                     *
+                     * Qwen3.5-based checkpoints (the ternary Bonsai) think by
+                     * default. llama-server routes that into `reasoning_content`,
+                     * a field this bridge does not read, so `content` stays empty
+                     * for as long as the model thinks. Measured on
+                     * Ternary-Bonsai-2-9B-Q2_0 with a 200-token budget: the reply
+                     * was `content: ""` with `finish_reason: "length"` — the user
+                     * would see a blank answer. The same request with
+                     * `enable_thinking: false` returns "OK" and `finish: stop`.
+                     *
+                     * Sent only when the entry asks for it, because a template
+                     * that does not define the variable is not guaranteed to
+                     * tolerate it. Turn it back on per model once the pane can
+                     * render a reasoning stream.
+                     */
+                    ...(this.modelEntry?.chatTemplateKwargs
+                      ? { chat_template_kwargs: this.modelEntry.chatTemplateKwargs }
+                      : {}),
+                  }),
             }
           : { prompt, ...outputCap, temperature, stream: true, cache_prompt: true };
         const url = remote ? this.remote.chatUrl : `${this.baseUrl}${isChat ? '/v1/chat/completions' : '/v1/completions'}`;

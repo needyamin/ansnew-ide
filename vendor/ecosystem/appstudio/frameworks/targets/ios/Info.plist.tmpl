@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>{{APP_NAME_XML}}</string>
+    <key>CFBundleShortVersionString</key>
+    <string>{{APP_VERSION_XML}}</string>
+    <key>CFBundleVersion</key>
+    <string>{{VERSION_CODE}}</string>
+    <key>UILaunchStoryboardName</key>
+    <string>LaunchScreen</string>
+    <key>UILaunchScreen</key>
+    <dict/>
+    <key>UISupportedInterfaceOrientations</key>
+    <array>
+{{IOS_ORIENTATIONS_XML}}
+    </array>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>{{APP_NAME_XML}} uses your local Wi-Fi network to transfer files with nearby devices.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>{{APP_NAME_XML}} saves selected photos and videos to your Photos library.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>{{APP_NAME_XML}} browses your Photos library so you can copy or move photos and videos to and from its folders.</string>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsArbitraryLoads</key>
+        {{IOS_ATS_ARBITRARY}}
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>{{IOS_URL_TYPES_XML}}
+</dict>
+</plist>

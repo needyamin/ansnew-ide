@@ -1,5 +1,5 @@
 {
-  "$comment": "Single built-in model. Qwen2.5-Coder-1.5B-Instruct (Apache-2.0, ungated) serves every local task: FIM ghost text, Generate/Refactor, and chat. Larger or smarter chat models are not bundled — add one from the AI providers dialog (+ API), which stores an OpenAI-compatible endpoint in the local config. Weights live in %LOCALAPPDATA%/Spid3rIDE/models/ and are downloaded by the model manager.",
+  "$comment": "Two built-in local models, both Apache-2.0 and ungated. Qwen2.5-Coder-1.5B-Instruct is FIRST in the array and serves every task (FIM ghost text, Generate/Refactor, chat) — manifest order is what makes it the default on a fresh install, and it stays the default for inline completion because ghost text is latency-bound. Qwen2.5-Coder-7B-Instruct is second: it is offered for chat and code edits, where quality beats speed, and is never selected implicitly. Weights live in %LOCALAPPDATA%/Spid3rIDE/models/ and are downloaded by the model manager.",
   "runtime": {
     "backend": "llama-server",
     "build": "b12977 (v1.1.1-dev, commit 1579b0254)",
@@ -39,6 +39,49 @@
         "longOutputNote": "4,096 tokens per round, 8 continuation rounds, 48,000-char reply budget. Verified: a forced 200-token cap still produced 8,528 chars across 8 continuations without losing the stream."
       },
       "quant": "Q4_K_M"
+    },
+    {
+      "id": "qwen2.5-coder-7b-q4km",
+      "task": "chat",
+      "tasks": [
+        "chat",
+        "code"
+      ],
+      "file": "qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+      "sha256": "509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c",
+      "bytes": 4683073536,
+      "source": "https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/qwen2.5-coder-7b-instruct-q4_k_m.gguf",
+      "license": "apache-2.0",
+      "contextTokens": 16384,
+      "quant": "Q4_K_M",
+      "measured": {
+        "loadMs": null,
+        "promptTokPerSec": 118.6,
+        "genTokPerSec": 12.7,
+        "note": "Measured 2026-12-11 on the reference machine (Ultra 7 265K, CPU-only, 16 threads, 2 K context, llama.cpp b12977) with llama-cli: 118.6 t/s prompt, 12.7 t/s generation. That is ~3.8x slower per token than the 1.5 B, which is why this entry is excluded from `completion` — ghost text is latency-bound. loadMs is unrecorded; the bridge reports the real value in its startup status.",
+        "rssNote": "Not yet measured through the bridge. Estimate at 16 K context: 4.68 GB weights + ~0.9 GB KV (Qwen2.5-7B is ~56 KB/token of f16 KV) ~= 5.6 GB resident. hardware.js requires weights x 1.25 = 5.85 GB free, which is the right order but slightly under the true figure — re-measure RSS before trusting the gate on a 8 GB machine."
+      }
+    },
+    {
+      "id": "ternary-bonsai-2-9b-q2_0",
+      "task": "chat",
+      "tasks": [
+        "chat",
+        "code"
+      ],
+      "file": "Ternary-Bonsai-2-9B-Q2_0.gguf",
+      "sha256": "1f884aa56aacd2bbbb2e4b7abaead2b1102b74a9c75a23fc33dab916813a384d",
+      "bytes": 2556640128,
+      "source": "https://huggingface.co/prism-ml/Ternary-Bonsai-2-9B-gguf/resolve/main/Ternary-Bonsai-2-9B-Q2_0.gguf",
+      "license": "apache-2.0",
+      "contextTokens": 8192,
+      "quant": "Q2_0",
+      "chatTemplateKwargs": {
+        "enable_thinking": false
+      },
+      "measured": {
+        "note": "Q2_0 is the ONLY file in this repo the bundled runtime can load. Per the model card, PTQ1_0 and PQ2_0 use quant types that exist only in the PrismML fork of llama.cpp; upstream rejects them as unknown types, and this build is upstream b12977. Q2_0 is supported upstream from b11556 onward. Do not swap the file without re-checking that."
+      }
     }
   ]
 }

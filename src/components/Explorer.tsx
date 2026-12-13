@@ -1,24 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, type FsEntry } from '../lib/api';
 import { useIde, type FileNode } from '../state/ide';
-import {
-  IconChevron,
-  IconFileCode,
-  IconFolder,
-  IconNewFile,
-  IconNewFolder,
-  IconRefresh,
-} from './icons';
+import { Codicon, IconFileCode, IconFolder } from './icons';
 
 interface Props {
   onOpenFile: (path: string, name: string) => void;
   onToast: (msg: string, kind?: 'info' | 'error' | 'success') => void;
-  /**
-   * Called after a file's path changes so the LSP document can be closed under
-   * the old URI and announced under the new one. Without this the server keeps
-   * a phantom document at the dead path and the renamed buffer gets no
-   * diagnostics at all.
-   */
   onTabRenamed?: (from: string, to: string, content: string) => void;
 }
 
@@ -26,9 +13,19 @@ function toNode(e: FsEntry): FileNode {
   return { name: e.name, path: e.path, isDir: e.isDir, children: e.isDir ? [] : undefined, expanded: false };
 }
 
+function fileIconColor(name: string): string {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.mt') || lower.endsWith('.matrix') || lower === 'magic') return '#519ABA';
+  if (lower.endsWith('.html')) return '#E37933';
+  if (lower.endsWith('.json')) return '#CBCB41';
+  if (lower.endsWith('.md')) return '#519ABA';
+  return 'var(--fg-secondary)';
+}
+
 export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
   const { state, dispatch } = useIde();
   const [menu, setMenu] = useState<{ x: number; y: number; node: FileNode | null } | null>(null);
+  const [sectionOpen, setSectionOpen] = useState(true);
 
   const refreshRoot = useCallback(async () => {
     try {
@@ -43,8 +40,6 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
     void refreshRoot();
   }, [refreshRoot]);
 
-  // Files can appear without the explorer asking: an approved AI "Create"
-  // writes through the bridge, so the tree must hear about it.
   useEffect(() => {
     const onChanged = () => void refreshRoot();
     window.addEventListener('spid3r:fs-changed', onChanged);
@@ -75,29 +70,54 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
     }
   };
 
-  const createFile = async (parent: string) => {
-    const name = prompt('New file name (e.g. hello.matrix)');
-    if (!name) return;
-    const path = parent ? `${parent}/${name}` : name;
-    try {
-      await api.writeFile(path, '');
-      await refreshRoot();
-      onOpenFile(path, name);
-    } catch (err) {
-      onToast((err as Error).message, 'error');
+  const collapseAll = () => {
+    for (const n of state.tree) {
+      if (n.isDir && n.expanded) {
+        dispatch({ type: 'setExpanded', path: n.path, expanded: false });
+      }
     }
   };
 
-  const createFolder = async (parent: string) => {
-    const name = prompt('New folder name');
-    if (!name) return;
-    try {
-      await api.mkdir(parent ? `${parent}/${name}` : name);
-      await refreshRoot();
-    } catch (err) {
-      onToast((err as Error).message, 'error');
-    }
-  };
+  const createFile = useCallback(
+    async (parent: string) => {
+      const name = prompt('New file name (e.g. hello.matrix)');
+      if (!name) return;
+      const path = parent ? `${parent}/${name}` : name;
+      try {
+        await api.writeFile(path, '');
+        await refreshRoot();
+        onOpenFile(path, name);
+      } catch (err) {
+        onToast((err as Error).message, 'error');
+      }
+    },
+    [refreshRoot, onOpenFile, onToast]
+  );
+
+  const createFolder = useCallback(
+    async (parent: string) => {
+      const name = prompt('New folder name');
+      if (!name) return;
+      try {
+        await api.mkdir(parent ? `${parent}/${name}` : name);
+        await refreshRoot();
+      } catch (err) {
+        onToast((err as Error).message, 'error');
+      }
+    },
+    [refreshRoot, onToast]
+  );
+
+  useEffect(() => {
+    const onNewFile = () => void createFile('');
+    const onNewFolder = () => void createFolder('');
+    window.addEventListener('spid3r:explorer-new-file', onNewFile);
+    window.addEventListener('spid3r:explorer-new-folder', onNewFolder);
+    return () => {
+      window.removeEventListener('spid3r:explorer-new-file', onNewFile);
+      window.removeEventListener('spid3r:explorer-new-folder', onNewFolder);
+    };
+  }, [createFile, createFolder]);
 
   const renameNode = async (node: FileNode) => {
     const name = prompt('Rename to', node.name);
@@ -107,16 +127,11 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
     try {
       await api.rename(node.path, to);
 
-      // A renamed *directory* moves every open file beneath it. Leaving their
-      // tabs on the old paths means a later save recreates the old folder and
-      // writes the edit into a directory that no longer exists.
       const prefix = node.path + '/';
       const affected = state.tabs.filter((t) => t.path === node.path || t.path.startsWith(prefix));
       for (const tab of affected) {
         const newPath = to + tab.path.slice(node.path.length);
         dispatch({ type: 'renameTab', from: tab.path, to: newPath, name: newPath.split('/').pop() || name });
-        // Move the language-server document with the tab, or the renamed file
-        // keeps publishing diagnostics under a path that no longer exists.
         onTabRenamed?.(tab.path, newPath, tab.content);
       }
 
@@ -138,6 +153,7 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
   };
 
   const dirty = new Set(state.tabs.filter((t) => t.content !== t.savedContent).map((t) => t.path));
+  const workspaceName = (state.rootPath || 'workspace').split(/[/\\]/).filter(Boolean).pop() || 'workspace';
 
   const renderNode = (node: FileNode, depth: number) => {
     const isActive = state.activePath === node.path;
@@ -161,12 +177,12 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
         >
           {node.isDir ? (
             <span className={`tree__chevron${node.expanded ? ' tree__chevron--open' : ''}`}>
-              <IconChevron size={10} />
+              <Codicon name="chevron-right" size={14} />
             </span>
           ) : (
             <span className="tree__chevron" />
           )}
-          <span className="tree__icon" style={{ color: node.isDir ? 'var(--accent)' : 'var(--fg-tertiary)' }}>
+          <span className="tree__icon" style={{ color: node.isDir ? 'var(--fg-secondary)' : fileIconColor(node.name) }}>
             {node.isDir ? <IconFolder size={14} open={node.expanded} /> : <IconFileCode size={14} />}
           </span>
           <span className="tree__name">{node.name}</span>
@@ -189,63 +205,83 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed }: Props) {
     <>
       <div className="sidebar__header">
         <span>Explorer</span>
-        <div className="sidebar__actions">
-          <button className="iconbtn" title="New file" onClick={() => createFile('')}>
-            <IconNewFile size={14} />
+      </div>
+
+      <div className="sidebar__section" onClick={() => setSectionOpen((v) => !v)}>
+        <span className="sidebar__section-chevron">
+          <Codicon name={sectionOpen ? 'chevron-down' : 'chevron-right'} size={14} />
+        </span>
+        <span className="sidebar__section-title">{workspaceName}</span>
+        <div className="sidebar__actions" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="iconbtn" title="New File…" onClick={() => void createFile('')}>
+            <Codicon name="new-file" size={14} />
           </button>
-          <button className="iconbtn" title="New folder" onClick={() => createFolder('')}>
-            <IconNewFolder size={14} />
+          <button type="button" className="iconbtn" title="New Folder…" onClick={() => void createFolder('')}>
+            <Codicon name="new-folder" size={14} />
           </button>
-          <button className="iconbtn" title="Refresh" onClick={refreshRoot}>
-            <IconRefresh size={14} />
+          <button type="button" className="iconbtn" title="Refresh Explorer" onClick={() => void refreshRoot()}>
+            <Codicon name="refresh" size={14} />
+          </button>
+          <button type="button" className="iconbtn" title="Collapse Folders in Explorer" onClick={collapseAll}>
+            <Codicon name="collapse-all" size={14} />
           </button>
         </div>
       </div>
 
-      <div className="sidebar__scroll">
-        {state.tree.length === 0 ? (
-          <div className="empty">
-            Workspace is empty.
-            <br />
-            Create a file to get started.
-          </div>
-        ) : (
-          <div className="tree">{state.tree.map((n) => renderNode(n, 0))}</div>
-        )}
-      </div>
+      {sectionOpen && (
+        <div className="sidebar__scroll">
+          {state.tree.length === 0 ? (
+            <div className="empty">
+              Workspace is empty.
+              <br />
+              Create a file to get started.
+            </div>
+          ) : (
+            <div className="tree" tabIndex={0}>
+              {state.tree.map((n) => renderNode(n, 0))}
+            </div>
+          )}
+        </div>
+      )}
 
       {menu && (
         <div
-          className="ctxmenu"
+          className="ctxmenu menu"
           style={{
-            left: Math.max(8, Math.min(menu.x, window.innerWidth - 190)),
-            top: Math.max(8, Math.min(menu.y, window.innerHeight - 180)),
+            position: 'fixed',
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 200)),
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 200)),
           }}
           onClick={(e) => e.stopPropagation()}
         >
-          <button className="ctxmenu__item" onClick={() => { createFile(menuParent); setMenu(null); }}>
-            New File
+          <button className="ctxmenu__item menu__item" onClick={() => { void createFile(menuParent); setMenu(null); }}>
+            <span className="menu__check" />
+            <span className="menu__label">New File</span>
           </button>
-          <button className="ctxmenu__item" onClick={() => { createFolder(menuParent); setMenu(null); }}>
-            New Folder
+          <button className="ctxmenu__item menu__item" onClick={() => { void createFolder(menuParent); setMenu(null); }}>
+            <span className="menu__check" />
+            <span className="menu__label">New Folder</span>
           </button>
           {menu.node && (
             <>
-              <div className="ctxmenu__sep" />
-              <button className="ctxmenu__item" onClick={() => { renameNode(menu.node!); setMenu(null); }}>
-                Rename
+              <div className="ctxmenu__sep menu__sep" />
+              <button className="ctxmenu__item menu__item" onClick={() => { void renameNode(menu.node!); setMenu(null); }}>
+                <span className="menu__check" />
+                <span className="menu__label">Rename</span>
               </button>
               <button
-                className="ctxmenu__item ctxmenu__item--danger"
-                onClick={() => { deleteNode(menu.node!); setMenu(null); }}
+                className="ctxmenu__item menu__item ctxmenu__item--danger"
+                onClick={() => { void deleteNode(menu.node!); setMenu(null); }}
               >
-                Delete
+                <span className="menu__check" />
+                <span className="menu__label">Delete</span>
               </button>
             </>
           )}
-          <div className="ctxmenu__sep" />
-          <button className="ctxmenu__item" onClick={() => { refreshRoot(); setMenu(null); }}>
-            Refresh
+          <div className="ctxmenu__sep menu__sep" />
+          <button className="ctxmenu__item menu__item" onClick={() => { void refreshRoot(); setMenu(null); }}>
+            <span className="menu__check" />
+            <span className="menu__label">Refresh</span>
           </button>
         </div>
       )}

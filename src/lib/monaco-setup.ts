@@ -71,36 +71,44 @@ export function buildTheme(dark: boolean): monaco.editor.IStandaloneThemeData {
     colors: {
       'editor.background': bg,
       'editor.foreground': fg,
-      'editorLineNumber.foreground': cssVar('--editor-gutter-fg', '#4b5464'),
-      'editorLineNumber.activeForeground': cssVar('--fg-secondary', '#9aa5b8'),
-      'editor.lineHighlightBackground': cssVar('--editor-line-highlight', '#121722'),
-      'editor.selectionBackground': cssVar('--editor-selection', '#1d3355'),
-      'editor.inactiveSelectionBackground': cssVar('--editor-selection', '#1d3355'),
-      'editorCursor.foreground': cssVar('--accent', '#4c8dff'),
-      'editorIndentGuide.background1': cssVar('--editor-indent-guide', '#1a2130'),
-      'editorIndentGuide.activeBackground1': cssVar('--border-strong', '#2a3345'),
-      'editorWhitespace.foreground': cssVar('--border-strong', '#2a3345'),
-      'editorBracketMatch.background': cssVar('--accent-muted', '#1d3355'),
-      'editorBracketMatch.border': cssVar('--accent', '#4c8dff'),
-      'editorGutter.background': cssVar('--editor-gutter', '#0b0e14'),
-      'editorWidget.background': cssVar('--bg-overlay', '#171d29'),
-      'editorWidget.border': cssVar('--border-strong', '#2a3345'),
-      'editorSuggestWidget.background': cssVar('--bg-overlay', '#171d29'),
-      'editorSuggestWidget.border': cssVar('--border-strong', '#2a3345'),
-      'editorSuggestWidget.selectedBackground': cssVar('--bg-selected', '#1b2b45'),
-      'editorHoverWidget.background': cssVar('--bg-overlay', '#171d29'),
-      'editorHoverWidget.border': cssVar('--border-strong', '#2a3345'),
-      'editorError.foreground': cssVar('--error', '#f05252'),
-      'editorWarning.foreground': cssVar('--warning', '#e3a008'),
-      'editorInfo.foreground': cssVar('--info', '#4c8dff'),
-      'editorOverviewRuler.border': cssVar('--border', '#1d2432'),
-      'scrollbarSlider.background': cssVar('--border-strong', '#2a3345') + '88',
-      'scrollbarSlider.hoverBackground': cssVar('--fg-tertiary', '#69748a') + 'aa',
-      'minimap.background': cssVar('--editor-minimap', '#0b0e14'),
-      'editorStickyScroll.background': cssVar('--bg-panel', '#0f131c'),
-      'editorStickyScrollHover.background': cssVar('--bg-hover', '#1c2230'),
-      'editorInlayHint.foreground': cssVar('--fg-tertiary', '#69748a'),
-      'editorInlayHint.background': cssVar('--bg-elevated', '#151a24'),
+      'editorLineNumber.foreground': cssVar('--editor-gutter-fg', '#6E7681'),
+      'editorLineNumber.activeForeground': dark ? '#CCCCCC' : '#171184',
+      'editor.lineHighlightBackground': '#00000000',
+      'editor.lineHighlightBorder': cssVar('--editor-line-highlight', dark ? '#282828' : '#EEEEEE'),
+      'editor.selectionBackground': cssVar('--editor-selection', dark ? '#264F78' : '#ADD6FF'),
+      'editor.inactiveSelectionBackground': dark ? '#3A3D41' : '#E5EBF1',
+      'editorCursor.foreground': dark ? '#AEAFAD' : '#000000',
+      'editorIndentGuide.background1': cssVar('--editor-indent-guide', dark ? '#404040' : '#D3D3D3'),
+      'editorIndentGuide.activeBackground1': dark ? '#707070' : '#939393',
+      'editorWhitespace.foreground': cssVar('--border-strong', dark ? '#3C3C3C' : '#CECECE'),
+      'editorBracketHighlight.foreground1': dark ? '#FFD700' : '#0431FA',
+      'editorBracketHighlight.foreground2': dark ? '#DA70D6' : '#319331',
+      'editorBracketHighlight.foreground3': dark ? '#179FFF' : '#7B3814',
+      'editorBracketMatch.background': '#0064001A',
+      'editorBracketMatch.border': '#888888',
+      'editor.findMatchHighlightBackground': '#EA5C0055',
+      'editor.wordHighlightBackground': dark ? '#575757B8' : '#57575740',
+      'editorGutter.background': cssVar('--editor-gutter', dark ? '#1F1F1F' : '#FFFFFF'),
+      'editorWidget.background': cssVar('--menu-bg', dark ? '#1F1F1F' : '#FFFFFF'),
+      'editorWidget.border': cssVar('--menu-border', dark ? '#454545' : '#CECECE'),
+      'editorSuggestWidget.background': cssVar('--menu-bg', dark ? '#1F1F1F' : '#FFFFFF'),
+      'editorSuggestWidget.border': cssVar('--menu-border', dark ? '#454545' : '#CECECE'),
+      'editorSuggestWidget.selectedBackground': cssVar('--list-focus-bg', dark ? '#04395E' : '#CCE5FF'),
+      'editorHoverWidget.background': cssVar('--menu-bg', dark ? '#1F1F1F' : '#FFFFFF'),
+      'editorHoverWidget.border': cssVar('--menu-border', dark ? '#454545' : '#CECECE'),
+      'editorError.foreground': cssVar('--error', dark ? '#F14C4C' : '#E51400'),
+      'editorWarning.foreground': cssVar('--warning', dark ? '#CCA700' : '#BF8803'),
+      'editorInfo.foreground': cssVar('--info', dark ? '#3794FF' : '#1A85FF'),
+      'editorOverviewRuler.border': cssVar('--border', dark ? '#2B2B2B' : '#E5E5E5'),
+      'scrollbarSlider.background': dark ? '#79797966' : '#64646466',
+      'scrollbarSlider.hoverBackground': '#646464B3',
+      'scrollbarSlider.activeBackground': dark ? '#BFBFBF66' : '#00000099',
+      'minimap.background': cssVar('--editor-minimap', dark ? '#1F1F1F' : '#FFFFFF'),
+      'editorStickyScroll.background': cssVar('--bg-editor', dark ? '#1F1F1F' : '#FFFFFF'),
+      'editorStickyScrollHover.background': cssVar('--bg-hover', dark ? '#2A2D2E' : '#F2F2F2'),
+      'editorInlayHint.foreground': cssVar('--fg-tertiary', '#868686'),
+      'editorInlayHint.background': cssVar('--bg-elevated', dark ? '#202020' : '#F3F3F3'),
+      focusBorder: cssVar('--focus-ring', dark ? '#0078D4' : '#005FB8'),
     },
   };
 }
@@ -116,6 +124,14 @@ export function applyTheme(mode: 'dark' | 'light'): void {
 export async function setupMonaco(): Promise<void> {
   if (registered) return;
   registered = true;
+
+  // Suppress benign Monaco CancellationError rejections when disposing/switching models.
+  window.addEventListener('unhandledrejection', (e) => {
+    const r = e.reason;
+    if (r && (r.name === 'Canceled' || r.message === 'Canceled')) {
+      e.preventDefault();
+    }
+  });
 
   monaco.languages.register({
     id: SPID3R_LANGUAGE,

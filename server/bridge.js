@@ -25,6 +25,9 @@ import { attachJsonRpcProxy } from './proxy.js';
 import { AiRuntime } from './ai/runtime.js';
 import { reapOrphanedModelServers } from './ai/reap.js';
 import { handleAiSocket, aiSummary } from './ai/socket.js';
+import { applyPatch } from './ai/patch.js';
+import { createEcosystemManager } from './ecosystem.js';
+import { createToolchainManager } from './toolchain-manager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -34,7 +37,12 @@ const HOST = process.env.HOST || '127.0.0.1';
 
 // The workspace the IDE is allowed to touch. Everything is resolved against it
 // and rejected if it escapes.
-const WORKSPACE_ROOT = path.resolve(process.env.SPID3R_WORKSPACE || path.join(PROJECT_ROOT, 'workspace'));
+const DEFAULT_WORKSPACE_ROOT = path.resolve(process.env.SPID3R_WORKSPACE || path.join(PROJECT_ROOT, 'workspace'));
+const ecosystem = createEcosystemManager({
+  projectRoot: PROJECT_ROOT,
+  defaultWorkspaceRoot: DEFAULT_WORKSPACE_ROOT,
+});
+const toolchain = createToolchainManager({ projectRoot: PROJECT_ROOT });
 
 const app = express();
 app.use(express.json({ limit: '16mb' }));
@@ -122,6 +130,7 @@ function realpathNearest(target) {
 }
 
 function safeResolve(target) {
+  const wsRoot = ecosystem.getWorkspaceRoot();
   if (typeof target !== 'string') throw new Error('path must be a string');
   if (target.includes('\0')) throw new Error('path contains a NUL byte');
 
@@ -129,10 +138,10 @@ function safeResolve(target) {
   if (/^[a-zA-Z]:(?![\\/])/.test(target)) throw new Error('drive-relative paths are not allowed');
   if (/^[\\/]{2}/.test(target)) throw new Error('UNC paths are not allowed');
 
-  const abs = path.resolve(WORKSPACE_ROOT, target || '.');
+  const abs = path.resolve(wsRoot, target || '.');
 
   // Compare canonical paths so a symlink or a prefix-sibling cannot slip through.
-  const realRoot = realpathNearest(WORKSPACE_ROOT);
+  const realRoot = realpathNearest(wsRoot);
   const realAbs = realpathNearest(abs);
 
   const rel = path.relative(realRoot, realAbs);
@@ -161,7 +170,7 @@ const WRITE_DENY = new Set(['.git', 'node_modules']);
  * ancestor cannot smuggle the write past this.
  */
 function assertWritable(abs) {
-  const rel = path.relative(realpathNearest(WORKSPACE_ROOT), abs);
+  const rel = path.relative(realpathNearest(ecosystem.getWorkspaceRoot()), abs);
   const first = rel.split(path.sep)[0];
   if (rel !== '' && WRITE_DENY.has(first)) {
     throw new Error(`${first} is read-only through the editor`);
@@ -194,14 +203,344 @@ app.get('/api/info', async (_req, res) => {
     // Per-run nonce handed down by scripts/run-verify.mjs. Absent in normal use.
     runToken: process.env.SPID3R_RUN_TOKEN ?? null,
     spid3r: { bin, source, version, available: Boolean(bin) },
-    workspace: WORKSPACE_ROOT,
+    workspace: ecosystem.getWorkspaceRoot(),
     platform: process.platform,
   });
+});
+
+app.get('/api/ecosystem/status', async (_req, res) => {
+  try {
+    res.json(await ecosystem.getStatus());
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/create', async (req, res) => {
+  try {
+    const { mode, name } = req.body || {};
+    res.json(await ecosystem.scaffoldProject({ mode, name }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/select', async (req, res) => {
+  try {
+    const { slug } = req.body || {};
+    res.json(await ecosystem.selectProject(slug));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/action', async (req, res) => {
+  try {
+    res.json(await ecosystem.runEcosystemAction(req.body || {}));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/server', async (req, res) => {
+  try {
+    const { target, action, port } = req.body || {};
+    if (action === 'stop') {
+      res.json(await ecosystem.stopEcosystemServer(target));
+    } else {
+      res.json(await ecosystem.startEcosystemServer({ target, port }));
+    }
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.get('/api/ecosystem/sdk/status', async (_req, res) => {
+  try {
+    res.json(ecosystem.getSdkStatus());
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/check', async (req, res) => {
+  try {
+    const { indexUrl } = req.body || {};
+    res.json(await ecosystem.checkSdkUpdates({ indexUrl }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/update', async (req, res) => {
+  try {
+    const { id, channel, archiveUrl, sha256, version, indexUrl } = req.body || {};
+    res.json(await ecosystem.installSdkUpdate({ id, channel, archiveUrl, sha256, version, indexUrl }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/rollback', async (req, res) => {
+  try {
+    const { id } = req.body || {};
+    res.json(await ecosystem.rollbackSdk({ id }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/channel', async (req, res) => {
+  try {
+    const { channel } = req.body || {};
+    res.json(await ecosystem.setSdkChannel(channel));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/upgrade-project', async (_req, res) => {
+  try {
+    res.json(await ecosystem.upgradeActiveProjectSdk());
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post(
+  '/api/ecosystem/sdk/upload',
+  express.raw({ type: 'application/octet-stream', limit: '260mb' }),
+  async (req, res) => {
+    try {
+      const id = String(req.query.id || '');
+      const filename = String(req.query.filename || 'sdk.tar.gz');
+      const version = req.query.version ? String(req.query.version) : undefined;
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return fail(res, new Error('Missing raw binary archive body (Content-Type: application/octet-stream).'));
+      }
+      res.json(await ecosystem.uploadSdkArchive({ id, filename, version, buffer: req.body }));
+    } catch (err) {
+      fail(res, err);
+    }
+  }
+);
+
+app.post('/api/ecosystem/sdk/link', async (req, res) => {
+  try {
+    const { id, target, version } = req.body || {};
+    res.json(await ecosystem.linkSdk({ id, target, version }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/switch', async (req, res) => {
+  try {
+    const { id, version } = req.body || {};
+    res.json(await ecosystem.switchSdkVersion({ id, version }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/sdk/delete', async (req, res) => {
+  try {
+    const { id, version } = req.body || {};
+    res.json(await ecosystem.deleteSdk({ id, version }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// Unified IDE Storage Management (inside IDE by default + relocate / migrate / purge)
+
+app.get('/api/storage/status', async (_req, res) => {
+  try {
+    res.json(await ecosystem.getStorageStatus());
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/storage/relocate', async (req, res) => {
+  try {
+    const { targetRoot, target = 'all', moveFiles = true } = req.body || {};
+    if (moveFiles && (target === 'all' || target === 'models')) {
+      await aiRuntime.stop();
+    }
+    res.json(await ecosystem.relocateStorage({ targetRoot, target, moveFiles }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/storage/reset-inside-ide', async (req, res) => {
+  try {
+    const { moveFiles = true } = req.body || {};
+    if (moveFiles) {
+      await aiRuntime.stop();
+    }
+    res.json(await ecosystem.resetStorageInsideIde({ moveFiles }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/storage/migrate-legacy', async (req, res) => {
+  try {
+    const { deleteSource = false } = req.body || {};
+    if (deleteSource) {
+      await aiRuntime.stop();
+    }
+    res.json(await ecosystem.migrateLegacyModels({ deleteSource }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/storage/purge', async (req, res) => {
+  try {
+    const { includeModels = true, includeSdks = true, includeToolchain = true, includeCache = true, includeLegacy = false } = req.body || {};
+    if (includeModels) {
+      await aiRuntime.stop();
+    }
+    res.json(await ecosystem.purgeAllIdeData({ includeModels, includeSdks, includeToolchain, includeCache, includeLegacy }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// Spid3r Language Toolchain Bootstrapper (auto-install / upload / link / rescan)
+
+app.get('/api/toolchain/status', async (_req, res) => {
+  try {
+    res.json(await toolchain.getStatus());
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/toolchain/rescan', async (_req, res) => {
+  try {
+    res.json(await toolchain.rescan());
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/toolchain/check', async (req, res) => {
+  try {
+    const { indexUrl } = req.body || {};
+    res.json(await toolchain.checkLatest({ indexUrl }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/toolchain/install', async (req, res) => {
+  try {
+    const { url, version, sha256, indexUrl } = req.body || {};
+    res.json(await toolchain.installFromUrl({ url, version, sha256, indexUrl }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post(
+  '/api/toolchain/upload',
+  express.raw({ type: 'application/octet-stream', limit: '400mb' }),
+  async (req, res) => {
+    try {
+      const filename = String(req.query.filename || 'spid3r.tar.gz');
+      const version = req.query.version ? String(req.query.version) : undefined;
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        return fail(res, new Error('Missing raw binary archive body (Content-Type: application/octet-stream).'));
+      }
+      res.json(await toolchain.installUploadedArchive({ filename, version, buffer: req.body }));
+    } catch (err) {
+      fail(res, err);
+    }
+  }
+);
+
+app.post('/api/toolchain/link', async (req, res) => {
+  try {
+    const { targetPath } = req.body || {};
+    res.json(await toolchain.linkLocalBinary({ targetPath }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/toolchain/delete', async (req, res) => {
+  try {
+    const { version } = req.body || {};
+    res.json(await toolchain.deleteVersion({ version }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// Same-origin iframe proxy for Live Preview so Spid3rWeb's `frame-ancestors 'none'`
+// security header stays intact in standalone mode while still rendering inside the IDE.
+app.use('/eco-preview/:target', async (req, res) => {
+  try {
+    const statuses = ecosystem.getServerStatuses();
+    const target = req.params.target;
+    const info = target === 'web' ? statuses.web : target === 'mobile-preview' ? statuses.mobilePreview : null;
+    if (!info?.running || !info.port) {
+      return res.status(503).type('html').send('<p style="font-family:sans-serif;padding:16px">Preview server is not running.</p>');
+    }
+    const upstreamUrl = `http://127.0.0.1:${info.port}${req.url || '/'}`;
+    const headers = { ...req.headers };
+    delete headers.host;
+    delete headers['accept-encoding'];
+    const init = {
+      method: req.method,
+      headers,
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10000),
+    };
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.body && Object.keys(req.body).length > 0) {
+      init.body = JSON.stringify(req.body);
+    }
+    const up = await fetch(upstreamUrl, init);
+    res.status(up.status);
+    up.headers.forEach((val, key) => {
+      const k = key.toLowerCase();
+      if (k === 'x-frame-options' || k === 'content-length' || k === 'content-encoding' || k === 'transfer-encoding') return;
+      if (k === 'content-security-policy') {
+        const relaxed = val
+          .replace(/frame-ancestors\s+'none'/gi, "frame-ancestors 'self'")
+          .replace(/cross-origin-opener-policy/gi, 'cross-origin-opener-policy');
+        res.setHeader(key, relaxed);
+        return;
+      }
+      if (k === 'location' && val.startsWith('/')) {
+        res.setHeader(key, `/eco-preview/${target}${val}`);
+        return;
+      }
+      res.setHeader(key, val);
+    });
+    const buf = Buffer.from(await up.arrayBuffer());
+    res.send(buf);
+  } catch (err) {
+    res.status(502).type('text').send(`Preview proxy error: ${err?.message || err}`);
+  }
 });
 
 app.get('/api/ai/status', async (_req, res) => {
   try {
     res.json({ ok: true, status: aiRuntime.status(), ...(await aiSummary()) });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ai/patch', async (req, res) => {
+  try {
+    const { baseline, proposed, hintStart, hintEnd, mode } = req.body || {};
+    res.json(applyPatch(String(baseline ?? ''), String(proposed ?? ''), { hintStart, hintEnd, mode }));
   } catch (err) {
     fail(res, err);
   }
@@ -229,7 +568,7 @@ app.get('/api/fs/list', async (req, res) => {
           }
           return {
             name: e.name,
-            path: path.relative(WORKSPACE_ROOT, full).split(path.sep).join('/'),
+            path: path.relative(ecosystem.getWorkspaceRoot(), full).split(path.sep).join('/'),
             isDir: e.isDirectory(),
             size,
             mtime,
@@ -237,7 +576,7 @@ app.get('/api/fs/list', async (req, res) => {
         })
     );
     items.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
-    res.json({ ok: true, path: path.relative(WORKSPACE_ROOT, dir).split(path.sep).join('/'), items });
+    res.json({ ok: true, path: path.relative(ecosystem.getWorkspaceRoot(), dir).split(path.sep).join('/'), items });
   } catch (err) {
     fail(res, err);
   }
@@ -290,7 +629,7 @@ app.post('/api/fs/delete', async (req, res) => {
   try {
     const target = assertWritable(safeResolve(req.body.path));
     // Deleting the workspace root would take the whole project with it.
-    if (path.resolve(target) === path.resolve(WORKSPACE_ROOT)) {
+    if (path.resolve(target) === path.resolve(ecosystem.getWorkspaceRoot())) {
       throw new Error('refusing to delete the workspace root');
     }
     await fs.rm(target, { recursive: true, force: false });
@@ -388,18 +727,23 @@ function assertRunnableFile(abs) {
     /* the directory itself is gone */
   }
   const hint = siblings.length ? ` Did you mean ${siblings.slice(0, 3).join(' or ')}?` : '';
-  throw new Error(`${path.relative(WORKSPACE_ROOT, abs) || path.basename(abs)} does not exist.${hint}`);
+  throw new Error(`${path.relative(ecosystem.getWorkspaceRoot(), abs) || path.basename(abs)} does not exist.${hint}`);
 }
 
 app.post('/api/exec', async (req, res) => {
   try {
+    const wsRoot = ecosystem.getWorkspaceRoot();
     const { action, file, engine, jit, extra } = req.body || {};
     if (!FILELESS_ACTIONS.has(action) && !file) throw new Error('file is required');
     const resolved = file ? safeResolve(file) : undefined;
     if (resolved && NEEDS_EXISTING_FILE.has(action)) assertRunnableFile(resolved);
     const args = buildArgs({ action, file: resolved, engine, jit, extra });
     const started = Date.now();
-    const result = await runSpid3rBuffered(args, { cwd: WORKSPACE_ROOT, timeout: 60000 });
+    const result = await runSpid3rBuffered(args, {
+      cwd: wsRoot,
+      env: ecosystem.buildSpid3rEnv(wsRoot),
+      timeout: 60000,
+    });
     res.json({ ok: true, ...result, durationMs: Date.now() - started, argv: args });
   } catch (err) {
     fail(res, err);
@@ -499,7 +843,10 @@ const aiRuntime = new AiRuntime({ onLog: (msg) => console.log(msg) });
 // what Windows delivers on console close (the launcher's window). A hard
 // TerminateProcess bypasses all of them — that residual is recorded in
 // plan §14 Phase 9, and the graceful paths are what the launcher and tests use.
-const stopAi = () => aiRuntime.shutdown();
+const stopAi = () => {
+  aiRuntime.shutdown();
+  void ecosystem.stopAllEcosystemServers();
+};
 process.on('exit', stopAi);
 process.on('SIGINT', () => {
   stopAi();
@@ -549,14 +896,16 @@ server.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', (ws, req, pathname) => {
   const { bin } = resolveSpid3rBin();
+  const wsRoot = ecosystem.getWorkspaceRoot();
+  const spid3rEnv = ecosystem.buildSpid3rEnv(wsRoot);
 
   if (pathname === '/lsp') {
-    attachJsonRpcProxy(ws, { bin, args: ['lsp'], cwd: WORKSPACE_ROOT, label: 'lsp' });
+    attachJsonRpcProxy(ws, { bin, args: ['lsp'], cwd: wsRoot, env: spid3rEnv, label: 'lsp' });
     return;
   }
 
   if (pathname === '/dap') {
-    attachJsonRpcProxy(ws, { bin, args: ['debug', '--dap'], cwd: WORKSPACE_ROOT, label: 'dap' });
+    attachJsonRpcProxy(ws, { bin, args: ['debug', '--dap'], cwd: wsRoot, env: spid3rEnv, label: 'dap' });
     return;
   }
 
@@ -571,15 +920,8 @@ wss.on('connection', (ws, req, pathname) => {
   }
 
   if (pathname === '/ai') {
-    // Warm the chat engine the moment an AI client actually connects, so the
-    // user's first question pays only the prompt prefill (~1-2 s), not
-    // prefill + engine spawn (~3-4 s). The renderer opens this socket on page
-    // load; tests opt out with SPID3R_NO_WARM=1 to keep their process-count
-    // and chip-state assertions deterministic. ensureStarted is
-    // concurrency-safe (single startingPromise), so a chat racing the warm-up
-    // joins the same load instead of spawning a second engine.
     warmChatEngine();
-    handleAiSocket(ws, aiRuntime, { workspaceRoot: WORKSPACE_ROOT, spid3rBin: bin });
+    handleAiSocket(ws, aiRuntime, { workspaceRoot: wsRoot, spid3rBin: bin });
   }
 });
 
@@ -656,10 +998,11 @@ function handleExecSocket(ws, bin) {
     }
     ws.send(JSON.stringify({ type: 'start', argv: args }));
 
+    const wsRoot = ecosystem.getWorkspaceRoot();
     const child = spawn(bin, args, {
-      cwd: WORKSPACE_ROOT,
+      cwd: wsRoot,
       windowsHide: true,
-      env: { ...process.env, NO_COLOR: '1' },
+      env: { ...process.env, NO_COLOR: '1', ...ecosystem.buildSpid3rEnv(wsRoot) },
     });
     current = child;
 
@@ -688,7 +1031,8 @@ function handleExecSocket(ws, bin) {
  * Falls back to a line-based shell if node-pty is unavailable.
  */
 async function handleTermSocket(ws) {
-  let cwd = WORKSPACE_ROOT;
+  let cwd = ecosystem.getWorkspaceRoot();
+  const spid3rEnv = ecosystem.buildSpid3rEnv(cwd);
   const send = (obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
 
   let pty = null;
@@ -718,7 +1062,7 @@ async function handleTermSocket(ws) {
       cols: 100,
       rows: 24,
       cwd,
-      env: { ...process.env, TERM: 'xterm-256color' },
+      env: { ...process.env, TERM: 'xterm-256color', ...spid3rEnv },
     });
   } catch (err) {
     // A bad COMSPEC or a missing ConPTY must not take the whole bridge down.
@@ -769,7 +1113,7 @@ async function handleTermSocket(ws) {
 
 /** Dependency-free fallback: one shell per command, no ANSI. */
 function handleLineShell(ws) {
-  let cwd = WORKSPACE_ROOT;
+  let cwd = ecosystem.getWorkspaceRoot();
   const isWin = process.platform === 'win32';
   const send = (obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
 
@@ -792,7 +1136,7 @@ function handleLineShell(ws) {
 
     const cdMatch = /^cd(?:\s+(.+))?$/.exec(line);
     if (cdMatch) {
-      const target = cdMatch[1] ? cdMatch[1].replace(/^["']|["']$/g, '') : WORKSPACE_ROOT;
+      const target = cdMatch[1] ? cdMatch[1].replace(/^["']|["']$/g, '') : ecosystem.getWorkspaceRoot();
       const next = path.resolve(cwd, target);
       fs.stat(next)
         .then((st) => {
@@ -810,7 +1154,7 @@ function handleLineShell(ws) {
     const shell = isWin ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/sh';
     const args = isWin ? ['/d', '/s', '/c', line] : ['-c', line];
 
-    const child = spawn(shell, args, { cwd, windowsHide: true, env: process.env });
+    const child = spawn(shell, args, { cwd, windowsHide: true, env: { ...process.env, ...ecosystem.buildSpid3rEnv(cwd) } });
     child.stdout.on('data', (d) => send({ type: 'stdout', data: d.toString() }));
     child.stderr.on('data', (d) => send({ type: 'stderr', data: d.toString() }));
     child.on('error', (err) => send({ type: 'stderr', data: `${err.message}\n` }));
@@ -857,10 +1201,10 @@ server.listen(PORT, HOST, async () => {
   // endpoint never has to spawn anything (see /api/info).
   primeSpid3rVersion();
   const { bin, source } = resolveSpid3rBin();
-  await fs.mkdir(WORKSPACE_ROOT, { recursive: true }).catch(() => {});
+  await fs.mkdir(DEFAULT_WORKSPACE_ROOT, { recursive: true }).catch(() => {});
   console.log(`\n  Spid3r Studio bridge`);
   console.log(`  http://${HOST}:${PORT}`);
-  console.log(`  workspace : ${WORKSPACE_ROOT}`);
+  console.log(`  workspace : ${ecosystem.getWorkspaceRoot()}`);
   console.log(`  spid3r    : ${bin || '(not found)'}${bin ? ` [${source}]` : ''}\n`);
   if (!bin) {
     console.warn('  ! spid3r was not found. Set SPID3R_BIN to its full path.\n');

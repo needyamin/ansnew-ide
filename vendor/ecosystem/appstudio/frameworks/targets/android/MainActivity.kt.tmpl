@@ -1,0 +1,1448 @@
+package {{PACKAGE_NAME}}
+
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.webkit.JavascriptInterface
+import android.webkit.MimeTypeMap
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.core.content.FileProvider
+import androidx.webkit.WebViewAssetLoader
+import com.jcraft.jsch.ChannelShell
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.security.KeyStore
+import java.util.UUID
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+class MainActivity : ComponentActivity() {
+    private lateinit var webView: WebView
+    private var pageLoaded = false
+    private val pendingDeepLinks = mutableListOf<String>()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+            .build()
+
+        webView = WebView(this)
+        val settings = webView.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.mediaPlaybackRequiresUserGesture = false
+
+        webView.addJavascriptInterface(StudioNativeBridge(this, webView), "StudioAndroid")
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: WebResourceRequest
+            ): WebResourceResponse? {
+                return assetLoader.shouldInterceptRequest(request.url)
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView,
+                request: WebResourceRequest
+            ): Boolean {
+                val uri = request.url
+                val sch = (uri.scheme ?: "").lowercase()
+                val host = (uri.host ?: "").lowercase()
+                if (sch == "https" && host == "appassets.androidplatform.net") {
+                    return false
+                }
+                if (sch == "https" || sch == "http" || sch == "mailto" || sch == "tel") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_e: Exception) {
+                    }
+                }
+                return true
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                pageLoaded = true
+                val queued = pendingDeepLinks.toList()
+                pendingDeepLinks.clear()
+                for (u in queued) {
+                    dispatchDeepLinkJS(u)
+                }
+            }
+        }
+
+        val backCallback = object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                webView.evaluateJavascript("window.__studioBack ? window.__studioBack() : false") { result ->
+                    if (result != "true") {
+                        isEnabled = false
+                        onBackPressedDispatcher.onBackPressed()
+                        isEnabled = true
+                    }
+                }
+            }
+        }
+        onBackPressedDispatcher.addCallback(this, backCallback)
+
+        handleDeepLinkIntent(intent)
+
+        val restored = if (savedInstanceState != null) webView.restoreState(savedInstanceState) else null
+        if (restored == null) {
+            webView.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+        }
+        setContentView(webView)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) {
+            return
+        }
+        val raw = intent.data?.toString() ?: return
+        if (raw.isEmpty()) {
+            return
+        }
+        if (pageLoaded && ::webView.isInitialized) {
+            dispatchDeepLinkJS(raw)
+        } else {
+            pendingDeepLinks.add(raw)
+        }
+    }
+
+    private fun dispatchDeepLinkJS(rawUrl: String) {
+        val lit = JSONObject.quote(rawUrl)
+        webView.post {
+            webView.evaluateJavascript(
+                "window.__studioDeepLink && window.__studioDeepLink($lit);",
+                null
+            )
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        if (::webView.isInitialized) {
+            webView.saveState(outState)
+        }
+    }
+}
+
+private class StudioNativeBridge(
+    private val ctx: Context,
+    private val webView: WebView
+) {
+    private val keyAlias = "appstudio_secure_aes_key"
+    private val prefsName = "appstudio_secure_prefs"
+    private val executor = Executors.newCachedThreadPool()
+    private var lanServer: StudioAndroidLanServer? = null
+    private var pinggyTunnel: StudioAndroidPinggyTunnel? = null
+
+    private fun getOrCreateKey(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore")
+        ks.load(null)
+        val existing = ks.getKey(keyAlias, null) as? SecretKey
+        if (existing != null) {
+            return existing
+        }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        val spec = KeyGenParameterSpec.Builder(
+            keyAlias,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .build()
+        gen.init(spec)
+        return gen.generateKey()
+    }
+
+    @JavascriptInterface
+    fun secureSet(key: String, value: String): Boolean {
+        if (key.isBlank()) return false
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+            val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val ct = Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            val prefs = ctx.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            prefs.edit().putString(key, "$iv:$ct").apply()
+            true
+        } catch (_e: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun secureGet(key: String): String? {
+        if (key.isBlank()) return null
+        return try {
+            val prefs = ctx.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+            val raw = prefs.getString(key, null) ?: return null
+            val parts = raw.split(":", limit = 2)
+            if (parts.size != 2) return null
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val ct = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (_e: Exception) {
+            null
+        }
+    }
+
+    @JavascriptInterface
+    fun secureRemove(key: String): Boolean {
+        if (key.isBlank()) return false
+        val prefs = ctx.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        prefs.edit().remove(key).apply()
+        return true
+    }
+
+    @JavascriptInterface
+    fun openUrl(rawUrl: String): Boolean {
+        val clean = rawUrl.trim()
+        if (clean.isEmpty()) return false
+        return try {
+            val uri = Uri.parse(clean)
+            val sch = (uri.scheme ?: "").lowercase()
+            if (sch != "https" && sch != "http" && sch != "mailto" && sch != "tel") {
+                return false
+            }
+            val viewIntent = Intent(Intent.ACTION_VIEW, uri)
+            viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(viewIntent)
+            true
+        } catch (_e: Exception) {
+            false
+        }
+    }
+
+    @JavascriptInterface
+    fun share(title: String, text: String, url: String) {
+        val body = buildString {
+            if (text.isNotBlank()) append(text)
+            if (url.isNotBlank()) {
+                if (isNotEmpty()) append("\n")
+                append(url)
+            }
+        }
+        if (body.isBlank()) return
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+            putExtra(Intent.EXTRA_TEXT, body)
+        }
+        val chooser = Intent.createChooser(sendIntent, title.ifBlank { "Share" })
+        chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            ctx.startActivity(chooser)
+        } catch (_e: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun getGeolocation(): String {
+        return """{"ok":false,"capability":"geolocation","error":"grant ACCESS_FINE_LOCATION and wire LocationManager provider"}"""
+    }
+
+    @JavascriptInterface
+    fun authenticateBiometrics(reason: String): String {
+        val safe = JSONObject.quote(reason)
+        return """{"ok":false,"capability":"biometrics","reason":$safe,"error":"add androidx.biometric dependency to enable BiometricPrompt"}"""
+    }
+
+    @JavascriptInterface
+    fun captureCamera(facing: String): String {
+        val safe = JSONObject.quote(facing)
+        return """{"ok":false,"capability":"camera","facing":$safe,"error":"wire ActivityResultLauncher TakePicture"}"""
+    }
+
+    @JavascriptInterface
+    fun showNotification(title: String, body: String): String {
+        val safeTitle = JSONObject.quote(title)
+        return """{"ok":false,"capability":"notifications","title":$safeTitle,"error":"grant POST_NOTIFICATIONS and register NotificationChannel"}"""
+    }
+
+    @JavascriptInterface
+    fun pickContact(): String {
+        return """{"ok":false,"capability":"contacts","error":"grant READ_CONTACTS and launch ACTION_PICK"}"""
+    }
+
+    @JavascriptInterface
+    fun bleScan(serviceUuid: String): String {
+        val safe = JSONObject.quote(serviceUuid)
+        return """{"ok":false,"capability":"bluetooth","service_uuid":$safe,"error":"grant BLUETOOTH_SCAN and wire BluetoothLeScanner"}"""
+    }
+
+    @JavascriptInterface
+    fun scheduleBackgroundTask(taskId: String, intervalSec: Int): String {
+        val safeId = JSONObject.quote(taskId)
+        return """{"ok":true,"capability":"background_task","task_id":$safeId,"interval_sec":$intervalSec,"mode":"scheduled_stub"}"""
+    }
+
+    @JavascriptInterface
+    fun invokeNative(reqId: String, action: String, payloadJson: String) {
+        executor.execute {
+            val payload = try {
+                if (payloadJson.isBlank()) JSONObject() else JSONObject(payloadJson)
+            } catch (_e: Exception) {
+                JSONObject()
+            }
+            val result: JSONObject = try {
+                when (action) {
+                    "ios_fs_list", "device_fs_list" -> fsList(payload.optString("path", ""))
+                    "ios_fs_mkdir", "device_fs_mkdir" -> fsMkdir(payload.optString("path", ""))
+                    "ios_fs_write_text", "device_fs_write_text" -> fsWriteText(
+                        payload.optString("path", ""),
+                        payload.optString("content", "")
+                    )
+                    "ios_fs_read_file", "device_fs_read_file" -> fsReadFile(payload.optString("path", ""))
+                    "ios_fs_rename", "device_fs_rename" -> fsRename(
+                        payload.optString("path", ""),
+                        payload.optString("new_name", "")
+                    )
+                    "ios_fs_delete", "device_fs_delete" -> fsDelete(payload.optString("path", ""))
+                    "ios_fs_move_many", "device_fs_move_many" -> fsTransferMany(
+                        jsonStringList(payload.optJSONArray("paths")),
+                        payload.optString("dest_dir", ""),
+                        true
+                    )
+                    "ios_fs_copy_many", "device_fs_copy_many" -> fsTransferMany(
+                        jsonStringList(payload.optJSONArray("paths")),
+                        payload.optString("dest_dir", ""),
+                        false
+                    )
+                    "ios_fs_delete_many", "device_fs_delete_many" -> fsDeleteMany(
+                        jsonStringList(payload.optJSONArray("paths"))
+                    )
+                    "ios_open_file", "device_open_file" -> openWithDefaultApp(payload.optString("path", ""))
+                    "ios_export_files", "device_share_files" -> shareFiles(
+                        jsonStringList(payload.optJSONArray("paths"))
+                    )
+                    "ios_save_to_photos", "device_save_to_gallery" -> saveToAndroidGallery(
+                        jsonStringList(payload.optJSONArray("paths")),
+                        payload.optBoolean("move", false)
+                    )
+                    "ios_save_to_files", "device_save_to_downloads" -> saveToAndroidDownloads(
+                        jsonStringList(payload.optJSONArray("paths")),
+                        payload.optBoolean("move", false)
+                    )
+                    "lan_share_start" -> startLanShare(
+                        payload.optInt("port", 8688),
+                        payload.optString("token", UUID.randomUUID().toString().replace("-", "").take(16))
+                    )
+                    "lan_share_stop" -> {
+                        pinggyTunnel?.stop()
+                        pinggyTunnel = null
+                        lanServer?.stop()
+                        lanServer = null
+                        JSONObject().put("ok", true).put("message", "Wi-Fi Transfer stopped")
+                    }
+                    "tunnel_start" -> startPinggyTunnel(
+                        payload.optInt("port", 8688),
+                        payload.optString("token", UUID.randomUUID().toString().replace("-", "").take(16))
+                    )
+                    "tunnel_stop" -> {
+                        pinggyTunnel?.stop()
+                        pinggyTunnel = null
+                        JSONObject().put("ok", true).put("message", "Public tunnel stopped")
+                    }
+                    else -> JSONObject().put("ok", false).put("error", "unknown native action: $action")
+                }
+            } catch (e: Exception) {
+                JSONObject().put("ok", false).put("error", e.message ?: "native bridge error")
+            }
+            sendCallback(reqId, result)
+        }
+    }
+
+    private fun sendCallback(reqId: String, payload: JSONObject) {
+        if (reqId.isBlank()) return
+        val idLit = JSONObject.quote(reqId)
+        val bodyStr = payload.toString()
+        webView.post {
+            webView.evaluateJavascript(
+                "window.__studioNativeCallback && window.__studioNativeCallback($idLit, $bodyStr);",
+                null
+            )
+        }
+    }
+
+    private fun notifyWebFSChanged() {
+        webView.post {
+            webView.evaluateJavascript(
+                "if(window.ipc&&window.ipc.postMessage){window.ipc.postMessage(JSON.stringify({event:'ui',payload:{sid:'local_refresh',kind:'click',arg:''}}));}",
+                null
+            )
+        }
+    }
+
+    private fun jsonStringList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val out = mutableListOf<String>()
+        for (i in 0 until arr.length()) {
+            val v = arr.optString(i, "")
+            if (v.isNotEmpty()) out.add(v)
+        }
+        return out
+    }
+
+    private fun fmspRootDir(): File {
+        val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
+        val root = File(base, "FMSP").canonicalFile
+        if (!root.exists()) {
+            root.mkdirs()
+        }
+        val welcome = File(root, "Welcome.txt")
+        if (!welcome.exists()) {
+            try {
+                welcome.writeText(
+                    "Welcome to FMSP on Android.\nFiles uploaded via Wi-Fi Transfer appear here.\nTap any image, video, audio, or document to open it in your default app.\n",
+                    Charsets.UTF_8
+                )
+            } catch (_e: Exception) {
+            }
+        }
+        return root
+    }
+
+    private fun normalizeRel(raw: String): String {
+        var s = raw.trim().trim('/')
+        if (s.isEmpty() || s == "storage" || s == "storage/downloads" || s == "Documents" || s == "FMSP" || s == ".") {
+            return ""
+        }
+        for (prefix in listOf("storage/downloads/", "storage/", "Documents/", "FMSP/")) {
+            if (s.startsWith(prefix)) {
+                s = s.removePrefix(prefix)
+                break
+            }
+        }
+        return s.trim('/')
+    }
+
+    private fun safeTarget(relPath: String): Triple<File, File, String>? {
+        val root = fmspRootDir()
+        val clean = normalizeRel(relPath)
+        if (clean.isEmpty()) return Triple(root, root, "")
+        val parts = clean.split("/").filter { it.isNotEmpty() }
+        for (p in parts) {
+            if (p == "." || p == "..") return null
+        }
+        var cur = root
+        for (p in parts) {
+            cur = File(cur, p)
+        }
+        val resolved = cur.canonicalFile
+        val rootPath = root.canonicalPath
+        if (resolved.path != rootPath && !resolved.path.startsWith("$rootPath/")) {
+            return null
+        }
+        return Triple(root, resolved, clean)
+    }
+
+    private fun fsList(relPath: String): JSONObject {
+        val resolved = safeTarget(relPath)
+            ?: return JSONObject().put("ok", false).put("error", "invalid folder path")
+        val target = resolved.second
+        val cleanRel = resolved.third
+        if (!target.exists() || !target.isDirectory) {
+            return JSONObject().put("ok", false).put("error", "folder not found")
+        }
+        val displayDir = if (cleanRel.isEmpty()) "FMSP" else "FMSP/$cleanRel"
+        val items = (target.listFiles() ?: emptyArray())
+            .filter { !it.name.startsWith(".") }
+            .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+        val entries = JSONArray()
+        for (f in items) {
+            val isDir = f.isDirectory
+            val name = f.name
+            val ext = if (isDir) "" else name.substringAfterLast('.', "").lowercase()
+            val sz = if (isDir) 0L else f.length()
+            val mod = f.lastModified() / 1000L
+            val childPath = "$displayDir/$name"
+            var thumb = ""
+            if (!isDir && sz in 1L..524288L && ext in setOf("png", "jpg", "jpeg", "gif", "webp")) {
+                try {
+                    val b64 = Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)
+                    val mime = guessMime(name)
+                    thumb = "data:$mime;base64,$b64"
+                } catch (_e: Exception) {
+                }
+            }
+            entries.put(
+                JSONObject()
+                    .put("name", name)
+                    .put("path", childPath)
+                    .put("is_dir", isDir)
+                    .put("size", sz)
+                    .put("modified", mod)
+                    .put("ext", ext)
+                    .put("thumb_src", thumb)
+            )
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("platform", "android")
+            .put("root_label", "On Android (FMSP)")
+            .put("path", displayDir)
+            .put("entries", entries)
+    }
+
+    private fun fsMkdir(relPath: String): JSONObject {
+        val resolved = safeTarget(relPath)
+        if (resolved == null || resolved.third.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "invalid folder name")
+        }
+        return if (resolved.second.exists() || resolved.second.mkdirs()) {
+            JSONObject().put("ok", true).put("path", "FMSP/${resolved.third}")
+        } else {
+            JSONObject().put("ok", false).put("error", "cannot create folder")
+        }
+    }
+
+    private fun fsWriteText(relPath: String, content: String): JSONObject {
+        val resolved = safeTarget(relPath)
+        if (resolved == null || resolved.third.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "invalid file path")
+        }
+        resolved.second.parentFile?.mkdirs()
+        resolved.second.writeText(content, Charsets.UTF_8)
+        return JSONObject().put("ok", true).put("path", "FMSP/${resolved.third}")
+    }
+
+    private fun fsReadFile(relPath: String): JSONObject {
+        val resolved = safeTarget(relPath)
+        if (resolved == null || resolved.third.isEmpty() || !resolved.second.exists()) {
+            return JSONObject().put("ok", false).put("error", "file not found")
+        }
+        val f = resolved.second
+        val name = f.name
+        val ext = name.substringAfterLast('.', "").lowercase()
+        val mime = guessMime(name)
+        val displayPath = "FMSP/${resolved.third}"
+        val textExts = setOf("txt", "md", "json", "csv", "log", "xml", "yaml", "yml", "toml", "ini", "html", "htm", "css", "js", "ts", "py", "rs", "mt", "matrix", "kt", "java", "sh")
+        if (ext in textExts && f.length() <= 2_097_152L) {
+            return JSONObject()
+                .put("ok", true)
+                .put("path", displayPath)
+                .put("name", name)
+                .put("ext", ext)
+                .put("kind", "text")
+                .put("size", f.length())
+                .put("text", f.readText(Charsets.UTF_8))
+        }
+        return openWithDefaultApp(relPath)
+    }
+
+    private fun fsRename(relPath: String, newName: String): JSONObject {
+        val clean = newName.trim().replace("/", "_").replace("..", "_")
+        val resolved = safeTarget(relPath)
+        if (clean.isEmpty() || resolved == null || resolved.third.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "invalid rename")
+        }
+        val dst = File(resolved.second.parentFile, clean)
+        return if (resolved.second.renameTo(dst)) {
+            JSONObject().put("ok", true)
+        } else {
+            JSONObject().put("ok", false).put("error", "rename failed")
+        }
+    }
+
+    private fun fsDelete(relPath: String): JSONObject {
+        val resolved = safeTarget(relPath)
+        if (resolved == null || resolved.third.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "cannot delete root")
+        }
+        return if (resolved.second.deleteRecursively()) {
+            JSONObject().put("ok", true)
+        } else {
+            JSONObject().put("ok", false).put("error", "delete failed")
+        }
+    }
+
+    private fun fsDeleteMany(paths: List<String>): JSONObject {
+        var count = 0
+        for (p in paths) {
+            val resolved = safeTarget(p) ?: continue
+            if (resolved.third.isEmpty()) continue
+            if (resolved.second.deleteRecursively()) count++
+        }
+        return JSONObject().put("ok", true).put("count", count).put("message", "Deleted $count item(s)")
+    }
+
+    private fun fsTransferMany(paths: List<String>, destDir: String, move: Boolean): JSONObject {
+        val destRes = safeTarget(destDir)
+            ?: return JSONObject().put("ok", false).put("error", "invalid destination folder")
+        destRes.second.mkdirs()
+        val destPath = destRes.second.canonicalPath
+        var count = 0
+        for (p in paths) {
+            val srcRes = safeTarget(p) ?: continue
+            if (srcRes.third.isEmpty() || !srcRes.second.exists()) continue
+            val src = srcRes.second
+            val srcPath = src.canonicalPath
+            if (srcPath == destPath || destPath.startsWith("$srcPath/")) continue
+            var dst = File(destRes.second, src.name)
+            if (dst.canonicalPath == srcPath) {
+                if (move) {
+                    count++
+                    continue
+                }
+                val base = src.nameWithoutExtension
+                val ext = src.extension
+                val copyName = if (ext.isEmpty()) "${base}_copy" else "${base}_copy.$ext"
+                dst = File(destRes.second, copyName)
+            }
+            var idx = 2
+            while (dst.exists()) {
+                val base = src.nameWithoutExtension
+                val ext = src.extension
+                val cand = if (ext.isEmpty()) "${base}_$idx" else "${base}_$idx.$ext"
+                dst = File(destRes.second, cand)
+                idx++
+            }
+            val ok = if (move) {
+                src.renameTo(dst) || (copyRecursive(src, dst) && src.deleteRecursively())
+            } else {
+                copyRecursive(src, dst)
+            }
+            if (ok) count++
+        }
+        val verb = if (move) "Moved" else "Copied"
+        return JSONObject().put("ok", true).put("count", count).put("message", "$verb $count item(s)")
+    }
+
+    private fun copyRecursive(src: File, dst: File): Boolean {
+        return try {
+            if (src.isDirectory) {
+                dst.mkdirs()
+                for (child in src.listFiles() ?: emptyArray()) {
+                    if (!copyRecursive(child, File(dst, child.name))) return false
+                }
+                true
+            } else {
+                src.copyTo(dst, overwrite = true)
+                true
+            }
+        } catch (_e: Exception) {
+            false
+        }
+    }
+
+    private fun openWithDefaultApp(relPath: String): JSONObject {
+        val resolved = safeTarget(relPath)
+        if (resolved == null || resolved.third.isEmpty() || !resolved.second.exists()) {
+            return JSONObject().put("ok", false).put("error", "file not found")
+        }
+        val file = resolved.second
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        val mime = guessMime(file.name)
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+            )
+        }
+        return try {
+            ctx.startActivity(viewIntent)
+            JSONObject().put("ok", true).put("message", "Opened ${file.name} in default app")
+        } catch (_e: Exception) {
+            try {
+                val fallback = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "*/*")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(Intent.createChooser(fallback, "Open ${file.name}"))
+                JSONObject().put("ok", true).put("message", "Choose app to open ${file.name}")
+            } catch (e2: Exception) {
+                JSONObject().put("ok", false).put("error", e2.message ?: "No installed app can open ${file.name}")
+            }
+        }
+    }
+
+    private fun collectFiles(paths: List<String>): List<File> {
+        val out = mutableListOf<File>()
+        for (p in paths) {
+            val res = safeTarget(p) ?: continue
+            if (res.third.isEmpty() || !res.second.exists()) continue
+            if (res.second.isDirectory) {
+                res.second.walkTopDown().filter { it.isFile }.forEach { out.add(it) }
+            } else {
+                out.add(res.second)
+            }
+        }
+        return out
+    }
+
+    private fun shareFiles(paths: List<String>): JSONObject {
+        val files = collectFiles(paths)
+        if (files.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Select at least one file to share")
+        }
+        val uris = ArrayList<Uri>(files.size)
+        for (f in files) {
+            uris.add(FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f))
+        }
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = guessMime(files[0].name)
+                putExtra(Intent.EXTRA_STREAM, uris[0])
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "*/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        val chooser = Intent.createChooser(intent, "Share").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        ctx.startActivity(chooser)
+        return JSONObject().put("ok", true).put("count", files.size).put("message", "Share sheet opened")
+    }
+
+    private fun saveToAndroidGallery(paths: List<String>, move: Boolean): JSONObject {
+        val files = collectFiles(paths)
+        val imgExts = setOf("png", "jpg", "jpeg", "jfif", "gif", "webp", "heic", "heif", "bmp", "avif")
+        val vidExts = setOf("mp4", "mov", "m4v", "webm", "mkv", "3gp")
+        val resolver = ctx.contentResolver
+        var saved = 0
+        for (f in files) {
+            val ext = f.extension.lowercase()
+            val isImg = ext in imgExts
+            val isVid = ext in vidExts
+            if (!isImg && !isVid) continue
+            val mime = guessMime(f.name)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val collection = if (isImg) {
+                    MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                } else {
+                    MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                }
+                val relDir = if (isImg) Environment.DIRECTORY_PICTURES + "/FMSP" else Environment.DIRECTORY_MOVIES + "/FMSP"
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, f.name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, relDir)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(collection, values) ?: continue
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        FileInputStream(f).use { input -> input.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    if (move) f.delete()
+                    saved++
+                } catch (_e: Exception) {
+                    resolver.delete(uri, null, null)
+                }
+            } else {
+                val pubRoot = Environment.getExternalStoragePublicDirectory(
+                    if (isImg) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES
+                )
+                val destDir = File(pubRoot, "FMSP").apply { mkdirs() }
+                val dst = File(destDir, f.name)
+                try {
+                    f.copyTo(dst, overwrite = true)
+                    MediaScannerConnection.scanFile(ctx, arrayOf(dst.absolutePath), arrayOf(mime), null)
+                    if (move) f.delete()
+                    saved++
+                } catch (_e: Exception) {
+                }
+            }
+        }
+        if (saved == 0) {
+            return JSONObject().put("ok", false).put("error", "No supported images or videos selected")
+        }
+        val verb = if (move) "Moved" else "Saved"
+        return JSONObject().put("ok", true).put("count", saved).put("message", "$verb $saved item(s) to Gallery")
+    }
+
+    private fun saveToAndroidDownloads(paths: List<String>, move: Boolean): JSONObject {
+        val files = collectFiles(paths)
+        if (files.isEmpty()) {
+            return JSONObject().put("ok", false).put("error", "Select at least one file first")
+        }
+        val resolver = ctx.contentResolver
+        var saved = 0
+        for (f in files) {
+            val mime = guessMime(f.name)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, f.name)
+                    put(MediaStore.Downloads.MIME_TYPE, mime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/FMSP")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: continue
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        FileInputStream(f).use { input -> input.copyTo(out) }
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    if (move) f.delete()
+                    saved++
+                } catch (_e: Exception) {
+                    resolver.delete(uri, null, null)
+                }
+            } else {
+                val destDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "FMSP").apply { mkdirs() }
+                val dst = File(destDir, f.name)
+                try {
+                    f.copyTo(dst, overwrite = true)
+                    MediaScannerConnection.scanFile(ctx, arrayOf(dst.absolutePath), arrayOf(mime), null)
+                    if (move) f.delete()
+                    saved++
+                } catch (_e: Exception) {
+                }
+            }
+        }
+        if (saved == 0) {
+            return JSONObject().put("ok", false).put("error", "Could not export files to Downloads")
+        }
+        val verb = if (move) "Moved" else "Saved"
+        return JSONObject().put("ok", true).put("count", saved).put("message", "$verb $saved file(s) to Downloads/FMSP")
+    }
+
+    private fun startLanShare(preferredPort: Int, token: String): JSONObject {
+        lanServer?.let { existing ->
+            if (existing.running) {
+                return JSONObject()
+                    .put("ok", true)
+                    .put("link", existing.link)
+                    .put("port", existing.boundPort)
+                    .put("host", existing.hostIP)
+            }
+        }
+        val srv = StudioAndroidLanServer(fmspRootDir(), token) { notifyWebFSChanged() }
+        val ok = srv.start(preferredPort)
+        return if (ok) {
+            lanServer = srv
+            JSONObject()
+                .put("ok", true)
+                .put("link", srv.link)
+                .put("port", srv.boundPort)
+                .put("host", srv.hostIP)
+        } else {
+            JSONObject().put("ok", false).put("error", "Failed to start Android Wi-Fi Transfer server")
+        }
+    }
+
+    private fun startPinggyTunnel(preferredPort: Int, token: String): JSONObject {
+        pinggyTunnel?.let { existing ->
+            if (existing.running && existing.publicURL.isNotEmpty()) {
+                return JSONObject()
+                    .put("ok", true)
+                    .put("url", existing.publicURL)
+                    .put("link", "${existing.publicURL}/?token=${existing.token}")
+                    .put("lan_link", lanServer?.link ?: "")
+                    .put("port", lanServer?.boundPort ?: preferredPort)
+            }
+        }
+        var srv = lanServer
+        if (srv == null || !srv.running) {
+            val candidate = StudioAndroidLanServer(fmspRootDir(), token) { notifyWebFSChanged() }
+            if (!candidate.start(preferredPort)) {
+                return JSONObject().put("ok", false).put("error", "Failed to start local share server")
+            }
+            lanServer = candidate
+            srv = candidate
+        }
+        pinggyTunnel?.stop()
+        val tunnel = StudioAndroidPinggyTunnel(srv.boundPort, srv.shareToken)
+        val err = tunnel.start()
+        return if (err == null && tunnel.publicURL.isNotEmpty()) {
+            pinggyTunnel = tunnel
+            JSONObject()
+                .put("ok", true)
+                .put("url", tunnel.publicURL)
+                .put("link", "${tunnel.publicURL}/?token=${srv.shareToken}")
+                .put("lan_link", srv.link)
+                .put("port", srv.boundPort)
+        } else {
+            tunnel.stop()
+            JSONObject().put("ok", false).put("error", err ?: "Failed to open public tunnel")
+        }
+    }
+
+    companion object {
+        fun guessMime(name: String): String {
+            val ext = name.substringAfterLast('.', "").lowercase()
+            return when (ext) {
+                "png" -> "image/png"
+                "jpg", "jpeg", "jfif" -> "image/jpeg"
+                "gif" -> "image/gif"
+                "webp" -> "image/webp"
+                "heic", "heif" -> "image/heic"
+                "bmp" -> "image/bmp"
+                "svg" -> "image/svg+xml"
+                "mp4", "m4v" -> "video/mp4"
+                "mov" -> "video/quicktime"
+                "webm" -> "video/webm"
+                "mkv" -> "video/x-matroska"
+                "avi" -> "video/x-msvideo"
+                "3gp" -> "video/3gpp"
+                "mp3" -> "audio/mpeg"
+                "wav" -> "audio/wav"
+                "m4a", "aac" -> "audio/mp4"
+                "ogg", "oga" -> "audio/ogg"
+                "flac" -> "audio/flac"
+                "pdf" -> "application/pdf"
+                "zip" -> "application/zip"
+                "doc" -> "application/msword"
+                "docx" -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                "xls" -> "application/vnd.ms-excel"
+                "xlsx" -> "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                "ppt" -> "application/vnd.ms-powerpoint"
+                "pptx" -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                "apk" -> "application/vnd.android.package-archive"
+                "txt", "md", "log", "csv" -> "text/plain"
+                "json" -> "application/json"
+                "html", "htm" -> "text/html"
+                else -> MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            }
+        }
+    }
+}
+
+private class StudioAndroidLanServer(
+    private val rootDir: File,
+    val shareToken: String,
+    private val onChange: () -> Unit
+) {
+    @Volatile
+    var running = false
+        private set
+    var boundPort = 8688
+        private set
+    var hostIP = "127.0.0.1"
+        private set
+    private var serverSocket: ServerSocket? = null
+    private val pool = Executors.newCachedThreadPool()
+
+    val link: String
+        get() = "http://$hostIP:$boundPort/?token=$shareToken"
+
+    fun start(preferredPort: Int): Boolean {
+        hostIP = detectWifiIPv4() ?: "127.0.0.1"
+        for (p in preferredPort until (preferredPort + 10)) {
+            try {
+                val ss = ServerSocket(p)
+                serverSocket = ss
+                boundPort = p
+                running = true
+                pool.execute {
+                    while (running) {
+                        try {
+                            val sock = ss.accept()
+                            pool.execute { handleClient(sock) }
+                        } catch (_e: Exception) {
+                            break
+                        }
+                    }
+                }
+                return true
+            } catch (_e: Exception) {
+            }
+        }
+        return false
+    }
+
+    fun stop() {
+        running = false
+        try {
+            serverSocket?.close()
+        } catch (_e: Exception) {
+        }
+        serverSocket = null
+    }
+
+    private fun detectWifiIPv4(): String? {
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            var fallback: String? = null
+            for (ni in ifaces) {
+                if (!ni.isUp || ni.isLoopback) continue
+                for (addr in ni.inetAddresses) {
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (ni.name.startsWith("wlan")) return ip
+                        if (fallback == null) fallback = ip
+                    }
+                }
+            }
+            return fallback
+        } catch (_e: Exception) {
+            return null
+        }
+    }
+
+    private fun safeFile(relPath: String): File? {
+        val trimmed = relPath.trim('/')
+        if (trimmed.isEmpty()) return rootDir.canonicalFile
+        val parts = trimmed.split("/").filter { it.isNotEmpty() }
+        for (p in parts) {
+            if (p == "." || p == "..") return null
+        }
+        var cur = rootDir
+        for (p in parts) cur = File(cur, p)
+        val canon = cur.canonicalFile
+        val rootPath = rootDir.canonicalPath
+        return if (canon.path == rootPath || canon.path.startsWith("$rootPath/")) canon else null
+    }
+
+    private fun handleClient(sock: Socket) {
+        try {
+            sock.soTimeout = 15000
+            val inp = BufferedInputStream(sock.getInputStream())
+            val headBuf = ByteArrayOutputStream()
+            var match = 0
+            while (headBuf.size() < 32768) {
+                val b = inp.read()
+                if (b < 0) break
+                headBuf.write(b)
+                match = when {
+                    (match == 0 || match == 2) && b == 13 -> match + 1
+                    (match == 1 || match == 3) && b == 10 -> match + 1
+                    b == 13 -> 1
+                    else -> 0
+                }
+                if (match == 4) break
+            }
+            val headStr = headBuf.toString(Charsets.UTF_8.name())
+            val lines = headStr.split("\r\n")
+            val reqLine = lines.firstOrNull() ?: return
+            val parts = reqLine.split(" ").filter { it.isNotEmpty() }
+            if (parts.size < 2) return
+            val method = parts[0].uppercase()
+            val rawTarget = parts[1]
+            val headers = mutableMapOf<String, String>()
+            for (l in lines.drop(1)) {
+                val idx = l.indexOf(':')
+                if (idx > 0) {
+                    headers[l.substring(0, idx).trim().lowercase()] = l.substring(idx + 1).trim()
+                }
+            }
+            val out = sock.getOutputStream()
+            if (method == "OPTIONS") {
+                writeResponse(out, 204, "text/plain", ByteArray(0))
+                return
+            }
+            val isChunked = (headers["transfer-encoding"] ?: "").lowercase().contains("chunked")
+            if ((headers["expect"] ?: "").lowercase().contains("100-continue")) {
+                out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.UTF_8))
+                out.flush()
+            }
+            val body: ByteArray
+            val read: Int
+            if (isChunked) {
+                val decoded = readChunkedBody(inp, 134_217_728)
+                if (decoded == null) {
+                    writeResponse(out, 413, "text/plain", "Payload Too Large".toByteArray())
+                    return
+                }
+                body = decoded
+                read = decoded.size
+            } else {
+                val contentLen = (headers["content-length"]?.toIntOrNull() ?: 0).coerceAtLeast(0)
+                if (contentLen > 134_217_728) {
+                    writeResponse(out, 413, "text/plain", "Payload Too Large".toByteArray())
+                    return
+                }
+                body = ByteArray(contentLen)
+                var got = 0
+                while (got < contentLen) {
+                    val n = inp.read(body, got, contentLen - got)
+                    if (n <= 0) break
+                    got += n
+                }
+                read = got
+            }
+
+            val qIdx = rawTarget.indexOf('?')
+            val path = if (qIdx >= 0) rawTarget.substring(0, qIdx) else rawTarget
+            val query = mutableMapOf<String, String>()
+            if (qIdx >= 0) {
+                for (pair in rawTarget.substring(qIdx + 1).split('&')) {
+                    val eq = pair.indexOf('=')
+                    if (eq > 0) {
+                        val k = URLDecoder.decode(pair.substring(0, eq), "UTF-8")
+                        val v = URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+                        query[k] = v
+                    }
+                }
+            }
+            val supplied = query["token"] ?: headers["x-fmsp-token"] ?: ""
+            if (shareToken.isNotEmpty() && supplied != shareToken) {
+                writeResponse(out, 403, "text/plain", "Forbidden".toByteArray())
+                return
+            }
+
+            when {
+                method == "GET" && (path == "/" || path == "/index.html") -> {
+                    writeResponse(out, 200, "text/html; charset=utf-8", webHTML().toByteArray(Charsets.UTF_8))
+                }
+                method == "GET" && path == "/api/list" -> {
+                    val dir = safeFile(query["path"] ?: "")
+                    if (dir == null || !dir.isDirectory) {
+                        writeJSON(out, 404, JSONObject().put("ok", false).put("error", "folder not found"))
+                    } else {
+                        val cleanRel = (query["path"] ?: "").trim('/')
+                        val arr = JSONArray()
+                        (dir.listFiles() ?: emptyArray())
+                            .filter { !it.name.startsWith(".") }
+                            .sortedWith(compareBy<File>({ !it.isDirectory }, { it.name.lowercase() }))
+                            .forEach { f ->
+                                val rel = if (cleanRel.isEmpty()) f.name else "$cleanRel/${f.name}"
+                                arr.put(
+                                    JSONObject()
+                                        .put("name", f.name)
+                                        .put("path", rel)
+                                        .put("is_dir", f.isDirectory)
+                                        .put("size", if (f.isDirectory) 0L else f.length())
+                                        .put("ext", if (f.isDirectory) "" else f.extension.lowercase())
+                                )
+                            }
+                        writeJSON(out, 200, JSONObject().put("ok", true).put("path", cleanRel).put("entries", arr))
+                    }
+                }
+                method == "GET" && path == "/api/download" -> {
+                    val f = safeFile(query["path"] ?: "")
+                    if (f == null || !f.isFile) {
+                        writeResponse(out, 404, "text/plain", "File not found".toByteArray())
+                    } else {
+                        val data = f.readBytes()
+                        writeResponse(out, 200, StudioNativeBridge.guessMime(f.name), data)
+                    }
+                }
+                method == "POST" && path.startsWith("/upload/") -> {
+                    val rawName = URLDecoder.decode(path.removePrefix("/upload/"), "UTF-8")
+                    val cleanName = rawName.replace("/", "_").replace("..", "_")
+                    val dir = safeFile(query["path"] ?: "")
+                    if (cleanName.isEmpty() || dir == null) {
+                        writeJSON(out, 400, JSONObject().put("ok", false).put("error", "invalid upload"))
+                    } else {
+                        dir.mkdirs()
+                        FileOutputStream(File(dir, cleanName)).use { it.write(body, 0, read) }
+                        onChange()
+                        writeJSON(out, 200, JSONObject().put("ok", true).put("name", cleanName).put("size", read))
+                    }
+                }
+                method == "POST" && path == "/api/upload_chunk" -> {
+                    val cleanName = (query["name"] ?: "").replace("/", "_").replace("..", "_")
+                    val dir = safeFile(query["path"] ?: "")
+                    val append = (query["append"] ?: "0") == "1"
+                    val isFinal = (query["final"] ?: "1") == "1"
+                    if (cleanName.isEmpty() || dir == null) {
+                        writeJSON(out, 400, JSONObject().put("ok", false).put("error", "invalid upload"))
+                    } else {
+                        dir.mkdirs()
+                        FileOutputStream(File(dir, cleanName), append).use { it.write(body, 0, read) }
+                        if (isFinal) onChange()
+                        writeJSON(out, 200, JSONObject().put("ok", true).put("name", cleanName).put("chunk", read))
+                    }
+                }
+                method == "POST" && path == "/api/mkdir" -> {
+                    val f = safeFile(query["path"] ?: "")
+                    if (f == null) {
+                        writeJSON(out, 400, JSONObject().put("ok", false).put("error", "invalid folder"))
+                    } else {
+                        f.mkdirs()
+                        onChange()
+                        writeJSON(out, 200, JSONObject().put("ok", true))
+                    }
+                }
+                method == "POST" && (path == "/api/newfile" || path == "/api/save") -> {
+                    val f = safeFile(query["path"] ?: "")
+                    if (f == null || f.path == rootDir.canonicalPath) {
+                        writeJSON(out, 400, JSONObject().put("ok", false).put("error", "invalid file"))
+                    } else {
+                        f.parentFile?.mkdirs()
+                        FileOutputStream(f).use { it.write(body, 0, read) }
+                        onChange()
+                        writeJSON(out, 200, JSONObject().put("ok", true))
+                    }
+                }
+                method == "POST" && path == "/api/delete" -> {
+                    val f = safeFile(query["path"] ?: "")
+                    if (f == null || f.path == rootDir.canonicalPath) {
+                        writeJSON(out, 400, JSONObject().put("ok", false).put("error", "cannot delete root"))
+                    } else {
+                        f.deleteRecursively()
+                        onChange()
+                        writeJSON(out, 200, JSONObject().put("ok", true))
+                    }
+                }
+                method == "POST" && path == "/api/rename" -> {
+                    val src = safeFile(query["path"] ?: "")
+                    val clean = (query["to"] ?: "").trim().replace("/", "_").replace("..", "_")
+                    if (src == null || src.path == rootDir.canonicalPath || clean.isEmpty()) {
+                        writeJSON(out, 400, JSONObject().put("ok", false).put("error", "invalid rename"))
+                    } else {
+                        src.renameTo(File(src.parentFile, clean))
+                        onChange()
+                        writeJSON(out, 200, JSONObject().put("ok", true))
+                    }
+                }
+                else -> writeResponse(out, 404, "text/plain", "Not Found".toByteArray())
+            }
+        } catch (_e: Exception) {
+        } finally {
+            try {
+                sock.close()
+            } catch (_e: Exception) {
+            }
+        }
+    }
+
+    private fun readChunkedBody(inp: BufferedInputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        while (true) {
+            val lineBuf = ByteArrayOutputStream()
+            var prev = -1
+            while (lineBuf.size() < 256) {
+                val b = inp.read()
+                if (b < 0) return out.toByteArray()
+                if (prev == 13 && b == 10) break
+                if (prev != -1) lineBuf.write(prev)
+                prev = b
+            }
+            val sizeStr = lineBuf.toString(Charsets.UTF_8.name()).substringBefore(';').trim()
+            val chunkLen = sizeStr.toIntOrNull(16) ?: return out.toByteArray()
+            if (chunkLen <= 0) {
+                // Consume trailing CRLF
+                inp.read(); inp.read()
+                return out.toByteArray()
+            }
+            if (out.size() + chunkLen > maxBytes) return null
+            val tmp = ByteArray(chunkLen)
+            var got = 0
+            while (got < chunkLen) {
+                val n = inp.read(tmp, got, chunkLen - got)
+                if (n <= 0) break
+                got += n
+            }
+            out.write(tmp, 0, got)
+            // Consume CRLF after chunk payload
+            inp.read(); inp.read()
+        }
+    }
+
+    private fun writeJSON(out: java.io.OutputStream, status: Int, obj: JSONObject) {
+        writeResponse(out, status, "application/json; charset=utf-8", obj.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun writeResponse(out: java.io.OutputStream, status: Int, mime: String, body: ByteArray) {
+        val reason = if (status == 200) "OK" else if (status == 204) "No Content" else "Error"
+        val head = buildString {
+            append("HTTP/1.1 $status $reason\r\n")
+            append("Content-Type: $mime\r\n")
+            append("Content-Length: ${body.size}\r\n")
+            append("Access-Control-Allow-Origin: *\r\n")
+            append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n")
+            append("Access-Control-Allow-Headers: Content-Type, X-FMSP-Token\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(head.toByteArray(Charsets.UTF_8))
+        if (body.isNotEmpty()) out.write(body)
+        out.flush()
+    }
+
+    private fun webHTML(): String {
+        return """
+        <!doctype html>
+        <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+        <title>FMSP Share — Web File Manager</title>
+        <style>
+        :root{--bg:#F2F2F7;--surf:#fff;--surf2:#F8F8FA;--text:#1C1C1E;--sub:#6E6E73;--border:#E5E5EA;--blue:#007AFF;--red:#FF3B30;}
+        *{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--text)}
+        .wrap{max-width:980px;margin:14px auto;padding:0 12px}.card{background:var(--surf);border:1px solid var(--border);border-radius:16px;padding:16px}
+        .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:12px;border-bottom:1px solid var(--border)}
+        .btn{border:none;border-radius:10px;padding:8px 13px;font-weight:600;font-size:13px;cursor:pointer;background:var(--blue);color:#fff}
+        .btn.sec{background:var(--surf2);color:var(--text);border:1px solid var(--border)}.btn.del{background:rgba(255,59,48,.12);color:var(--red)}
+        .row{display:flex;align-items:center;gap:10px;padding:10px 6px;border-bottom:1px solid #F2F2F7}.nm{flex:1;font-weight:600;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+        </style></head><body><div class="wrap"><div class="card">
+        <div class="bar"><strong id="crumb" style="flex:1">FMSP Android</strong>
+        <button class="btn sec" id="upBtn">⬆ Up</button>
+        <button class="btn sec" id="mkBtn">+ Folder</button>
+        <label class="btn">⬆ Upload<input id="up" type="file" multiple style="display:none"></label></div>
+        <div id="list">Loading…</div>
+        </div></div><script>
+        const T='$shareToken';let cur='';const q=p=>'?token='+encodeURIComponent(T)+(p?'&path='+encodeURIComponent(p):'');
+        async function load(p){cur=p||'';document.getElementById('crumb').textContent='FMSP / '+(cur||'Home');const r=await fetch('/api/list'+q(cur));const j=await r.json();const el=document.getElementById('list');el.innerHTML='';if(!j.ok||!j.entries.length){el.innerHTML='<p style="color:#6E6E73">Empty folder</p>';return;}j.entries.forEach(e=>{const d=document.createElement('div');d.className='row';const nm=document.createElement('div');nm.className='nm';nm.textContent=(e.is_dir?'📁 ':'📄 ')+e.name;nm.onclick=()=>e.is_dir?load(e.path):window.open('/api/download'+q(e.path),'_blank');const b1=document.createElement('button');b1.className='btn sec';b1.textContent='Rename';b1.onclick=async()=>{const n=prompt('Rename to:',e.name);if(!n)return;await fetch('/api/rename'+q(e.path)+'&to='+encodeURIComponent(n),{method:'POST',body:''});load(cur);};const b2=document.createElement('button');b2.className='btn del';b2.textContent='Delete';b2.onclick=async()=>{if(!confirm('Delete '+e.name+'?'))return;await fetch('/api/delete'+q(e.path),{method:'POST',body:''});load(cur);};d.append(nm,b1,b2);el.append(d);});}
+        document.getElementById('upBtn').onclick=()=>{if(!cur)return;const i=cur.lastIndexOf('/');load(i>0?cur.slice(0,i):'');};
+        document.getElementById('mkBtn').onclick=async()=>{const n=prompt('New folder name:');if(!n)return;await fetch('/api/mkdir'+q(cur?cur+'/'+n:n),{method:'POST',body:''});load(cur);};
+        document.getElementById('up').onchange=async ev=>{const CHUNK=262144;for(const f of ev.target.files){const tot=f.size||0;if(tot<=CHUNK){await fetch('/api/upload_chunk'+q(cur)+'&name='+encodeURIComponent(f.name)+'&append=0&final=1',{method:'POST',body:f});continue;}let off=0,part=0;while(off<tot){const end=Math.min(off+CHUNK,tot);await fetch('/api/upload_chunk'+q(cur)+'&name='+encodeURIComponent(f.name)+'&append='+(part>0?'1':'0')+'&final='+(end>=tot?'1':'0'),{method:'POST',body:f.slice(off,end)});off=end;part++;}}ev.target.value='';load(cur);};
+        load('');
+        </script></body></html>
+        """.trimIndent()
+    }
+}
+
+private class StudioAndroidPinggyTunnel(
+    private val localPort: Int,
+    val token: String
+) {
+    @Volatile
+    var running = false
+        private set
+    @Volatile
+    var publicURL = ""
+        private set
+
+    private var session: Session? = null
+    private var channel: ChannelShell? = null
+
+    fun start(): String? {
+        return try {
+            val jsch = JSch()
+            val sess = jsch.getSession("free", "free.pinggy.io", 443)
+            sess.setPassword("")
+            sess.setConfig("StrictHostKeyChecking", "no")
+            sess.setConfig("PreferredAuthentications", "none,password,keyboard-interactive")
+            sess.setConfig("PubkeyAuthentication", "no")
+            sess.serverAliveInterval = 20000
+            sess.connect(15000)
+            session = sess
+
+            sess.setPortForwardingR("0.0.0.0", 0, "127.0.0.1", localPort)
+
+            val ch = sess.openChannel("shell") as ChannelShell
+            ch.setPty(true)
+            val inp = ch.inputStream
+            ch.connect(10000)
+            channel = ch
+
+            val deadline = System.currentTimeMillis() + 18000L
+            val buf = ByteArray(4096)
+            val text = StringBuilder()
+            var found: String? = null
+
+            while (System.currentTimeMillis() < deadline && ch.isConnected) {
+                if (inp.available() > 0) {
+                    val n = inp.read(buf)
+                    if (n <= 0) break
+                    text.append(String(buf, 0, n, Charsets.UTF_8))
+                    found = extractPinggyURL(text.toString())
+                    if (found != null) break
+                } else {
+                    Thread.sleep(100)
+                }
+            }
+
+            if (found.isNullOrEmpty()) {
+                stop()
+                "Timed out waiting for Pinggy tunnel URL"
+            } else {
+                publicURL = found
+                running = true
+                Thread {
+                    val drain = ByteArray(2048)
+                    try {
+                        while (running && ch.isConnected) {
+                            val n = inp.read(drain)
+                            if (n < 0) break
+                        }
+                    } catch (_e: Exception) {
+                    }
+                }.apply { isDaemon = true }.start()
+                null
+            }
+        } catch (e: Exception) {
+            stop()
+            "Cannot reach free.pinggy.io: ${e.message ?: "SSH tunnel failed"}"
+        }
+    }
+
+    fun stop() {
+        running = false
+        publicURL = ""
+        try {
+            channel?.disconnect()
+        } catch (_e: Exception) {
+        }
+        channel = null
+        try {
+            session?.disconnect()
+        } catch (_e: Exception) {
+        }
+        session = null
+    }
+
+    private fun extractPinggyURL(raw: String): String? {
+        var idx = 0
+        while (true) {
+            val start = raw.indexOf("https://", idx)
+            if (start < 0) return null
+            var end = start + 8
+            while (end < raw.length) {
+                val c = raw[end]
+                if (c.isLetterOrDigit() || c == '.' || c == '-') {
+                    end++
+                } else {
+                    break
+                }
+            }
+            val cand = raw.substring(start, end)
+            val low = cand.lowercase()
+            if ((low.contains(".pinggy-free.link") || low.contains(".pinggy.link") || low.contains(".free.pinggy.net")) &&
+                low != "https://dashboard.pinggy.io"
+            ) {
+                return cand
+            }
+            idx = end
+        }
+    }
+}

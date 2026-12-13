@@ -1,0 +1,36 @@
+// app.mt — {{APP_NAME}}
+// Thin MVC Composition Root: configures migrations, DI Container, routes, and handlers.
+
+import "vendor/studio/App" as appkit;
+import "vendor/studio/Cache" as cache_mod;
+import "vendor/studio/Storage" as storage;
+import "vendor/studio/Store" as store_mod;
+import "config/AppConfig" as cfg;
+import "controllers/ItemController" as item_ctrl;
+import "repositories/ItemRepository" as item_repo;
+import "services/ItemService" as item_svc;
+import "views/HomeView" as home_view;
+
+fn build_container() {
+    let c = store_mod.Container();
+    c.bind("store", (_x) => storage.default_store(), "singleton");
+    c.bind("cache", (_x) => cache_mod.MemoryCache(64, cfg.CACHE_TTL_MS), "singleton");
+    c.bind("repo", (di) => item_repo.StoreItemRepo(di.resolve("store")), "singleton");
+    c.bind("svc", (di) => item_svc.ItemService(di.resolve("repo"), di.resolve("cache")), "singleton");
+    return c;
+}
+
+public fn studio_app() {
+    let di = build_container();
+    item_ctrl.bind(di.resolve("svc"));
+    return appkit.App(cfg.APP_NAME, cfg.BUNDLE_ID, cfg.APP_VERSION)
+        .data_dir("{{APP_DIR}}/storage")
+        .page("Home", home_view.HomeView)
+        .handler("add_item", item_ctrl.on_add)
+        .handler("toggle_item", item_ctrl.on_toggle)
+        .handler("delete_item", item_ctrl.on_delete)
+        .boot(() => {
+            storage.migrate(cfg.SCHEMA_VERSION, (_from, data) => data);
+            item_ctrl.on_boot();
+        });
+}

@@ -4,7 +4,7 @@
  * component-local useState calls.
  */
 import { createContext, useContext } from 'react';
-import type { Diagnostic } from '../lib/api';
+import type { Diagnostic, EcosystemMode } from '../lib/api';
 
 /**
  * `spid3r run --engine` accepts exactly these three. WebAssembly is a bundle
@@ -13,8 +13,8 @@ import type { Diagnostic } from '../lib/api';
 export type Engine = 'tree' | 'vm' | 'native';
 /** Tier-1 LLVM JIT mode. Only meaningful on the vm engine. */
 export type JitMode = 'off' | 'auto' | 'eager';
-export type SidebarView = 'explorer' | 'outline' | 'search';
-export type PanelTab = 'problems' | 'output' | 'terminal' | 'bytecode' | 'profile';
+export type SidebarView = 'explorer' | 'search' | 'outline' | 'run' | 'ecosystem';
+export type PanelTab = 'problems' | 'output' | 'terminal' | 'preview' | 'bytecode' | 'profile';
 
 /**
  * A request queued for the AI pane by some other surface (the Problems panel,
@@ -114,6 +114,15 @@ export interface IdeState {
   coverage: Array<{ file: string; percent: number; covered: number; total: number }>;
   profile: { instructions: number; rows: Array<{ count: number; percent: number; opcode: string }> };
   disasm: Array<{ title: string; bytes: number; instructions: Array<{ offset: string; text: string }> }>;
+  ecosystem: {
+    mode: EcosystemMode;
+    projectName: string;
+    slug: string;
+    webServerUrl: string | null;
+    mobilePreviewUrl: string | null;
+    previewUrl: string | null;
+    previewDevice: 'desktop' | 'mobile' | 'tablet';
+  };
 }
 
 export const initialState: IdeState = {
@@ -128,7 +137,7 @@ export const initialState: IdeState = {
   panelTab: 'problems',
   panelVisible: true,
   aiChatVisible: true,
-  aiChatWidth: 440,
+  aiChatWidth: 360,
   diagnostics: {},
   output: [],
   running: false,
@@ -153,6 +162,15 @@ export const initialState: IdeState = {
   coverage: [],
   profile: { instructions: 0, rows: [] },
   disasm: [],
+  ecosystem: {
+    mode: 'workspace',
+    projectName: 'Default Workspace',
+    slug: 'default',
+    webServerUrl: null,
+    mobilePreviewUrl: null,
+    previewUrl: null,
+    previewDevice: 'desktop',
+  },
 };
 
 export type Action =
@@ -199,12 +217,14 @@ export type Action =
   | { type: 'setCoverage'; coverage: IdeState['coverage'] }
   | { type: 'setProfile'; profile: IdeState['profile'] }
   | { type: 'setDisasm'; disasm: IdeState['disasm'] }
-  | { type: 'renameTab'; from: string; to: string; name: string };
+  | { type: 'renameTab'; from: string; to: string; name: string }
+  | { type: 'resetWorkspace'; rootPath: string; mode: EcosystemMode; projectName: string; slug: string }
+  | { type: 'setEcosystem'; patch: Partial<IdeState['ecosystem']> };
 
 export function reducer(state: IdeState, action: Action): IdeState {
   switch (action.type) {
     case 'setTree':
-      return { ...state, tree: action.tree, rootPath: action.rootPath };
+      return { ...state, tree: action.tree, rootPath: action.rootPath || state.rootPath };
 
     case 'setExpanded':
       return {
@@ -382,6 +402,31 @@ export function reducer(state: IdeState, action: Action): IdeState {
 
     case 'setDisasm':
       return { ...state, disasm: action.disasm };
+
+    case 'resetWorkspace':
+      return {
+        ...state,
+        rootPath: action.rootPath,
+        tree: [],
+        tabs: [],
+        activePath: null,
+        diagnostics: {},
+        coverage: [],
+        profile: { instructions: 0, rows: [] },
+        disasm: [],
+        ecosystem: {
+          mode: action.mode,
+          projectName: action.projectName,
+          slug: action.slug,
+          webServerUrl: null,
+          mobilePreviewUrl: null,
+          previewUrl: null,
+          previewDevice: action.mode === 'mobile' ? 'mobile' : 'desktop',
+        },
+      };
+
+    case 'setEcosystem':
+      return { ...state, ecosystem: { ...state.ecosystem, ...action.patch } };
 
     default:
       return state;

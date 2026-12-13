@@ -1,0 +1,52 @@
+// tests/unit_test.mt — {{APP_NAME}}
+// Automated unit & render tests using MemoryStore and MemoryCache.
+
+import "vendor/studio/Cache" as cache_mod;
+import "vendor/studio/Errors" as errors;
+import "vendor/studio/Render" as render;
+import "vendor/studio/State" as state;
+import "vendor/studio/Store" as store_mod;
+import "repositories/ItemRepository" as item_repo;
+import "services/ItemService" as item_svc;
+import "views/HomeView" as home_view;
+import "app" as appdef;
+
+let pass_n = 0;
+let fail_n = 0;
+
+fn check(cond: bool, label: string) {
+    if cond {
+        pass_n += 1;
+    } else {
+        fail_n += 1;
+        println("FAIL: " + label);
+    }
+}
+
+fn main() -> int {
+    let ms = store_mod.MemoryStore();
+    let mc = cache_mod.MemoryCache(32, 60000);
+    let repo = item_repo.StoreItemRepo(ms);
+    let svc = item_svc.ItemService(repo, mc);
+
+    svc.seed_if_empty();
+    let initial = svc.list_items();
+    check(initial.len() == 2, "seed_if_empty creates 2 starter items");
+    let _again = svc.list_items();
+    check(mc.stats()["hits"] >= 1, "list_items hits L1 MemoryCache");
+
+    let bad = svc.add_item(" ");
+    check(not errors.is_ok_result(bad), "empty item title rejected by Validate");
+
+    let ok = svc.add_item("Ship clean code");
+    check(errors.is_ok_result(ok), "valid item persisted");
+    check(svc.list_items().len() == 3, "cache invalidated after add_item");
+
+    let app = appdef.studio_app();
+    let code = app.wasm_run("");
+    let html = render.document(home_view.HomeView(), [], 0);
+    check(code == 0 and state.get_list("items").len() == 2 and html.contains("{{APP_NAME}}"), "app.wasm_run renders HomeView");
+
+    println("passed: " + string(pass_n) + "  failed: " + string(fail_n));
+    return if fail_n > 0 { 1 } else { 0 };
+}

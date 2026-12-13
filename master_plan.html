@@ -1,0 +1,676 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spid3r Studio — Unified Ecosystem &amp; VS Code Workbench Master Plan</title>
+  <style>
+    :root {
+      --bg-app: #181818;
+      --bg-editor: #1f1f1f;
+      --bg-elevated: #202020;
+      --bg-surface: #2b2b2b;
+      --bg-hover: #2a2d2e;
+      --fg-primary: #cccccc;
+      --fg-secondary: #9d9d9d;
+      --fg-white: #ffffff;
+      --border: #2b2b2b;
+      --border-strong: #3c3c3c;
+      --accent: #0078d4;
+      --accent-hover: #026ec1;
+      --error: #f14c4c;
+      --warning: #cca700;
+      --success: #89d185;
+      --info: #3794ff;
+      --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, Ubuntu, sans-serif;
+      --font-mono: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg-app);
+      color: var(--fg-primary);
+      font-family: var(--font-ui);
+      font-size: 13px;
+      line-height: 1.55;
+    }
+    header {
+      background: var(--bg-editor);
+      border-bottom: 1px solid var(--border-strong);
+      padding: 22px 32px;
+    }
+    .header-inner {
+      max-width: 1280px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+    .brand img {
+      width: 44px;
+      height: 44px;
+      border-radius: 8px;
+      background: #ffffff;
+      padding: 4px;
+      object-fit: contain;
+    }
+    h1 {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 600;
+      color: var(--fg-white);
+      letter-spacing: -0.01em;
+    }
+    .meta {
+      color: var(--fg-secondary);
+      font-size: 12px;
+    }
+    main {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 24px 32px 64px;
+      display: flex;
+      flex-direction: column;
+      gap: 26px;
+    }
+    section {
+      background: var(--bg-editor);
+      border: 1px solid var(--border-strong);
+      border-radius: 6px;
+      padding: 20px 24px;
+    }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--fg-white);
+      border-bottom: 1px solid var(--border-strong);
+      padding-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h3 {
+      margin: 16px 0 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg-white);
+    }
+    p { margin: 0 0 10px; }
+    code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      background: #2b2b2b;
+      padding: 1px 5px;
+      border-radius: 3px;
+      color: #9cdcfe;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--border-strong);
+      vertical-align: top;
+    }
+    th {
+      color: var(--fg-white);
+      font-weight: 600;
+      background: var(--bg-app);
+      font-size: 11.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    tr:hover td { background: var(--bg-hover); }
+    .status {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+      background: #313131;
+      color: #cccccc;
+      border: 1px solid #454545;
+    }
+    .status--done {
+      background: #1e3a1e;
+      color: #89d185;
+      border-color: #3a6b3a;
+    }
+    .status--partial {
+      background: #352a05;
+      color: #cca700;
+      border-color: #665200;
+    }
+    .sev {
+      display: inline-block;
+      padding: 1px 7px;
+      border-radius: 3px;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+    }
+    .sev--high { background: #5a1d1d; color: #f14c4c; }
+    .sev--med { background: #352a05; color: #cca700; }
+    .sev--low { background: #063b49; color: #3794ff; }
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 12px;
+    }
+    .flow-step {
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--accent);
+      border-radius: 4px;
+      padding: 12px 14px;
+    }
+    .flow-step strong {
+      display: block;
+      color: var(--fg-white);
+      margin-bottom: 4px;
+    }
+    .modes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 10px;
+    }
+    .mode-card {
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      padding: 12px 14px;
+    }
+    .mode-card__badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 3px;
+      background: #04395e;
+      color: #3794ff;
+      margin-bottom: 6px;
+    }
+    .mode-card h4 {
+      margin: 0 0 6px;
+      font-size: 13.5px;
+      color: var(--fg-white);
+    }
+    .mode-card p {
+      margin: 0;
+      font-size: 12px;
+      color: var(--fg-secondary);
+    }
+    .swatches {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .swatch {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+    }
+    .swatch__box {
+      width: 24px;
+      height: 24px;
+      border-radius: 3px;
+      border: 1px solid rgba(255,255,255,0.2);
+      flex-shrink: 0;
+    }
+    .swatch__name { font-family: var(--font-mono); font-size: 11.5px; color: var(--fg-white); }
+    .swatch__hex { font-family: var(--font-mono); font-size: 11px; color: var(--fg-secondary); }
+    .diagram {
+      display: grid;
+      grid-template-columns: 44px 210px 1fr 260px;
+      grid-template-rows: 34px 32px 1fr 126px 24px;
+      gap: 2px;
+      background: #0f0f0f;
+      padding: 6px;
+      border-radius: 4px;
+      border: 1px solid var(--border-strong);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      margin-top: 10px;
+    }
+    .d-box {
+      background: #181818;
+      border: 1px solid #2b2b2b;
+      padding: 6px 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: var(--fg-secondary);
+    }
+    .d-title { grid-column: 1 / 5; justify-content: space-between; color: #cccccc; }
+    .d-act { grid-row: 2 / 5; grid-column: 1; flex-direction: column; justify-content: space-between; }
+    .d-side { grid-row: 2 / 5; grid-column: 2; flex-direction: column; justify-content: flex-start; gap: 6px; }
+    .d-tabs { grid-row: 2; grid-column: 3; justify-content: space-between; }
+    .d-ed { grid-row: 3; grid-column: 3; background: #1f1f1f; color: #cccccc; }
+    .d-panel { grid-row: 4; grid-column: 3; }
+    .d-chat { grid-row: 2 / 5; grid-column: 4; flex-direction: column; justify-content: space-between; }
+    .d-status { grid-column: 1 / 5; justify-content: space-between; color: #cccccc; }
+    .phase-list {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+      gap: 12px;
+    }
+    .phase-card {
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 12px 14px;
+    }
+    .phase-card__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+    .phase-card__title { font-weight: 600; color: var(--fg-white); font-size: 13px; }
+    .phase-card ul { margin: 0; padding-left: 18px; color: var(--fg-secondary); font-size: 12px; }
+    .phase-card li { margin-bottom: 3px; }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+      gap: 16px;
+    }
+    figure {
+      margin: 0;
+      background: var(--bg-app);
+      border: 1px solid var(--border-strong);
+      border-radius: 4px;
+      padding: 10px;
+    }
+    figure img {
+      width: 100%;
+      height: auto;
+      display: block;
+      border-radius: 2px;
+      background: #111;
+    }
+    figcaption {
+      margin-top: 8px;
+      font-size: 11.5px;
+      color: var(--fg-secondary);
+      font-family: var(--font-mono);
+    }
+    ul.constraints { margin: 0; padding-left: 18px; }
+    ul.constraints li { margin-bottom: 6px; }
+    @media (max-width: 780px) {
+      .diagram { grid-template-columns: 36px 1fr; grid-template-rows: auto; }
+      .d-title, .d-act, .d-side, .d-tabs, .d-ed, .d-panel, .d-chat, .d-status { grid-column: auto; grid-row: auto; }
+      .gallery { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <img src="public/company_logo.png" alt="Company Logo" />
+        <div>
+          <h1>Spid3r Studio — Unified Ecosystem &amp; VS Code Workbench Master Plan</h1>
+          <div class="meta">Spid3r Language v1.7.1 &middot; AppStudio (Android / iOS / Desktop / Web) &middot; Spid3rWeb v2.0 &middot; VS Code Dark/Light Modern &middot; Date: 2026-12-13</div>
+        </div>
+      </div>
+      <div class="meta">Stack: React 18 &middot; Vite &middot; Monaco &middot; @vscode/codicons &middot; Express/WS Bridge</div>
+    </div>
+  </header>
+
+  <main>
+    <section>
+      <h2>1. Executive Summary &amp; Unified Ecosystem Architecture</h2>
+      <p>
+        This master plan unifies the entire <strong>Spid3r Ecosystem</strong> inside a single, authentic
+        <strong>VS Code Dark Modern / Light Modern IDE</strong>:
+      </p>
+      <div class="flow">
+        <div class="flow-step">
+          <strong>Step A &mdash; Startup Flash Screen</strong>
+          Centered <code>public/company_logo.png</code> dead-middle on a VS Code <code>#181818</code> splash canvas with animated progress bar and toolchain warm-up status.
+        </div>
+        <div class="flow-step">
+          <strong>Step B &mdash; 5-Mode Project Wizard</strong>
+          Prompts the developer for their target: <em>Mobile (Android &amp; iOS)</em>, <em>Native Desktop</em>, <em>Website (Spid3rWeb)</em>, <em>Combine All Apps</em>, or <em>Blank Workspace</em>.
+        </div>
+        <div class="flow-step">
+          <strong>Step C &mdash; Instant Demo Scaffolding</strong>
+          Creates a self-contained project in <code>projects/&lt;slug&gt;/</code> with runnable MVC/API demo code, configures <code>SPID3R_PATH</code> for LSP + compiler, and opens key files in Monaco.
+        </div>
+        <div class="flow-step">
+          <strong>Step D &mdash; VS Code Workbench + Live Tools</strong>
+          Full 8-menu bar, Command Center, Activity Bar + Ecosystem View, clean Tabs, single-line Problems, Live Web/Mobile Preview panel, 22px Status Bar, and Local AI Copilot Sidebar.
+        </div>
+      </div>
+
+      <h3>Five Supported Project Modes</h3>
+      <div class="modes-grid">
+        <div class="mode-card">
+          <span class="mode-card__badge">AppStudio Mobile</span>
+          <h4>Mobile App (Android &amp; iOS)</h4>
+          <p>Scaffolds MVC mobile app (<code>app.mt</code>, <code>views/HomeView.mt</code>, <code>controllers/</code>, <code>studio.json</code>). Build Android Gradle/APK, iOS SwiftPM/<code>xtool</code> <code>.ipa</code>, and preview inside a Mobile device frame.</p>
+        </div>
+        <div class="mode-card">
+          <span class="mode-card__badge">AppStudio Native</span>
+          <h4>Native App (Desktop GUI)</h4>
+          <p>Scaffolds full Studio Demo desktop app (<code>app.mt</code>, <code>main.mt</code>, multi-page views &amp; tests). Launch native WebView window (<code>spid3r gui</code>) or build standalone LLVM AOT binary.</p>
+        </div>
+        <div class="mode-card">
+          <span class="mode-card__badge">Spid3rWeb v2.0</span>
+          <h4>Website (Spid3rWeb Framework)</h4>
+          <p>Scaffolds full-stack Spid3rWeb (<code>server.mt</code>, <code>magic</code>, <code>routes/web.mt</code>, SpiderBD v3 views, ORM, <code>examples/task-api/main.mt</code>). Start server &amp; preview website live inside the IDE.</p>
+        </div>
+        <div class="mode-card">
+          <span class="mode-card__badge">Full Ecosystem</span>
+          <h4>Combine All Apps</h4>
+          <p>Unified monorepo with <code>app/</code> (AppStudio Android/iOS + Desktop + PWA) and <code>web/</code> (Spid3rWeb v2.0 backend &amp; website), opening both codebases side by side.</p>
+        </div>
+        <div class="mode-card">
+          <span class="mode-card__badge">Fresh Code</span>
+          <h4>Blank Workspace</h4>
+          <p>Clean <code>main.mt</code> + <code>spider.toml</code> workspace with zero boilerplate, ready for pure Spid3r scripting, algorithms, or libraries.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>2. VS Code UI Audit &amp; Target Design</h2>
+      <table>
+        <thead>
+          <tr><th>Surface</th><th>Observed Issue</th><th>Severity</th><th>Resolution</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Tab Bar &amp; Toolbar</td>
+            <td>Run toolbar (<code>TREE/VM/NATIVE</code>, <code>JIT</code>, Run/Debug/Build/WASM) crushes <code>hello.matrix</code> down to <code>hello.</code> at 1440px and hides tabs at 1100px.</td>
+            <td><span class="sev sev--high">High</span></td>
+            <td>Remove runtoolbar from <code>Tabs.tsx</code>; move Engine/JIT into Run &amp; Debug sidebar + Status Bar; keep compact VS Code <code>.editor-actions</code> on the right.</td>
+          </tr>
+          <tr>
+            <td>Title Bar &amp; Menus</td>
+            <td>Fake menu buttons (<code>Go Run Compare Build Terminal</code>), raw path text, no Command Center, no layout toggles.</td>
+            <td><span class="sev sev--high">High</span></td>
+            <td>35px title bar with small logo, real 8-menu <code>MenuBar</code> (File..Help), centered <code>.commandcenter</code> search pill, and 3 right-aligned layout toggles.</td>
+          </tr>
+          <tr>
+            <td>Activity Bar &amp; Views</td>
+            <td>Hamburger outline icon, Search fires Ctrl+P instead of a sidebar view, no Run &amp; Debug or Ecosystem views, no bottom Manage gear.</td>
+            <td><span class="sev sev--med">Medium</span></td>
+            <td>48px flat icons using <code>@vscode/codicons</code> (Explorer, Search, Outline, Run &amp; Debug, Ecosystem) + left active accent bar + Manage gear popup menu.</td>
+          </tr>
+          <tr>
+            <td>Status Bar</td>
+            <td>24px tall with hamburger icon, raw glyphs, hard-coded CRLF, no Language Mode, no blue running state.</td>
+            <td><span class="sev sev--med">Medium</span></td>
+            <td>22px VS Code bar turning <code>#0078D4</code> on run; remote/toolchain chip, Ecosystem mode chip, error/warning counts, live LF/CRLF, Language Mode, Engine, LSP, AI, Bell.</td>
+          </tr>
+          <tr>
+            <td>Theme Tokens &amp; Editor</td>
+            <td>Teal <code>#38bdd0</code> accent, blue-grey backgrounds, 12px UI font, non-Dark+ syntax, Cascadia 13px editor.</td>
+            <td><span class="sev sev--med">Medium</span></td>
+            <td>Full VS Code Dark Modern (<code>#181818</code>/<code>#1F1F1F</code>/<code>#0078D4</code>) &amp; Light Modern tokens, Dark+/Light+ Monaco theme, Consolas 14/19, multi-language awareness.</td>
+          </tr>
+          <tr>
+            <td>Panel &amp; Problems</td>
+            <td>Problems rows wrap into multi-line path walls; red error pill; no Live Web/Mobile Preview tab.</td>
+            <td><span class="sev sev--med">Medium</span></td>
+            <td>Collapsible file groups, single-line ellipsis-truncated problem rows, grey count badges, and a new Live Preview tab with Desktop/Mobile/Tablet frames.</td>
+          </tr>
+          <tr>
+            <td>Secondary Chat Sidebar</td>
+            <td>440px default eats editor at 1100px; wrapping composer buttons; filled teal send button; duplicate CSS rules.</td>
+            <td><span class="sev sev--high">High</span></td>
+            <td>Default 360px capped at <code>32vw</code> (drawer &le;860px), quiet 35px header, horizontal scrollable quick actions, clean composer card, deduplicated CSS.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Dark Modern Palette &amp; Workbench Layout</h3>
+      <div class="swatches">
+        <div class="swatch"><div class="swatch__box" style="background:#181818"></div><div><div class="swatch__name">--bg-app / --bg-panel</div><div class="swatch__hex">#181818</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#1f1f1f"></div><div><div class="swatch__name">--bg-editor / --menu-bg</div><div class="swatch__hex">#1F1F1F</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#0078d4"></div><div><div class="swatch__name">--accent / --button-bg</div><div class="swatch__hex">#0078D4</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#313131"></div><div><div class="swatch__name">--input-bg</div><div class="swatch__hex">#313131</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#2a2d2e"></div><div><div class="swatch__name">--bg-hover</div><div class="swatch__hex">#2A2D2E</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#04395e"></div><div><div class="swatch__name">--list-focus-bg</div><div class="swatch__hex">#04395E</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#cccccc"></div><div><div class="swatch__name">--fg-primary</div><div class="swatch__hex">#CCCCCC</div></div></div>
+        <div class="swatch"><div class="swatch__box" style="background:#2b2b2b"></div><div><div class="swatch__name">--border</div><div class="swatch__hex">#2B2B2B</div></div></div>
+      </div>
+      <div class="diagram">
+        <div class="d-box d-title"><span>[Logo] File Edit Selection View Go Run Terminal Help</span><span>[ &#x1F50D; app.mt &mdash; my-app ]</span><span>[Sidebar] [Panel] [Chat]</span></div>
+        <div class="d-box d-act"><span>Files<br/>Search<br/>Outline<br/>Run<br/>Eco</span><span>Gear</span></div>
+        <div class="d-box d-side"><strong>PRIMARY SIDEBAR (256px)</strong><span>Explorer / Search / Outline / Run / Ecosystem</span></div>
+        <div class="d-box d-tabs"><span>[app.mt &times;] [web.mt &times;]</span><span>[&#x25B6; &#x25BE; Preview &middot;&middot;&middot;]</span></div>
+        <div class="d-box d-ed">Breadcrumbs (22px) + Monaco Editor (#1F1F1F, Dark+ / Multi-language) / Watermark</div>
+        <div class="d-box d-panel">BOTTOM PANEL: Problems &middot; Output &middot; Terminal &middot; Preview (Web/Mobile) &middot; Bytecode &middot; Profile</div>
+        <div class="d-box d-chat"><span>SECONDARY SIDEBAR: CHAT (&le;32vw)</span><span>Header + History + Transcript</span><span>Quick Actions + Composer Card</span></div>
+        <div class="d-box d-status"><span>[spid3r v1.7.1] [Eco Mode] &#x2715;0 &#x26A0;0</span><span>Ln 1, Col 1 &middot; Spaces: 4 &middot; UTF-8 &middot; LF &middot; Spid3r &middot; VM&#xB7;JIT &middot; LS &middot; AI &middot; Bell</span></div>
+      </div>
+    </section>
+
+    <section>
+      <h2>3. Phase-by-Phase Execution Plan (Phases 1&ndash;14)</h2>
+      <div class="phase-list">
+        <div class="phase-card" id="phase-1">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 1 &mdash; Master Plan Documentation</span><span class="status status--done" data-phase="1">done</span></div>
+          <ul>
+            <li>Create comprehensive phase-by-phase <code>master_plan.html</code> in repo root.</li>
+            <li>Document startup splash, 5-mode ecosystem wizard, VS Code UI parity, and test safety.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-2">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 2 &mdash; Vendor Ecosystem SDKs</span><span class="status status--done" data-phase="2">done</span></div>
+          <ul>
+            <li>Add <code>projects/</code> to <code>.gitignore</code> so generated user projects stay untracked.</li>
+            <li>Vendor clean AppStudio SDK into <code>vendor/ecosystem/appstudio/</code> and Spid3rWeb into <code>vendor/ecosystem/spid3r_web/</code>.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-3">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 3 &mdash; Bridge &amp; Ecosystem Backend</span><span class="status status--done" data-phase="3">done</span></div>
+          <ul>
+            <li>Add <code>env</code> forwarding to <code>server/proxy.js</code> and <code>server/spid3r-bin.js</code>.</li>
+            <li>Create <code>server/ecosystem.js</code> with 5-mode project scaffolding, <code>SPID3R_PATH</code> resolution, AppStudio/Magic CLI runner, and Web/Mobile preview servers.</li>
+            <li>Wire dynamic workspace switching and <code>/api/ecosystem/*</code> routes into <code>server/bridge.js</code>.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-4">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 4 &mdash; VS Code Tokens, Monaco &amp; Codicons</span><span class="status status--done" data-phase="4">done</span></div>
+          <ul>
+            <li>Remap <code>src/styles/tokens.css</code> to Dark Modern &amp; Light Modern + Dark+/Light+ syntax.</li>
+            <li>Update <code>src/lib/monaco-setup.ts</code>, <code>src/components/icons.tsx</code> (<code>Codicon</code>), and <code>src/components/Editor.tsx</code> (Consolas 14/19, multi-language detection, watermark welcome).</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-5">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 5 &mdash; Flash Screen &amp; 5-Mode Wizard</span><span class="status status--done" data-phase="5">done</span></div>
+          <ul>
+            <li>Create <code>src/components/SplashScreen.tsx</code> centered on <code>/company_logo.png</code>.</li>
+            <li>Create <code>src/components/EcosystemWizard.tsx</code> for Mobile, Native, Website, Combined, and Blank modes + recent projects.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-6">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 6 &mdash; State, MenuBar, TitleBar &amp; Command Center</span><span class="status status--done" data-phase="6">done</span></div>
+          <ul>
+            <li>Add ecosystem state &amp; APIs to <code>src/lib/api.ts</code>, <code>src/lib/ai.ts</code>, and <code>src/state/ide.tsx</code>.</li>
+            <li>Create <code>src/components/MenuBar.tsx</code> (8 VS Code menus + keyboard navigation) and rebuild <code>src/App.tsx</code> title bar &amp; Command Center.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-7">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 7 &mdash; Activity Bar, Search, Run &amp; Ecosystem Views</span><span class="status status--done" data-phase="7">done</span></div>
+          <ul>
+            <li>Update Activity Bar with codicons, Explorer error badge, and Manage gear popup.</li>
+            <li>Create <code>src/components/RunView.tsx</code> (Engine/JIT selects + Run actions) and <code>src/components/EcosystemView.tsx</code> (AppStudio builds + Spid3rWeb Magic CLI + Live Servers).</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-8">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 8 &mdash; Tabs, Breadcrumbs &amp; Collapsible Explorer</span><span class="status status--done" data-phase="8">done</span></div>
+          <ul>
+            <li>Clean 35px tabs + right-aligned <code>.editor-actions</code> in <code>src/components/Tabs.tsx</code>.</li>
+            <li>Update breadcrumbs and collapsible workspace Explorer section in <code>src/components/Explorer.tsx</code>.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-9">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 9 &mdash; Panel, Single-Line Problems &amp; Live Preview</span><span class="status status--done" data-phase="9">done</span></div>
+          <ul>
+            <li>Restyle <code>src/components/Panel.tsx</code> with collapsible groups, single-line Problems, grey badges, and xterm Dark Modern colors.</li>
+            <li>Add interactive Live Preview tab supporting Desktop, Mobile, and Tablet frames.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-10">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 10 &mdash; 22px Status Bar &amp; Quick Input Palette</span><span class="status status--done" data-phase="10">done</span></div>
+          <ul>
+            <li>Rebuild <code>src/components/StatusBar.tsx</code> with blue running mode, remote chip, Ecosystem chip, EOL, Language Mode, Engine, LS, AI, Bell.</li>
+            <li>Restyle <code>src/components/Palette.tsx</code> with transparent scrim, <code>initialQuery</code>, and <code>kbd</code> keycaps.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-11">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 11 &mdash; Secondary AI Chat Sidebar &amp; CSS Cleanup</span><span class="status status--done" data-phase="11">done</span></div>
+          <ul>
+            <li>Cap chat width at <code>32vw</code> (360px default, drawer &le;860px); restyle <code>src/components/AIPane.tsx</code> header, welcome, turns, quick actions, and composer.</li>
+            <li>Deduplicate <code>src/styles/app.css</code> and remove dead toolbar/titlebar CSS.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-12">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 12 &mdash; Typecheck &amp; Production Build</span><span class="status status--done" data-phase="12">done</span></div>
+          <ul>
+            <li>Run <code>cmd /c "npx tsc --noEmit"</code> cleanly with 0 errors.</li>
+            <li>Run <code>cmd /c "npm run build"</code> to produce production <code>dist/</code>.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-13">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 13 &mdash; Visual, Ecosystem &amp; E2E Verification</span><span class="status status--done" data-phase="13">done</span></div>
+          <ul>
+            <li>Verify Splash Screen, all 5 Wizard modes, Live Web/Mobile previews, responsive viewports, Light theme, and Monaco <code>Ctrl+F</code> codicons via Playwright.</li>
+            <li>Run <code>test:engine</code>, <code>test:language</code>, <code>test:security</code>, <code>test:editing</code>, <code>test:providers</code>, and Playwright E2E suites.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-14">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 14 &mdash; Finalize Master Plan &amp; Report</span><span class="status status--done" data-phase="14">done</span></div>
+          <ul>
+            <li>Update all phase badges in <code>master_plan.html</code> and <code>plan.html</code> to <code>done</code> and verify all screenshot artifacts.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-15">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 15 &mdash; Worldwide Offline-First OTA SDK Manager &amp; CI/CD Pipeline</span><span class="status status--done" data-phase="15">done</span></div>
+          <ul>
+            <li>Add <code>vendor/ecosystem/manifest.json</code> and root <code>ecosystem-index.json</code> pinning <code>AppStudio</code> and <code>Spid3rWeb</code> versions, commits, and SHA-256 checksums.</li>
+            <li>Implement <code>server/sdk-manager.js</code> with 3-tier resolution (env &rarr; OTA cache &rarr; bundled), HTTPS + SHA-256 verification, symlink-free atomic state swap, Stable/Beta channels, Rollback, and non-destructive <code>Upgrade Project SDK</code>.</li>
+            <li>Expose <code>/api/ecosystem/sdk/*</code> endpoints in <code>server/bridge.js</code>, add SDK Manager UI to <code>src/components/EcosystemView.tsx</code>, add <code>scripts/sync-ecosystem.mjs</code>, and wire GitHub Actions auto-sync workflows.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-16">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 16 &mdash; Unified Self-Contained IDE Storage, SDK Upload/Link/Delete &amp; Relocation Hub</span><span class="status status--done" data-phase="16">done</span></div>
+          <ul>
+            <li>Implement <code>server/storage-manager.js</code> storing downloaded AI models and SDKs inside <code>.spid3r-data/</code> by default (portable install &amp; clean uninstall) with smart legacy model detection, one-click migration, storage relocation, and clean purge.</li>
+            <li>Extend <code>server/sdk-manager.js</code> and <code>server/ai/models.js</code> with live dynamic paths plus SDK archive upload (<code>.zip</code> / <code>.tar.gz</code>), local folder &amp; HTTPS URL linking, version switching, and deletion.</li>
+            <li>Build <code>src/components/StorageHubModal.tsx</code> integrated into the Ecosystem sidebar, Model Setup, Manage gear menu, and Command Palette.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-17">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 17 &mdash; Spid3r Language Toolchain Bootstrapper &amp; Missing-Runtime Onboarding</span><span class="status status--done" data-phase="17">done</span></div>
+          <ul>
+            <li>Extend <code>server/storage-manager.js</code> and <code>ecosystem-index.json</code> with portable <code>.spid3r-data/toolchain/</code> storage and per-OS toolchain release definitions.</li>
+            <li>Upgrade <code>server/spid3r-bin.js</code> with 5-tier resolution (<code>SPID3R_BIN</code> &rarr; IDE-managed/linked &rarr; bundled &rarr; PATH &rarr; known OS locations) and live <code>resetSpid3rBinCache()</code>.</li>
+            <li>Implement <code>server/toolchain-manager.js</code>, <code>/api/toolchain/*</code> routes, and <code>src/components/ToolchainSetupModal.tsx</code> supporting 1-click install, offline archive upload, local binary linking, PATH re-scan, clean deletion, and live LSP reconnect.</li>
+          </ul>
+        </div>
+        <div class="phase-card" id="phase-18">
+          <div class="phase-card__head"><span class="phase-card__title">Phase 18 &mdash; Dark Model Dropdown, Smart Short Names, Startup Hardening &amp; Surgical Patch/Revert</span><span class="status status--done" data-phase="18">done</span></div>
+          <ul>
+            <li>Set <code>color-scheme: dark</code> / <code>light</code> and explicit <code>select option</code> backgrounds in <code>src/styles/tokens.css</code> &amp; <code>src/styles/app.css</code> so native dropdown options are readable in Dark Modern.</li>
+            <li>Add <code>shortModelName()</code> in <code>src/lib/ai.ts</code> and apply concise model labels (<code>Qwen2.5 1.5B</code>, <code>Qwen2.5 7B</code>, <code>Bonsai 9B</code>) across header, composer picker, and status bar.</li>
+            <li>Raise <code>READY_PROBE_MS</code> to <code>45000</code> in <code>server/ai/runtime.js</code>, wait briefly for OS RAM reclaim after eviction, and allow re-selecting stopped/errored models in <code>src/components/AIPane.tsx</code>.</li>
+            <li>Create <code>src/lib/exact-patch.ts</code> and <code>POST /api/ai/patch</code> for exact-place relocation, destructive-overwrite blocking, minimal-span Monaco edits, and surgical Undo/Revert preserving unrelated user edits.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>4. Test-Safety &amp; Security Guarantees</h2>
+      <ul class="constraints">
+        <li>Default <code>workspace/</code> (<code>hello.matrix</code>, <code>main.matrix</code>) remains untouched; new ecosystem projects scaffold strictly inside <code>projects/&lt;slug&gt;/</code> with canonical path confinement.</li>
+        <li>Automated WebDriver runs skip the startup splash/wizard automatically unless <code>?splash=1</code> or <code>?wizard=1</code> is passed, keeping every existing E2E suite unblocked.</li>
+        <li>All test-coupled selectors (<code>.aipane*</code>, <code>.diff__*</code>, <code>.mini</code>, <code>.palette*</code>, <code>.statusbar</code>, <code>.toast</code>, <code>.tree__row</code>, <code>.view-lines</code>), <code>"+ API"</code>, <code>data-testid="chat-new"</code>, and exact button labels remain intact.</li>
+        <li>No files inside <code>server/ai/*</code> or <code>scripts/e2e/*</code> are modified.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. Visual Audit Gallery (Before / After / Ecosystem)</h2>
+      <div class="gallery">
+        <figure>
+          <img src="shots/ui-audit/ecosystem-splash.png" alt="Startup Flash Screen" />
+          <figcaption>STARTUP FLASH SCREEN &mdash; Centered company_logo.png on Dark Modern canvas</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/ecosystem-wizard.png" alt="5-Mode Ecosystem Wizard" />
+          <figcaption>ECOSYSTEM WIZARD &mdash; Mobile, Native, Website, Combine All, Blank Workspace</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/ecosystem-mobile.png" alt="Mobile App Mode &amp; Mobile Preview" />
+          <figcaption>MOBILE APP MODE &mdash; AppStudio Android/iOS demo + Live Mobile Frame Preview</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/ecosystem-native.png" alt="Native Desktop App Mode" />
+          <figcaption>NATIVE DESKTOP MODE &mdash; AppStudio MVC Desktop App in VS Code</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/ecosystem-web.png" alt="Website Spid3rWeb Mode &amp; Live Server Preview" />
+          <figcaption>WEBSITE MODE &mdash; Spid3rWeb v2.0 + Magic CLI + Live Website Preview</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/ecosystem-combined.png" alt="Combine All Apps Mode" />
+          <figcaption>COMBINE ALL APPS &mdash; Unified AppStudio (app/) + Spid3rWeb (web/) Monorepo</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/before-file-1440.png" alt="Before 1440x900" />
+          <figcaption>BEFORE &mdash; 1440&times;900 (legacy teal UI, crushed tabs, wrapping problems)</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/after-file-1440.png" alt="After 1440x900" />
+          <figcaption>AFTER &mdash; 1440&times;900 (100% VS Code Dark Modern Workbench)</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/before-file-1100.png" alt="Before 1100x650" />
+          <figcaption>BEFORE &mdash; 1100&times;650 (tab hidden, run toolbar clipped)</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/after-file-1100.png" alt="After 1100x650" />
+          <figcaption>AFTER &mdash; 1100&times;650 (tabs clear, editor actions intact, chat &le;32vw)</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/after-light-1440.png" alt="After Light Modern 1440x900" />
+          <figcaption>AFTER &mdash; 1440&times;900 VS Code Light Modern Theme</figcaption>
+        </figure>
+        <figure>
+          <img src="shots/ui-audit/after-monaco-find.png" alt="After Monaco Find Widget" />
+          <figcaption>AFTER &mdash; Monaco Ctrl+F Find Widget &amp; Codicons Verification</figcaption>
+        </figure>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

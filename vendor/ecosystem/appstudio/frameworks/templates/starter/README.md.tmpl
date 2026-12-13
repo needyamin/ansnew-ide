@@ -1,0 +1,25 @@
+# {{APP_NAME}}
+
+AppStudio MVC application (self-contained: the framework is vendored in `vendor/studio/`).
+
+## Directory Structure
+
+- `config/` — Typed configuration & schema constants
+- `models/` — Pure domain entities & `Validate` rules
+- `repositories/` — Data access over `interface Store`
+- `services/` — Business logic, `Cache`, `EventBus`, and `Log`
+- `controllers/` — Thin UI event handlers
+- `views/` & `components/` — Pure declarative UI pages and memoized components
+- `tests/` — Automated unit & render tests
+- `app.mt` — Composition Root (DI Container, migrations, routes)
+
+## Commands (from AppStudio root)
+
+    spid3r run studio.mt check {{APP_DIR}} --arch            # compiler + MVC layer lint
+    spid3r run {{APP_DIR}}/tests/unit_test.mt                # run unit & render tests
+    spid3r run studio.mt run {{APP_DIR}}                     # native desktop preview
+    spid3r run studio.mt dev {{APP_DIR}} --target web        # hot-reload browser preview
+    spid3r run studio.mt build {{APP_DIR}} --target web      # web bundle
+    spid3r run studio.mt build {{APP_DIR}} --target android  # Android Studio project
+    spid3r run studio.mt build {{APP_DIR}} --target ios      # iOS xtool package
+    spid3r run studio.mt build {{APP_DIR}} --target desktop  # single desktop executable

@@ -1,0 +1,62 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "{{PACKAGE_NAME}}"
+    compileSdk = {{ANDROID_COMPILE_SDK}}
+
+    defaultConfig {
+        applicationId = "{{BUNDLE_ID_KOTLIN}}"
+        minSdk = {{ANDROID_MIN_SDK}}
+        targetSdk = {{ANDROID_TARGET_SDK}}
+        versionCode = (project.findProperty("versionCode")?.toString()?.toIntOrNull()
+            ?: System.getenv("STUDIO_VERSION_CODE")?.toIntOrNull()
+            ?: {{VERSION_CODE}})
+        versionName = "{{APP_VERSION_KOTLIN}}"
+    }
+
+    val keystorePath = System.getenv("STUDIO_ANDROID_KEYSTORE") ?: ""
+    signingConfigs {
+        if (keystorePath.isNotBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("STUDIO_ANDROID_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("STUDIO_ANDROID_KEY_ALIAS") ?: ""
+                keyPassword = System.getenv("STUDIO_ANDROID_KEY_PASSWORD") ?: ""
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
+            if (keystorePath.isNotBlank()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core:1.12.0")
+    implementation("androidx.activity:activity:1.8.2")
+    implementation("androidx.webkit:webkit:1.10.0")
+    implementation("com.github.mwiede:jsch:2.28.9")
+    testImplementation("junit:junit:4.13.2")
+}

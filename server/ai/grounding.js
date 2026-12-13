@@ -69,12 +69,21 @@ const SOURCE_EXT = /\.(matrix|mt)$/i;
  * forms and the `public` rule, which are the two facts this primer exists to
  * guarantee. Dropping them silently is worse than paying for the tokens.
  *
+ * Raised again to 6,000 for the GUI section, and the old failure repeated
+ * exactly as predicted: at 4,800 the cut removed STDLIB — the list that stops
+ * the model inventing `print_file` or `strlen` — while leaving every other
+ * section looking healthy. The raw contract is 5,672 chars (~1,418 tokens), so
+ * the budget now clears it with ~330 chars of headroom, and
+ * `scripts/phase14/language-contract.mjs` asserts the primer is not truncated
+ * at all. Grow the budget on purpose; never let a silent cut decide which
+ * section the model is allowed to see.
+ *
  * The cost is bounded and only paid where it is affordable: the primer is used
- * by generate / refactor / agent / diagnose / explain, which already take
+ * by chat / generate / refactor / agent / diagnose / explain, which already take
  * seconds. Inline completion uses the FIM path and never sees it, so ghost-text
  * latency is unchanged.
  */
-const PRIMER_MAX_CHARS = 4800;
+const PRIMER_MAX_CHARS = 7000;
 const INDEX_MAX_FILES = 40;
 const INDEX_MAX_BYTES = 48 * 1024;
 const INDEX_MAX_DEPTH = 4;

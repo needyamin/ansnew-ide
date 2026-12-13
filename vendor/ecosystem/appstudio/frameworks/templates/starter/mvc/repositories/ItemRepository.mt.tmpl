@@ -1,0 +1,34 @@
+// repositories/ItemRepository.mt — {{APP_NAME}}
+// Persistence repository over interface Store (swappable MemoryStore / FileStore).
+
+public interface ItemRepo {
+    fn list_all(self) -> list;
+    fn save_all(self, items: list);
+    fn next_id(self) -> string;
+}
+
+public class StoreItemRepo implements ItemRepo {
+    private let store;
+
+    fn new(backing_store) {
+        self.store = backing_store;
+    }
+
+    public fn list_all(self) -> list {
+        let raw = self.store.get("items", []);
+        if type_of(raw) == "list" {
+            return raw;
+        }
+        return [];
+    }
+
+    public fn save_all(self, items: list) {
+        self.store.set("items", items);
+    }
+
+    public fn next_id(self) -> string {
+        let seq = int(self.store.get("items_seq", 0)) + 1;
+        self.store.set("items_seq", seq);
+        return "item-" + string(seq);
+    }
+}

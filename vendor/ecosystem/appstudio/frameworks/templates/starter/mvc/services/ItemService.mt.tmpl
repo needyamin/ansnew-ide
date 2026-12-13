@@ -1,0 +1,96 @@
+// services/ItemService.mt — {{APP_NAME}}
+// Business logic layer coordinating Repository, L1 Cache, EventBus, and Log.
+
+import "vendor/studio/Errors" as errors;
+import "vendor/studio/EventBus" as bus;
+import "vendor/studio/Log" as logger;
+import "config/AppConfig" as cfg;
+import "models/Item" as item_model;
+
+public class ItemService {
+    private let repo;
+    private let cache;
+
+    fn new(repo, cache_store) {
+        self.repo = repo;
+        self.cache = cache_store;
+    }
+
+    public fn seed_if_empty(self) {
+        let cur = self.repo.list_all();
+        if cur.len() == 0 {
+            let init_list = [
+                item_model.make_item("item-1", "Explore MVC layers", true),
+                item_model.make_item("item-2", "Add a second feature", false),
+            ];
+            self.repo.save_all(init_list);
+            self.cache.invalidate_tag("items");
+        }
+    }
+
+    public fn list_items(self) -> list {
+        return self.cache.remember(
+            "items:all",
+            cfg.CACHE_TTL_MS,
+            ["items"],
+            () => self.repo.list_all()
+        );
+    }
+
+    public fn add_item(self, title: string) -> map {
+        let vr = item_model.validate_item(title);
+        if not errors.is_ok_result(vr) {
+            return vr;
+        }
+        let clean_title = string(vr["value"]["title"]);
+        let items = self.repo.list_all();
+        let entry = item_model.make_item(self.repo.next_id(), clean_title, false);
+        items.push(entry);
+        self.repo.save_all(items);
+        self.cache.invalidate_tag("items");
+        bus.emit("items:changed", {"action": "create", "id": entry["id"]});
+        logger.info("items", "created item", {"id": entry["id"]});
+        return errors.ok_result(entry);
+    }
+
+    public fn toggle_item(self, id: string) -> bool {
+        let items = self.repo.list_all();
+        let found = false;
+        let i = 0;
+        while i < items.len() {
+            if string(items[i]["id"]) == id {
+                items[i]["done"] = not (items[i]["done"] == true);
+                found = true;
+                break;
+            }
+            i += 1;
+        }
+        if not found {
+            return false;
+        }
+        self.repo.save_all(items);
+        self.cache.invalidate_tag("items");
+        bus.emit("items:changed", {"action": "toggle", "id": id});
+        return true;
+    }
+
+    public fn remove_item(self, id: string) -> bool {
+        let items = self.repo.list_all();
+        let next = [];
+        let removed = false;
+        for it in items {
+            if string(it["id"]) == id {
+                removed = true;
+            } else {
+                next.push(it);
+            }
+        }
+        if not removed {
+            return false;
+        }
+        self.repo.save_all(next);
+        self.cache.invalidate_tag("items");
+        bus.emit("items:changed", {"action": "delete", "id": id});
+        return true;
+    }
+}

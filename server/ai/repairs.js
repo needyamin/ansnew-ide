@@ -31,6 +31,19 @@ const AFTER_EXPRESSION_RE = /expected ';' after expression/;
 /** An expression that provably continues on the next line. */
 const CONTINUES_RE = /[-+*/%,&|(<!=?:]$/;
 
+/** "expected ';' after let, found Colon" — annotation written after the value. */
+const LET_AFTER_VALUE_COLON_RE = /expected ';' after let, found colon/i;
+
+/** "expected '=' before the value, found Colon" — annotation on a destructuring. */
+const LET_DESTRUCTURE_COLON_RE = /expected '=' before the value, found colon/i;
+
+/** A type that may be deleted whole: `int`, `list<int>`, `T?`, `int | string`. */
+const TYPE_SHAPE_RE =
+  /^\s*[A-Za-z_][\w.]*(?:\s*<[^<>]*>)?\s*\??(?:\s*\|\s*[A-Za-z_][\w.]*(?:\s*<[^<>]*>)?\s*\??)*\s*$/;
+
+/** `(int, int)` — a tuple type, legal in the same position. */
+const TUPLE_TYPE_RE = /^\s*\(\s*[A-Za-z_][\w.]*\s*(?:,\s*[A-Za-z_][\w.]*\s*)*\)\s*$/;
+
 /**
  * The conversion built-ins the compiler's own E1302 help text names:
  * "use `any` to opt out, or convert explicitly with string(x) / int(x) /
@@ -202,6 +215,127 @@ export function semicolonFixes(source, diagnostics) {
   const out = [...lines];
   for (const [i, v] of edit) out[i] = v;
   return { ok: true, text: out.join('\n'), fixes: [...edit.keys()].map((i) => i + 1) };
+}
+
+/**
+ * Removes a type annotation that the compiler found in the wrong place.
+ *
+ * Measured on v1.7.1: `let x: int = 1;` is legal, but the annotation is only
+ * accepted BEFORE the `=`. A model that has seen too much TypeScript and Rust
+ * writes the annotation after the value instead —
+ *
+ *   let x = 1: int;                  → E1027 "expected ';' after let, found Colon"
+ *   let (a, b): (int, int) = (1, 2); → E1027 "expected '=' before the value, found Colon"
+ *
+ * and in both shapes the diagnostic's column lands exactly on the colon, which
+ * makes the repair positional rather than a guess: delete the colon and the
+ * type that follows it, up to the terminator the message names (`;`/`,` for the
+ * first shape, `=` for the second). The declared type is redundant here —
+ * Spid3r infers it — so dropping it cannot change what the statement means.
+ *
+ * Deliberately conservative. The deleted slice must parse as a type
+ * (`int`, `list<int>`, `T?`, `int | string`, `(int, int)`); anything else — an
+ * expression, a call, a map literal — is left for the model repair. A generic
+ * type containing a comma (`map<string, int>`) is also skipped, because the
+ * scanner treats that comma as the terminator and the slice then fails the
+ * shape test. Coverage is traded for never deleting code.
+ *
+ * Pure: no filesystem, no inference. The caller re-runs `spid3r check` on the
+ * returned text and refuses anything that still fails.
+ *
+ * @param {string} source the candidate file (the one that failed `check`)
+ * @param {object|Array<object>} diagnostics compiler errors from `check --json`
+ * @returns {{ok: true, text: string, fixes: number[]}
+ *          | {ok: false, error: string}}
+ */
+export function letTypeFixes(source, diagnostics) {
+  const src = String(source ?? '');
+  const list = Array.isArray(diagnostics) ? diagnostics : [diagnostics];
+  const lines = src.split('\n');
+  /** 0-based line index → [start, end) ranges to delete. */
+  const deletions = new Map();
+
+  for (const d of list) {
+    if (!d || String(d.code) !== 'E1027' || String(d.phase ?? 'parser') !== 'parser') continue;
+    const message = String(d.message ?? '');
+    const afterValue = LET_AFTER_VALUE_COLON_RE.test(message);
+    const destructure = LET_DESTRUCTURE_COLON_RE.test(message);
+    if (!afterValue && !destructure) continue;
+
+    const line1 = Number(d.line);
+    const col1 = Number(d.col);
+    if (!Number.isFinite(line1) || line1 < 1 || line1 > lines.length) continue;
+    const line = lines[line1 - 1];
+
+    // Trust the reported column when it really is a colon; fall back to the
+    // first one on the line so a shifted diagnostic still gets a chance.
+    let colon = Number.isFinite(col1) && col1 >= 1 && line[col1 - 1] === ':' ? col1 - 1 : line.indexOf(':');
+    if (colon < 0) continue;
+    if (!/\blet\b/.test(line.slice(0, colon))) continue;
+
+    const end = findTerminator(line, colon + 1, afterValue ? [';', ','] : ['=']);
+    if (end < 0) continue;
+    // Do not swallow the separator space: deleting `: (int, int) ` leaves
+    // `let (a, b)= (1, 2);`, which compiles but reads like a typo.
+    let stop = end;
+    while (stop - 1 > colon && /\s/.test(line[stop - 1])) stop -= 1;
+    const annotation = line.slice(colon + 1, stop);
+    if (!/[A-Za-z_]/.test(annotation)) continue;
+    if (!TYPE_SHAPE_RE.test(annotation) && !TUPLE_TYPE_RE.test(annotation)) continue;
+
+    const ranges = deletions.get(line1 - 1) ?? [];
+    ranges.push([colon, stop]);
+    deletions.set(line1 - 1, ranges);
+  }
+
+  if (!deletions.size) return { ok: false, error: 'no misplaced let annotation to remove' };
+
+  const out = [...lines];
+  for (const [i, ranges] of deletions) {
+    let line = out[i];
+    // Right to left, so the earlier offsets on this line stay valid.
+    for (const [start, end] of [...ranges].sort((a, b) => b[0] - a[0])) {
+      line = line.slice(0, start) + line.slice(end);
+    }
+    out[i] = line;
+  }
+  return { ok: true, text: out.join('\n'), fixes: [...deletions.keys()].map((i) => i + 1) };
+}
+
+/**
+ * Index of the first wanted character at bracket depth 0, skipping string
+ * literals. `=>`, `==`, `!=`, `<=` and `>=` are not terminators.
+ */
+function findTerminator(line, from, wanted) {
+  let depth = 0;
+  for (let i = from; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '"' || ch === "'" || ch === '`') {
+      i += 1;
+      while (i < line.length && line[i] !== ch) {
+        if (line[i] === '\\') i += 1;
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      depth = Math.max(0, depth - 1);
+      continue;
+    }
+    if (depth === 0 && wanted.includes(ch)) {
+      if (ch === '=') {
+        const next = line[i + 1];
+        const prev = line[i - 1];
+        if (next === '>' || next === '=' || prev === '=' || prev === '!' || prev === '<' || prev === '>') continue;
+      }
+      return i;
+    }
+  }
+  return -1;
 }
 
 /**

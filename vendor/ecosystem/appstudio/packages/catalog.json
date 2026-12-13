@@ -1,0 +1,65 @@
+{
+  "catalogVersion": "1.4.0",
+  "directory": "toolchains/ (per-user SDK home)",
+  "packages": [
+    {
+      "id": "spid3r-wasm-runtime",
+      "name": "Spid3r WASM Runtime (spid3r.wasm + spid3r.js)",
+      "category": "Core Runtime",
+      "targetDir": "toolchains/wasm-runtime/",
+      "checksumSidecar": "checksums.sha256",
+      "sha256ByVersion": {},
+      "requiredFor": "Web, PWA, Android, iOS"
+    },
+    {
+      "id": "xtool-ios",
+      "name": "xtool 1.24.0 Cross-Platform iOS Builder",
+      "category": "iOS SDK",
+      "targetDir": "toolchains/xtool/1.24.0/",
+      "url": "https://github.com/xtool-org/xtool/releases/download/1.24.0/xtool-x86_64.AppImage",
+      "sha256": "dbfd9d7216f077c84c171b688c4173c37c23ca76bf7fd185d1a9ae8a53dab59f",
+      "sha256ByArch": {
+        "x86_64": "dbfd9d7216f077c84c171b688c4173c37c23ca76bf7fd185d1a9ae8a53dab59f",
+        "aarch64": ""
+      },
+      "requiredFor": "iOS .ipa Building & Codesigning"
+    },
+    {
+      "id": "darwin-ios-sdk",
+      "name": "Darwin iOS Swift SDK (Xcode.xip)",
+      "category": "iOS SDK",
+      "targetDir": "toolchains/installers/",
+      "url": "https://developer.apple.com/download/all/?q=Xcode",
+      "sha256": "",
+      "requiredFor": "iOS arm64 SwiftPM Compilation"
+    },
+    {
+      "id": "openjdk-17",
+      "name": "Microsoft OpenJDK 17",
+      "category": "Android SDK",
+      "packageId": "Microsoft.OpenJDK.17",
+      "requiredFor": "Android Gradle Builds"
+    },
+    {
+      "id": "gradle-build",
+      "name": "Gradle Build Tool",
+      "category": "Android SDK",
+      "packageId": "Gradle.Gradle",
+      "requiredFor": "Android APK Assembly"
+    },
+    {
+      "id": "android-platform-tools",
+      "name": "Android Platform-Tools (ADB)",
+      "category": "Android SDK",
+      "packageId": "Google.PlatformTools",
+      "requiredFor": "Android USB Deployment"
+    },
+    {
+      "id": "usbipd-win",
+      "name": "usbipd-win USB-to-WSL2 Bridge",
+      "category": "iOS USB",
+      "packageId": "dorssel.usbipd-win",
+      "requiredFor": "Windows-to-WSL2 iPhone USB Passthrough"
+    }
+  ]
+}

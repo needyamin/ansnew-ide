@@ -1,0 +1,28 @@
+// components/ItemRow.mt — {{APP_NAME}}
+// Reusable memoized row component (pure presentation only).
+
+import "vendor/studio/Components" as ui;
+
+public fn ItemRow(item: map) -> map {
+    let tid = string(item["id"]);
+    let done = item.has("done") and item["done"] == true;
+    return ui.memo("ItemRow", {"id": tid, "title": item["title"], "done": done}, (props) => {
+        let id_s = string(props["id"]);
+        let title_s = string(props["title"]);
+        let is_done = props["done"] == true;
+        return ui.row([
+            ui.button(
+                if is_done { "Undo" } else { "Done" },
+                "toggle_item",
+                if is_done { "secondary" } else { "outline" },
+                {"arg": id_s}
+            ),
+            ui.text(title_s, if is_done { "tile-title done" } else { "tile-title" }),
+            ui.flex_spacer(),
+            ui.button("Delete", "delete_item", "danger", {"arg": id_s}),
+        ], {
+            "gap": 8,
+            "style": "border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;",
+        });
+    }, tid);
+}
