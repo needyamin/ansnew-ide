@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — ANSNEW IDE (ANSNEW TECH.)</title>
+  <meta name="description" content="Official Privacy Policy for ANSNEW IDE published by ANSNEW TECH. (Microsoft Store ID 9N4QWP2205LJ)." />
+  <style>
+    :root {
+      --bg: #141414;
+      --bg-sidebar: #181818;
+      --bg-surface: #1f1f1f;
+      --bg-elevated: #252526;
+      --fg: #d4d4d4;
+      --fg-strong: #ffffff;
+      --fg-dim: #9d9d9d;
+      --border: #2b2b2b;
+      --border-strong: #3c3c3c;
+      --accent: #0078d4;
+      --accent-soft: rgba(0, 120, 212, 0.16);
+      --green: #89d185;
+      --green-bg: rgba(137, 209, 133, 0.12);
+      --amber: #cca700;
+      --amber-bg: rgba(204, 167, 0, 0.14);
+      --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+      --ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    }
+
+    [data-theme="light"] {
+      --bg: #f8f8f8;
+      --bg-sidebar: #f3f3f3;
+      --bg-surface: #ffffff;
+      --bg-elevated: #eeeeee;
+      --fg: #3b3b3b;
+      --fg-strong: #111111;
+      --fg-dim: #616161;
+      --border: #e2e2e2;
+      --border-strong: #cecece;
+      --accent: #005fb8;
+      --accent-soft: rgba(0, 95, 184, 0.12);
+      --green: #2c7a28;
+      --green-bg: rgba(56, 138, 52, 0.12);
+      --amber: #9e6b00;
+      --amber-bg: rgba(191, 136, 3, 0.12);
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--ui);
+      font-size: 14.5px;
+      line-height: 1.62;
+      overflow-x: hidden;
+    }
+    a { color: #3794ff; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    [data-theme="light"] a { color: #005fb8; }
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    code {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: var(--fg-strong);
+      word-break: break-word;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: var(--bg-sidebar);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .brand__badge {
+      background: var(--accent);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 4px;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .brand__title {
+      font-weight: 650;
+      font-size: 15px;
+      color: var(--fg-strong);
+    }
+    .theme-btn {
+      background: var(--bg-surface);
+      color: var(--fg-strong);
+      border: 1px solid var(--border-strong);
+      border-radius: 5px;
+      padding: 5px 12px;
+      font-size: 12.5px;
+      cursor: pointer;
+    }
+    .theme-btn:hover { border-color: var(--accent); }
+
+    .container {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+    .hero {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 24px 26px;
+      margin-bottom: 20px;
+    }
+    .hero h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      color: var(--fg-strong);
+    }
+    .hero p {
+      margin: 0 0 14px;
+      color: var(--fg);
+    }
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .meta-pill {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 12.5px;
+    }
+    .meta-pill__label {
+      display: block;
+      font-size: 11px;
+      color: var(--fg-dim);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 2px;
+    }
+    .meta-pill__value {
+      color: var(--fg-strong);
+      font-weight: 600;
+      word-break: break-word;
+    }
+
+    .toc {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px 20px;
+      margin-bottom: 20px;
+    }
+    .toc__title {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--fg-dim);
+      margin-bottom: 8px;
+    }
+    .toc__links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 16px;
+      font-size: 13px;
+    }
+
+    section.card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 20px 24px;
+      margin-bottom: 16px;
+    }
+    section.card h2 {
+      margin: 0 0 10px;
+      font-size: 17px;
+      color: var(--fg-strong);
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    section.card p { margin: 8px 0; }
+    section.card ul {
+      margin: 8px 0;
+      padding-left: 20px;
+    }
+    section.card li { margin: 6px 0; }
+
+    .callout {
+      border-left: 3px solid var(--green);
+      background: var(--green-bg);
+      padding: 10px 14px;
+      border-radius: 0 6px 6px 0;
+      margin: 10px 0;
+      font-size: 13.5px;
+    }
+    .callout--warn {
+      border-left-color: var(--amber);
+      background: var(--amber-bg);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 13px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 9px 11px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--bg-elevated);
+      color: var(--fg-strong);
+      font-weight: 600;
+    }
+
+    footer {
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 0 20px 36px;
+      font-size: 12.5px;
+      color: var(--fg-dim);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand__badge">ANSNEW IDE</span>
+      <span class="brand__title">Privacy Policy</span>
+    </div>
+    <button type="button" class="theme-btn" id="themeToggle" aria-label="Toggle Light or Dark theme">
+      Light Theme
+    </button>
+  </header>
+
+  <main class="container">
+    <div class="hero">
+      <h1>Privacy Policy for ANSNEW IDE</h1>
+      <p>
+        ANSNEW TECH. respects your privacy. <strong>ANSNEW IDE</strong> is built as a local-first desktop development
+        environment for the Spid3r Language, AppStudio, and Spid3rWeb. We do not sell personal data, run advertising SDKs,
+        or collect background usage telemetry.
+      </p>
+      <div class="meta-grid">
+        <div class="meta-pill">
+          <span class="meta-pill__label">Application</span>
+          <span class="meta-pill__value">ANSNEW IDE</span>
+        </div>
+        <div class="meta-pill">
+          <span class="meta-pill__label">Publisher</span>
+          <span class="meta-pill__value">ANSNEW TECH.</span>
+        </div>
+        <div class="meta-pill">
+          <span class="meta-pill__label">Microsoft Store ID / Identity</span>
+          <span class="meta-pill__value"><code>9N4QWP2205LJ</code> · <code>ANSNEWTECH.ANSNEWIDE</code></span>
+        </div>
+        <div class="meta-pill">
+          <span class="meta-pill__label">Effective Date</span>
+          <span class="meta-pill__value">December 14, 2026</span>
+        </div>
+      </div>
+    </div>
+
+    <nav class="toc" aria-label="Privacy Policy Sections">
+      <div class="toc__title">Contents</div>
+      <div class="toc__links">
+        <a href="#no-telemetry">1. Data We Do Not Collect</a>
+        <a href="#local-data">2. Local Storage &amp; Workspace Data</a>
+        <a href="#ai-features">3. Local AI &amp; Custom API Providers</a>
+        <a href="#network">4. Network Connections &amp; Updates</a>
+        <a href="#permissions">5. System Capabilities</a>
+        <a href="#control">6. Data Retention &amp; Deletion</a>
+        <a href="#children">7. Children's Privacy</a>
+        <a href="#contact">8. Contact &amp; Updates</a>
+      </div>
+    </nav>
+
+    <section class="card" id="no-telemetry">
+      <h2>1. Data We Do Not Collect</h2>
+      <div class="callout">
+        <strong>Zero Telemetry Architecture:</strong> ANSNEW IDE includes no analytics trackers, ad networks, fingerprinting scripts, or remote crash-dump uploaders.
+      </div>
+      <ul>
+        <li>We do <strong>not</strong> collect your name, email address, location, device identifiers, advertising ID, or IP logs.</li>
+        <li>We do <strong>not</strong> upload your source code, project files, terminal commands, Git repositories, or search history to ANSNEW TECH. servers.</li>
+        <li>We do <strong>not</strong> sell, rent, or share personal information with data brokers or third parties.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="local-data">
+      <h2>2. Local Storage &amp; Workspace Data</h2>
+      <p>
+        All IDE operational data remains on your device under your operating system user profile:
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Data Category</th>
+            <th>Where It Is Stored</th>
+            <th>Purpose</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Workspaces, Projects &amp; SDKs</strong></td>
+            <td>User-chosen project folders and <code>%LOCALAPPDATA%\ANSNEWIDE\</code> (or configured IDE storage directory)</td>
+            <td>Editing source files, compiling Spid3r / AppStudio / Spid3rWeb builds, storing toolchain binaries, and caching verified local AI models.</td>
+          </tr>
+          <tr>
+            <td><strong>UI Preferences &amp; Session State</strong></td>
+            <td>Browser / WebView <code>localStorage</code> on local loopback (<code>127.0.0.1</code>)</td>
+            <td>Remembering editor theme (Dark/Light), font size, open tabs, recent folders, panel layout, and local AI chat conversations.</td>
+          </tr>
+          <tr>
+            <td><strong>Custom Provider Configuration</strong></td>
+            <td>Local AI configuration file (<code>ai-config.json</code> inside local user data)</td>
+            <td>Storing user-supplied API base URLs, model identifiers, and optional API keys locally so configured endpoints persist across restarts.</td>
+          </tr>
+          <tr>
+            <td><strong>Diagnostic Logs</strong></td>
+            <td>Local <code>%LOCALAPPDATA%\ANSNEWIDE\bridge.log</code></td>
+            <td>Recording local bridge startup/runtime errors strictly on disk for troubleshooting. Never transmitted automatically.</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card" id="ai-features">
+      <h2>3. Local AI &amp; Optional Custom API Providers</h2>
+      <ul>
+        <li>
+          <strong>Offline Local AI Models:</strong> When you select a local model managed by ANSNEW IDE, prompts, file context, and Magic Fix code repairs run offline on your machine via the local <code>llama-server</code> loopback process (<code>127.0.0.1</code>). Nothing leaves your computer.
+        </li>
+        <li>
+          <strong>User-Configured Custom API Providers:</strong> ANSNEW IDE allows you to connect your own OpenAI-compatible HTTP endpoint (such as OpenAI, Anthropic-compatible gateways, Ollama, LM Studio, vLLM, or self-hosted servers).
+          <div class="callout callout--warn">
+            When an external Custom API Provider is enabled and active, the prompts, selected code blocks, or diagnostics you submit in AI Chat or Magic Fix are sent directly from your machine to the endpoint URL you configured, governed by that third-party provider's privacy policy and terms.
+          </div>
+        </li>
+      </ul>
+    </section>
+
+    <section class="card" id="network">
+      <h2>4. Network Connections &amp; Package Downloads</h2>
+      <ul>
+        <li><strong>Loopback Communication:</strong> The desktop launcher opens a local WebSocket/HTTP bridge bound strictly to loopback (<code>127.0.0.1</code>) with <code>Host</code> and <code>Origin</code> checks enabled so external websites cannot access your local files.</li>
+        <li><strong>User-Initiated Downloads:</strong> Network requests outside loopback occur only when you explicitly download a local AI model, SDK update, or the Spid3r language toolchain (verified with SHA-256 checksums before installation), or when you actively query a Custom API Provider you added.</li>
+        <li><strong>Microsoft Store Platform:</strong> If you install ANSNEW IDE through the Microsoft Store, Microsoft may process installation entitlement, licensing, or anonymized OS crash statistics in accordance with the <a href="https://privacy.microsoft.com/privacystatement" target="_blank" rel="noopener noreferrer">Microsoft Privacy Statement</a>.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="permissions">
+      <h2>5. Windows System Capabilities</h2>
+      <p>
+        ANSNEW IDE declares desktop execution capability (<code>runFullTrust</code>) in its Windows AppX/MSIX manifest solely so the IDE can:
+      </p>
+      <ul>
+        <li>Read, edit, build, and save source code folders that you open in the workspace.</li>
+        <li>Spawn local development tools (local Node.js bridge, Spid3r compiler/LSP/DAP, and integrated PTY shell terminals).</li>
+        <li>Expose a local preview server on <code>127.0.0.1</code> for live web/app previews inside your browser or IDE tab.</li>
+      </ul>
+    </section>
+
+    <section class="card" id="control">
+      <h2>6. Data Retention &amp; Deletion</h2>
+      <p>Because ANSNEW TECH. collects no remote copy of your data, you have full local control at all times:</p>
+      <ul>
+        <li>Inside the IDE, open <strong>Storage, AI Models &amp; SDK Hub</strong> to selectively clear SDK caches, AI models, or use <strong>Purge All IDE Data</strong>.</li>
+        <li>Delete <code>%LOCALAPPDATA%\ANSNEWIDE\</code> to remove all locally stored IDE state, configs, and logs.</li>
+        <li>Clear site storage for the local app or uninstall <strong>ANSNEW IDE</strong> via Windows Settings / Apps &amp; Features (or the NSIS Uninstaller).</li>
+      </ul>
+    </section>
+
+    <section class="card" id="children">
+      <h2>7. Children's Privacy</h2>
+      <p>
+        ANSNEW IDE is a general-purpose software development tool and does not knowingly collect personal information from children under 13 (or the applicable age of digital consent in your jurisdiction).
+      </p>
+    </section>
+
+    <section class="card" id="contact">
+      <h2>8. Policy Updates &amp; Contact</h2>
+      <p>
+        If ANSNEW IDE introduces features in the future that handle data differently, we will update this Privacy Policy and its Effective Date prior to release.
+      </p>
+      <ul>
+        <li><strong>Publisher:</strong> ANSNEW TECH. (Package Identity: <code>ANSNEWTECH.ANSNEWIDE</code>, PFN: <code>ANSNEWTECH.ANSNEWIDE_7gnedkmjvvvj0</code>)</li>
+        <li><strong>Project &amp; Support Repository:</strong> <a href="https://github.com/needyamin/ansnew-ide" target="_blank" rel="noopener noreferrer">https://github.com/needyamin/ansnew-ide</a></li>
+        <li><strong>Privacy Questions or Issues:</strong> <a href="https://github.com/needyamin/ansnew-ide/issues" target="_blank" rel="noopener noreferrer">https://github.com/needyamin/ansnew-ide/issues</a></li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <span>&copy; 2026 ANSNEW TECH. All rights reserved.</span>
+    <span><a href="./developer.html">Developer Handbook</a></span>
+  </footer>
+
+  <script>
+    (function () {
+      const root = document.documentElement;
+      const btn = document.getElementById('themeToggle');
+      function syncLabel() {
+        btn.textContent = root.getAttribute('data-theme') === 'light' ? 'Dark Theme' : 'Light Theme';
+      }
+      btn.addEventListener('click', function () {
+        const next = root.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        root.setAttribute('data-theme', next);
+        syncLabel();
+      });
+      syncLabel();
+    })();
+  </script>
+</body>
+</html>
