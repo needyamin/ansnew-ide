@@ -12,6 +12,7 @@ import {
   buildFimChatMessages,
   buildGenerateMessages,
   buildRepairMessages,
+  chatContextBlock,
   chatSystemPreamble,
   cleanCompletion,
   codeSystemPreamble,
@@ -216,5 +217,20 @@ export function runPromptTests() {
     includes(fim[1].content, '<SUFFIX>');
 
     eq(cleanCompletion('```matrix\nui.page([])\n```', null), 'ui.page([])');
+  });
+
+  test('chatSystemPreamble lists runnable spid3r commands and forbids inventing CLI commands', () => {
+    const sys = chatSystemPreamble();
+    includes(sys, '`spid3r check <file>`');
+    includes(sys, 'never invent one');
+    includes(sys, 'WORKSPACE SUMMARY');
+  });
+
+  test('chatContextBlock places workspace summary before active file/project context', () => {
+    const ctx = chatContextBlock({
+      workspace: 'WORKSPACE SUMMARY (x): 3 files in 1 folder.',
+    });
+    includes(ctx, 'CONTEXT');
+    includes(ctx, 'WORKSPACE SUMMARY');
   });
 }

@@ -3904,9 +3904,11 @@ function PermissionCard({
       ? 'CREATE FILE'
       : action.kind === 'edit_file'
         ? 'UPDATE FILE'
-        : 'RUN SPID3R';
+        : cmdInvalid
+          ? 'UNSUPPORTED COMMAND'
+          : 'RUN SPID3R';
   const badgeMod =
-    action.kind === 'write_file' ? 'write' : action.kind === 'edit_file' ? 'edit' : 'run';
+    action.kind === 'write_file' ? 'write' : action.kind === 'edit_file' ? 'edit' : cmdInvalid ? 'blocked' : 'run';
 
   const diffLines = item.proposal?.diff ? parseDiff(item.proposal.diff) : [];
 
@@ -3975,7 +3977,15 @@ function PermissionCard({
       )}
 
       <div className="perm-card__foot">
-        {item.status === 'pending' && (
+        {item.status === 'pending' && cmdInvalid && (
+          <>
+            <button className="mini" onClick={onDeny} data-testid="ai-permission-dismiss">
+              Dismiss
+            </button>
+            <span className="diff__note">Not a command the IDE can run — nothing was executed.</span>
+          </>
+        )}
+        {item.status === 'pending' && !cmdInvalid && (
           <>
             <button
               className="mini mini--primary"
@@ -3984,9 +3994,7 @@ function PermissionCard({
               title={
                 parseBlocked
                   ? 'Fix syntax check errors before allowing'
-                  : cmdInvalid
-                    ? 'Only valid workspace spid3r commands can be run'
-                    : 'Allow this action'
+                  : 'Allow this action'
               }
             >
               Allow

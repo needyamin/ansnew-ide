@@ -7,6 +7,7 @@
  */
 import { test, testAsync, ok, eq, includes, notIncludes } from './harness.mjs';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import {
   LANGUAGE_CONTRACT,
@@ -19,7 +20,7 @@ import {
   moduleShape,
   resolveModulePath,
 } from '../../server/ai/language.js';
-import { ecosystemPrimer, languagePrimer, moduleContext, projectContext, resetGroundingCache } from '../../server/ai/grounding.js';
+import { ecosystemPrimer, languagePrimer, moduleContext, projectContext, resetGroundingCache, workspaceSummary } from '../../server/ai/grounding.js';
 
 export async function runLanguageTests() {
   console.log('\nlanguage contract');
@@ -243,5 +244,28 @@ export async function runLanguageTests() {
     });
     includes(webOnly, 'SPID3RWEB v2.0');
     ok(!webOnly.includes('APPSTUDIO v1.5.0'), 'AppStudio should not bloat a Spid3rWeb-only compact request');
+  });
+
+  await testAsync('workspaceSummary counts real non-hidden files and folders excluding node_modules', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'spid3r-ws-summary-'));
+    try {
+      fs.writeFileSync(path.join(dir, 'a.matrix'), 'fn main() {}\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'b.mt'), 'fn helper() {}\n', 'utf8');
+      fs.mkdirSync(path.join(dir, 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'sub', 'c.matrix'), 'fn sub() {}\n', 'utf8');
+      fs.writeFileSync(path.join(dir, 'sub', 'readme.md'), '# hi\n', 'utf8');
+      fs.mkdirSync(path.join(dir, '.hidden'), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.hidden', 'x.matrix'), 'fn x() {}\n', 'utf8');
+      fs.mkdirSync(path.join(dir, 'node_modules', 'pkg'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'node_modules', 'pkg', 'index.js'), 'export {};\n', 'utf8');
+
+      resetGroundingCache();
+      const summary = await workspaceSummary(dir);
+      includes(summary, '4 files in 1 folder');
+      includes(summary, 'By type: 2 .matrix, 1 .md, 1 .mt');
+      notIncludes(summary, '.js');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 }

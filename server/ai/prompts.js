@@ -70,6 +70,8 @@ export function chatSystemPreamble(ecosystem = '') {
     'To use code from another file, import it: `import { name } from "file";` — and that file must declare it `public fn name(...)`. A private `fn` cannot be imported.',
     'Do not invent module names or standard-library functions; if you cannot see the declaration, say so.',
     'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.matrix`).',
+    'The commands the IDE can run from chat are exactly: `spid3r run <file>`, `spid3r check <file>`, `spid3r build <file> --release`, `spid3r compile <file>`, `spid3r disasm <file>`, `spid3r fmt <file>`, `spid3r bundle <file> --target=wasm`, `spid3r test`, and `spid3r --version`. There is no spid3r command for counting, listing, searching, or deleting files — never invent one.',
+    'Questions about the workspace itself (how many files, which files or folders exist) are answered in prose from WORKSPACE SUMMARY and PROJECT FILES in the context, without proposing any command.',
     'When you do write code, use real Spid3r syntax; console output is println(value);',
     'String literals use double quotes, open and close on the SAME line — `"Hello, world!"` (or raw `r#"..."#` without interpolation) is valid; `\'Hello\'` (single quotes) and unclosed multi-line quotes are lexer errors.',
     'A runnable Spid3r program is `fn main() { … return 0; }`; a top-level statement on its own is not a program.',
@@ -112,8 +114,9 @@ function clipMiddle(text, head, tail) {
  * Budgets are deliberately small: on this CPU every 1K prompt tokens costs
  * ~1–3 s before the first token, and chat is meant to feel interactive.
  */
-export function chatContextBlock({ path, text, selection, project, modules } = {}) {
+export function chatContextBlock({ workspace, path, text, selection, project, modules } = {}) {
   const parts = [];
+  if (workspace) parts.push(workspace);
   if (project) parts.push(`PROJECT FILES (real, on disk):\n${project}`);
   // What the open file imports, and whether those symbols are actually
   // exported. Without this a question like "why can't main call add?" was

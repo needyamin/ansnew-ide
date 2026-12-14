@@ -92,11 +92,15 @@ const PRIMER_MAX_CHARS = 7000;
 const INDEX_MAX_FILES = 40;
 const INDEX_MAX_BYTES = 48 * 1024;
 const INDEX_MAX_DEPTH = 4;
+const SUMMARY_MAX_ENTRIES = 20000;
+const SUMMARY_MAX_DEPTH = 12;
+const SUMMARY_SKIP = new Set(['node_modules', '.git']);
 /** How much of an imported module's shape is shown. */
 const MODULE_BUDGET_CHARS = 1200;
 
 let primerCache = null;
 let indexCache = { root: null, at: 0, value: null };
+let summaryCache = { root: null, at: 0, value: '' };
 const INDEX_TTL_MS = 10_000;
 
 /** Reads a JSON file, returning null instead of throwing. */
@@ -264,6 +268,77 @@ export async function projectContext(root, { budget = 900 } = {}) {
 }
 
 /**
+ * Counts real files and folders in the workspace so chat can answer structural
+ * questions accurately without guessing or inventing CLI commands.
+ */
+export async function workspaceSummary(root, { fresh = false } = {}) {
+  if (!root) return '';
+  const now = Date.now();
+  if (!fresh && summaryCache.root === root && now - summaryCache.at < INDEX_TTL_MS && summaryCache.value) {
+    return summaryCache.value;
+  }
+
+  let files = 0;
+  let folders = 0;
+  let seen = 0;
+  let truncated = false;
+  const byExt = new Map();
+
+  async function walk(dir, depth) {
+    if (truncated || depth > SUMMARY_MAX_DEPTH) {
+      if (depth > SUMMARY_MAX_DEPTH) truncated = true;
+      return;
+    }
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      if (seen >= SUMMARY_MAX_ENTRIES) {
+        truncated = true;
+        return;
+      }
+      seen += 1;
+      const name = entry.name;
+      if (name.startsWith('.') || SUMMARY_SKIP.has(name)) continue;
+
+      if (entry.isDirectory()) {
+        folders += 1;
+        await walk(path.join(dir, name), depth + 1);
+      } else if (entry.isFile()) {
+        files += 1;
+        const ext = path.extname(name).toLowerCase() || '(no extension)';
+        byExt.set(ext, (byExt.get(ext) ?? 0) + 1);
+      }
+    }
+  }
+
+  await walk(root, 0);
+
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const sorted = [...byExt.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  const top = sorted.slice(0, 8);
+  const topCount = top.reduce((sum, [, c]) => sum + c, 0);
+  const parts = top.map(([ext, c]) => `${c} ${ext}`);
+  if (files > topCount) {
+    parts.push(`${files - topCount} other`);
+  }
+  const typeText = parts.join(', ');
+
+  const value =
+    `WORKSPACE SUMMARY (counted on disk just now; hidden entries, .git and node_modules excluded): ` +
+    `${truncated ? 'at least ' : ''}${plural(files, 'file')} in ${truncated ? 'at least ' : ''}${plural(folders, 'folder')}` +
+    `${truncated ? ' (the count stopped at its size limit)' : ''}.` +
+    `${files ? ` By type: ${typeText}.` : ''}`;
+
+  summaryCache = { root, at: now, value };
+  return value;
+}
+
+/**
  * The index a module lookup should use, plus the source of the file asking.
  *
  * The index is cached for ten seconds, which is right for cost and wrong for
@@ -406,5 +481,6 @@ export async function ecosystemPrimer(
 export function resetGroundingCache() {
   primerCache = null;
   indexCache = { root: null, at: 0, value: null };
+  summaryCache = { root: null, at: 0, value: '' };
   resetEcosystemSignalsCache();
 }

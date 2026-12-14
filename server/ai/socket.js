@@ -101,6 +101,7 @@ import {
   moduleSources,
   projectContext,
   projectIndex,
+  workspaceSummary,
 } from './grounding.js';
 import { detectEcosystemSignals } from './ecosystem-knowledge.js';
 
@@ -1051,8 +1052,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           // first and byte-stable so llama-server's prefix cache still hits on
           // the part that never changes; the context follows it.
           const project = msg.project ? await projectContext(workspaceRoot, { budget: 600 }) : '';
+          const workspace = await workspaceSummary(workspaceRoot).catch(() => '');
           const modules = typeof msg.path === 'string' ? await moduleContext(workspaceRoot, msg.path) : '';
           const context = chatContextBlock({
+            workspace,
             path: typeof msg.path === 'string' ? msg.path : undefined,
             text: typeof msg.text === 'string' ? msg.text : undefined,
             selection: typeof msg.selection === 'string' ? msg.selection : undefined,

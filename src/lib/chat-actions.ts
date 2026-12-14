@@ -13,6 +13,8 @@ export type Spid3rExecAction =
   | 'test'
   | 'version';
 
+export const RUNNABLE_SPID3R_COMMANDS = 'run, check, build, compile, disasm, fmt, bundle --target=wasm, test, --version';
+
 export type ParsedSpid3rCommand =
   | {
       valid: true;
@@ -217,7 +219,11 @@ export function parseSpid3rCommand(raw: string): ParsedSpid3rCommand {
     };
   }
 
-  return { valid: false, displayCommand, reason: `Unsupported spid3r subcommand: ${sub}` };
+  return {
+    valid: false,
+    displayCommand,
+    reason: `Unsupported spid3r subcommand: ${sub}. The IDE can run: ${RUNNABLE_SPID3R_COMMANDS}.`,
+  };
 }
 
 function findNamedMatrixFile(text: string): string | null {

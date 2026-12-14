@@ -3888,6 +3888,11 @@ button.debug-row:hover,
   border-color: var(--warning);
   background: var(--warning-bg);
 }
+.perm-card__badge--blocked {
+  color: var(--error);
+  border-color: var(--error);
+  background: var(--error-bg);
+}
 .perm-card__summary {
   color: var(--fg-primary);
   font-family: var(--font-mono);
