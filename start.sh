@@ -84,10 +84,118 @@ open_browser() {
   if [[ "${SPID3R_NO_BROWSER:-}" == "1" ]]; then
     return 0
   fi
+  local profile_dir="${SCRIPT_DIR}/.spid3r-data/browser-profile"
+  mkdir -p "$profile_dir"
+
   if [[ "$(uname -s)" == "Darwin" ]]; then
+    local w="1920" h="1080" bounds=""
+    if command -v osascript >/dev/null 2>&1; then
+      bounds="$(osascript -e 'tell application "Finder" to get bounds of window of desktop' 2>/dev/null || true)"
+      if [[ "$bounds" =~ ^[0-9]+,[[:space:]]*[0-9]+,[[:space:]]*([0-9]+),[[:space:]]*([0-9]+)$ ]]; then
+        w="${BASH_REMATCH[1]}"
+        h="${BASH_REMATCH[2]}"
+      fi
+    fi
+    if [[ "$w" -lt 1024 ]]; then w=1920; fi
+    if [[ "$h" -lt 700 ]]; then h=1080; fi
+    local dims="${w},${h}"
+    local candidates=(
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome|Google Chrome"
+      "$HOME/Applications/Google Chrome.app/Contents/MacOS/Google Chrome|Google Chrome"
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge|Microsoft Edge"
+      "$HOME/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge|Microsoft Edge"
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser|Brave Browser"
+      "$HOME/Applications/Brave Browser.app/Contents/MacOS/Brave Browser|Brave Browser"
+      "/Applications/Chromium.app/Contents/MacOS/Chromium|Chromium"
+      "$HOME/Applications/Chromium.app/Contents/MacOS/Chromium|Chromium"
+    )
+    local entry bin app_name
+    for entry in "${candidates[@]}"; do
+      bin="${entry%%|*}"
+      app_name="${entry##*|}"
+      if [[ -x "$bin" ]]; then
+        "$bin" \
+          --user-data-dir="$profile_dir" \
+          --app="$APP_URL" \
+          --new-window \
+          --start-maximized \
+          --window-position=0,0 \
+          --window-size="$dims" \
+          --no-first-run \
+          --no-default-browser-check \
+          --disable-background-mode >/dev/null 2>&1 &
+        if command -v osascript >/dev/null 2>&1; then
+          (
+            sleep 1.4
+            osascript -e "tell application \"${app_name}\" to set bounds of front window to {0, 25, ${w}, ${h}}" >/dev/null 2>&1 || true
+          ) &
+        fi
+        return 0
+      fi
+    done
     open "$APP_URL" >/dev/null 2>&1 || true
-  elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$APP_URL" >/dev/null 2>&1 || true
+  else
+    local w="1920" h="1080" res=""
+    if command -v xrandr >/dev/null 2>&1; then
+      res="$(xrandr --current 2>/dev/null | sed -n 's/.* \([0-9][0-9]*\)x\([0-9][0-9]*\)[+0-9]*\*.*/\1,\2/p' | head -n1 || true)"
+    fi
+    if [[ -z "$res" ]] && command -v xdpyinfo >/dev/null 2>&1; then
+      res="$(xdpyinfo 2>/dev/null | sed -n 's/^[[:space:]]*dimensions:[[:space:]]*\([0-9][0-9]*\)x\([0-9][0-9]*\) pixels.*/\1,\2/p' | head -n1 || true)"
+    fi
+    if [[ "$res" =~ ^([0-9]+),([0-9]+)$ ]]; then
+      w="${BASH_REMATCH[1]}"
+      h="${BASH_REMATCH[2]}"
+    fi
+    if [[ "$w" -lt 1024 ]]; then w=1920; fi
+    if [[ "$h" -lt 700 ]]; then h=1080; fi
+    local dims="${w},${h}"
+    local cmd bin
+    for cmd in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge microsoft-edge-stable brave-browser; do
+      if command -v "$cmd" >/dev/null 2>&1; then
+        bin="$(command -v "$cmd")"
+        "$bin" \
+          --user-data-dir="$profile_dir" \
+          --app="$APP_URL" \
+          --new-window \
+          --start-maximized \
+          --window-position=0,0 \
+          --window-size="$dims" \
+          --no-first-run \
+          --no-default-browser-check \
+          --disable-background-mode \
+          --class=ansnew-ide >/dev/null 2>&1 &
+        local bpid=$!
+        (
+          local i
+          for i in $(seq 1 25); do
+            if command -v wmctrl >/dev/null 2>&1; then
+              if wmctrl -l 2>/dev/null | grep -qi "ANSNEW IDE"; then
+                wmctrl -r "ANSNEW IDE" -b add,maximized_vert,maximized_horz >/dev/null 2>&1 || true
+                break
+              fi
+            elif command -v xdotool >/dev/null 2>&1; then
+              local wid=""
+              wid="$(xdotool search --onlyvisible --pid "$bpid" 2>/dev/null | head -n1 || true)"
+              if [[ -z "$wid" ]]; then
+                wid="$(xdotool search --onlyvisible --name "ANSNEW IDE" 2>/dev/null | head -n1 || true)"
+              fi
+              if [[ -n "$wid" ]]; then
+                xdotool windowactivate "$wid" >/dev/null 2>&1 || true
+                xdotool key --window "$wid" Alt+F10 >/dev/null 2>&1 || true
+                break
+              fi
+            else
+              break
+            fi
+            sleep 0.25
+          done
+        ) &
+        return 0
+      fi
+    done
+    if command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "$APP_URL" >/dev/null 2>&1 || true
+    fi
   fi
 }
 

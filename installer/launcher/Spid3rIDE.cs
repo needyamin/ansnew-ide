@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -15,12 +16,39 @@ namespace Spid3rIDE
     internal static class NativeMethods
     {
         public const int ATTACH_PARENT_PROCESS = -1;
+        public const int SW_MAXIMIZE = 3;
+
+        public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool AttachConsole(int dwProcessId);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool FreeConsole();
+
+        [DllImport("user32.dll")]
+        public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
+        public static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
     }
 
     internal static class Program
@@ -94,7 +122,7 @@ namespace Spid3rIDE
                     string existingUrl = "http://127.0.0.1:" + existingPort;
                     if (ProbeBridge(existingUrl))
                     {
-                        OpenIdeWindow(existingUrl);
+                        OpenIdeWindow(existingUrl, true);
                         return 0;
                     }
                 }
@@ -123,7 +151,7 @@ namespace Spid3rIDE
                 }
 
                 SetupTrayIcon();
-                OpenIdeWindow(_appUrl);
+                OpenIdeWindow(_appUrl, false);
 
                 Application.ApplicationExit += OnApplicationExit;
                 Application.Run();
@@ -445,6 +473,29 @@ namespace Spid3rIDE
 
         private static void OpenIdeWindow(string url)
         {
+            OpenIdeWindow(url, false);
+        }
+
+        private static void OpenIdeWindow(string url, bool waitForMaximize)
+        {
+            string browserProfileDir = string.IsNullOrEmpty(_dataRoot)
+                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ANSNEWIDE", "browser-profile")
+                : Path.Combine(_dataRoot, "browser-profile");
+            try
+            {
+                Directory.CreateDirectory(browserProfileDir);
+            }
+            catch
+            {
+            }
+
+            HashSet<IntPtr> existingWindows = SnapshotVisibleWindows();
+            Rectangle workArea = Screen.PrimaryScreen != null
+                ? Screen.PrimaryScreen.WorkingArea
+                : new Rectangle(0, 0, 1920, 1080);
+            int winW = Math.Max(1024, workArea.Width);
+            int winH = Math.Max(700, workArea.Height);
+
             string[] candidates = new string[]
             {
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86), @"Microsoft\Edge\Application\msedge.exe"),
@@ -463,9 +514,20 @@ namespace Spid3rIDE
                     {
                         ProcessStartInfo psi = new ProcessStartInfo();
                         psi.FileName = exe;
-                        psi.Arguments = "--app=" + url + " --new-window --start-maximized";
-                        psi.UseShellExecute = true;
-                        Process.Start(psi);
+                        psi.Arguments =
+                            "--user-data-dir=\"" + browserProfileDir + "\"" +
+                            " --app=" + url +
+                            " --new-window" +
+                            " --start-maximized" +
+                            " --window-position=" + workArea.Left + "," + workArea.Top +
+                            " --window-size=" + winW + "," + winH +
+                            " --no-first-run" +
+                            " --no-default-browser-check" +
+                            " --disable-background-mode";
+                        psi.UseShellExecute = false;
+                        psi.WindowStyle = ProcessWindowStyle.Maximized;
+                        Process launched = Process.Start(psi);
+                        StartMaximizeWatcher(launched, existingWindows, url, waitForMaximize);
                         return;
                     }
                     catch
@@ -479,11 +541,161 @@ namespace Spid3rIDE
                 ProcessStartInfo fallback = new ProcessStartInfo();
                 fallback.FileName = url;
                 fallback.UseShellExecute = true;
-                Process.Start(fallback);
+                fallback.WindowStyle = ProcessWindowStyle.Maximized;
+                Process launchedFallback = Process.Start(fallback);
+                StartMaximizeWatcher(launchedFallback, existingWindows, url, waitForMaximize);
             }
             catch
             {
             }
+        }
+
+        private static HashSet<IntPtr> SnapshotVisibleWindows()
+        {
+            HashSet<IntPtr> handles = new HashSet<IntPtr>();
+            try
+            {
+                NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+                {
+                    if (NativeMethods.IsWindowVisible(hWnd))
+                    {
+                        handles.Add(hWnd);
+                    }
+                    return true;
+                }, IntPtr.Zero);
+            }
+            catch
+            {
+            }
+            return handles;
+        }
+
+        private static void StartMaximizeWatcher(Process launched, HashSet<IntPtr> existingWindows, string url, bool waitForMaximize)
+        {
+            int launchedPid = -1;
+            try
+            {
+                if (launched != null) launchedPid = launched.Id;
+            }
+            catch
+            {
+            }
+
+            string hostPortToken = "";
+            try
+            {
+                Uri parsed;
+                if (Uri.TryCreate(url, UriKind.Absolute, out parsed))
+                {
+                    hostPortToken = parsed.Authority;
+                }
+            }
+            catch
+            {
+            }
+
+            Thread watcher = new Thread(delegate()
+            {
+                try
+                {
+                    Stopwatch sw = Stopwatch.StartNew();
+                    IntPtr target = IntPtr.Zero;
+                    int stableZoomChecks = 0;
+
+                    while (sw.ElapsedMilliseconds < 8000)
+                    {
+                        target = FindCandidateWindow(launchedPid, existingWindows, hostPortToken);
+                        if (target != IntPtr.Zero)
+                        {
+                            if (!NativeMethods.IsZoomed(target))
+                            {
+                                NativeMethods.ShowWindow(target, NativeMethods.SW_MAXIMIZE);
+                                NativeMethods.SetForegroundWindow(target);
+                                stableZoomChecks = 0;
+                            }
+                            else
+                            {
+                                stableZoomChecks++;
+                                if (stableZoomChecks >= 4)
+                                {
+                                    break;
+                                }
+                            }
+                        }
+                        Thread.Sleep(120);
+                    }
+                }
+                catch
+                {
+                }
+            });
+            watcher.IsBackground = !waitForMaximize;
+            watcher.Start();
+            if (waitForMaximize)
+            {
+                try
+                {
+                    watcher.Join(4500);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        private static IntPtr FindCandidateWindow(int launchedPid, HashSet<IntPtr> existingWindows, string hostPortToken)
+        {
+            IntPtr priorityMatch = IntPtr.Zero;
+            IntPtr titleMatch = IntPtr.Zero;
+
+            NativeMethods.EnumWindows(delegate(IntPtr hWnd, IntPtr lParam)
+            {
+                if (!NativeMethods.IsWindowVisible(hWnd)) return true;
+
+                StringBuilder titleSb = new StringBuilder(256);
+                NativeMethods.GetWindowText(hWnd, titleSb, titleSb.Capacity);
+                string title = titleSb.ToString();
+
+                bool isNewWindow = existingWindows == null || !existingWindows.Contains(hWnd);
+
+                if (isNewWindow)
+                {
+                    if (launchedPid > 0)
+                    {
+                        uint pid;
+                        NativeMethods.GetWindowThreadProcessId(hWnd, out pid);
+                        if (pid == (uint)launchedPid && !string.IsNullOrEmpty(title))
+                        {
+                            priorityMatch = hWnd;
+                            return false;
+                        }
+                    }
+
+                    StringBuilder classSb = new StringBuilder(128);
+                    NativeMethods.GetClassName(hWnd, classSb, classSb.Capacity);
+                    string cls = classSb.ToString();
+                    if (string.Equals(cls, "Chrome_WidgetWin_1", StringComparison.Ordinal) && !string.IsNullOrEmpty(title))
+                    {
+                        if (title.IndexOf("ANSNEW IDE", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            (!string.IsNullOrEmpty(hostPortToken) && title.IndexOf(hostPortToken, StringComparison.OrdinalIgnoreCase) >= 0))
+                        {
+                            priorityMatch = hWnd;
+                            return false;
+                        }
+                    }
+                }
+
+                if (titleMatch == IntPtr.Zero &&
+                    !string.IsNullOrEmpty(title) &&
+                    title.IndexOf("ANSNEW IDE", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    titleMatch = hWnd;
+                }
+
+                return true;
+            }, IntPtr.Zero);
+
+            return priorityMatch != IntPtr.Zero ? priorityMatch : titleMatch;
         }
 
         private static void SetupTrayIcon()
