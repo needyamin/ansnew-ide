@@ -1,0 +1,22 @@
+{
+  "name": "FMSP",
+  "bundleID": "sh.appstudio.fmsp",
+  "version": "1.0.1",
+  "entry": "main.mt",
+  "architecture": "mvc",
+  "icon": "assets/icon.png",
+  "theme": {
+    "mode": "light",
+    "primary": "#007AFF"
+  },
+  "android": {
+    "minSdk": 24,
+    "targetSdk": 34,
+    "versionCode": 1,
+    "cleartext": false
+  },
+  "ios": {
+    "deploymentTarget": "17",
+    "allowsArbitraryLoads": false
+  }
+}

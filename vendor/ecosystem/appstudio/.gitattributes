@@ -1,0 +1,19 @@
+# ---------------------------------------------------------------------------
+# Spid3r source files (.mt)
+#
+# Linguist (the library GitHub uses for language stats + highlighting) maps
+# .mt to Mathematica by default. That is wrong for this repository, so the
+# mapping is overridden here.
+#
+# Note: GitHub only honours language names already registered in Linguist's
+# languages.yml. "Spid3r" is not registered yet, so GitHub does NOT display
+# "Spid3r" for these files -- .mt simply stops being counted as Mathematica and
+# drops out of the language bar. That is the honest option: no false label. It
+# becomes a real label the day Spid3r lands in languages.yml -- see
+# spid3r-grammar/ for the grammar and the submission requirements.
+#
+# Swap the active line for the commented alternative to get working syntax
+# highlighting on github.com today (the label will read "JavaScript").
+# ---------------------------------------------------------------------------
+*.mt linguist-language=Spid3r
+# *.mt linguist-language=JavaScript

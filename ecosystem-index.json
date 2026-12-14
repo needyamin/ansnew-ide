@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-13T00:00:00.000Z",
+  "updatedAt": "2026-12-14T18:05:49.344Z",
   "toolchain": {
     "name": "Spid3r Language Toolchain",
     "repo": "needyamin/spid3r",
@@ -46,11 +46,11 @@
       "stable": {
         "version": "1.5.0",
         "commit": "2155b976eecb095daf8ffec4e26660904c041f01",
-        "publishedAt": "2026-12-07T00:00:00.000Z",
+        "publishedAt": "2026-12-14T18:05:48.122Z",
         "archiveUrl": "https://github.com/needyamin/spid3r-studio/archive/2155b976eecb095daf8ffec4e26660904c041f01.tar.gz",
-        "sha256": "",
+        "sha256": "ae00ad67f51afdfe0c93bf311b98f2265a702fbdd96b6037ce609fd83a74a796",
         "minIdeVersion": "0.1.0",
-        "releaseNotes": "Bundled AppStudio SDK v1.5.0 (Android APK, iOS IPA, Desktop, Web PWA)."
+        "releaseNotes": "f"
       },
       "beta": {
         "version": "1.5.0",
@@ -68,11 +68,11 @@
       "stable": {
         "version": "2.0.0",
         "commit": "969d1f05e86090143d27ba52980dcd5bea3b13ab",
-        "publishedAt": "2026-12-04T00:00:00.000Z",
+        "publishedAt": "2026-12-14T18:05:49.344Z",
         "archiveUrl": "https://github.com/needyamin/spid3r_web/archive/969d1f05e86090143d27ba52980dcd5bea3b13ab.tar.gz",
-        "sha256": "",
+        "sha256": "51cdccafddf416413713aadd729cfbcf691db921c36fbb5ec353c2bed0fb40b1",
         "minIdeVersion": "0.1.0",
-        "releaseNotes": "Bundled Spid3rWeb v2.0.0 full-stack MVC framework, ORM, and Magic CLI."
+        "releaseNotes": "fix: complete round-2 audit hardening, perf snapshots, and security fixes"
       },
       "beta": {
         "version": "2.0.0",

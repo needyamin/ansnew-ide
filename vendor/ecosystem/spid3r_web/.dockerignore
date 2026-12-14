@@ -1,0 +1,26 @@
+# Keep the build context small and secrets out of the image.
+.git
+.github
+.workbuddy-ai
+.screenshots
+.playwright-cli
+storage
+vendor
+node_modules
+tests
+dist
+docs
+examples
+benchmarks
+*.md
+plan.html
+plan.txt
+changes.txt
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+deploy/docker-compose.yml
+deploy/Dockerfile
+.env
+ci_jobs.tmp.json

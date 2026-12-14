@@ -1,0 +1,119 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 540" width="100%" height="100%" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7A8494"/>
+    </marker>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1100" height="540" rx="16" fill="#FFFFFF" stroke="#D8DEE4" stroke-width="1"/>
+
+  <!-- Header Banner -->
+  <rect x="24" y="20" width="1052" height="54" rx="10" fill="#FFFFFF"/>
+  <rect x="24" y="74" width="1052" height="3" fill="#1a7f4b"/>
+  <text x="44" y="45" fill="#1F2328" font-size="18" font-weight="800" letter-spacing="-0.3">Spid3r Studio — 5-Tier A–Z Architecture &amp; 6-Platform Compilation Pipeline</text>
+  <text x="44" y="64" fill="#57606A" font-size="12" font-weight="500">One Declarative .mt Codebase  •  Zero External Dependencies  •  Spid3r v1.5.0 Compiler &amp; WASM Runtime</text>
+
+  <!-- Column 1: 5-Tier A-Z Directories -->
+  <text x="36" y="104" fill="#57606A" font-size="11.5" font-weight="700" letter-spacing="1">5-TIER A–Z ROOT DIRECTORIES</text>
+
+  <!-- Tier 1: frameworks/ -->
+  <rect x="28" y="116" width="300" height="72" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="44" y="138" fill="#1F2328" font-size="13.5" font-weight="700">1. frameworks/</text>
+  <text x="44" y="156" fill="#57606A" font-size="11.5" font-family="ui-monospace, Consolas, monospace">studio/*.mt • targets/* • templates/*</text>
+  <text x="44" y="174" fill="#57606A" font-size="11">Declarative UI, Router, State, Theme &amp; Host SDKs</text>
+
+  <!-- Tier 2: core/ -->
+  <rect x="28" y="198" width="300" height="72" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="44" y="220" fill="#1F2328" font-size="13.5" font-weight="700">2. core/</text>
+  <text x="44" y="238" fill="#57606A" font-size="11.5" font-family="ui-monospace, Consolas, monospace">cli/ • gui/ (MVC) • tools/ • tests/ • Engine</text>
+  <text x="44" y="256" fill="#57606A" font-size="11">Compiler Driver, FlatKit, iOS Auth &amp; Recovery</text>
+  <!-- Tier 3: packages/ -->
+  <rect x="28" y="280" width="300" height="72" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="44" y="302" fill="#1F2328" font-size="13.5" font-weight="700">3. packages/</text>
+  <text x="44" y="320" fill="#57606A" font-size="11.5" font-family="ui-monospace, Consolas, monospace">catalog.json • catalog.json.sha256</text>
+  <text x="44" y="338" fill="#57606A" font-size="11">Checksum-Pinned Toolchain Catalog (SDK Home)</text>
+
+  <!-- Tier 4: docs/ -->
+  <rect x="28" y="362" width="300" height="72" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="44" y="384" fill="#1F2328" font-size="13.5" font-weight="700">4. docs/</text>
+  <text x="44" y="402" fill="#57606A" font-size="11.5" font-family="ui-monospace, Consolas, monospace">documentation.html • guides • diagrams • logs</text>
+  <text x="44" y="420" fill="#57606A" font-size="11">Developer Handbook, Tutorials &amp; Diagnostic Reports</text>
+
+  <!-- Tier 5: examples/ -->
+  <rect x="28" y="444" width="300" height="72" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="44" y="466" fill="#1F2328" font-size="13.5" font-weight="700">5. examples/</text>
+  <text x="44" y="484" fill="#57606A" font-size="11.5" font-family="ui-monospace, Consolas, monospace">demo/ • LiveTV/ (app.mt, studio.json)</text>
+  <text x="44" y="502" fill="#57606A" font-size="11">Showcase Apps — LiveTV = 100% Local-Media IPTV</text>
+
+  <!-- Column 2: Core Engine & Bundler Hub -->
+  <text x="394" y="104" fill="#57606A" font-size="11.5" font-weight="700" letter-spacing="1">CORE COMPILER &amp; BUNDLER ENGINE</text>
+
+  <rect x="386" y="116" width="318" height="400" rx="14" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="2"/>
+  <rect x="386" y="130" width="3" height="372" rx="1.5" fill="#1a7f4b"/>
+
+  <!-- Inside Core Hub -->
+  <rect x="406" y="136" width="278" height="78" rx="9" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.2"/>
+  <text x="422" y="158" fill="#1F2328" font-size="13" font-weight="700">studio.mt + core/cli/*</text>
+  <text x="422" y="176" fill="#57606A" font-size="11">Unified CLI Driver &amp; Manifest Validator</text>
+  <text x="422" y="192" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">new | run | dev | check | build | ios | test</text>
+  <text x="422" y="208" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">install | toolchain | doctor | upgrade</text>
+
+  <rect x="406" y="228" width="278" height="84" rx="9" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.2"/>
+  <text x="422" y="250" fill="#1F2328" font-size="13" font-weight="700">FlatKit.mt Lexer Bundler</text>
+  <text x="422" y="268" fill="#57606A" font-size="11">Topological DAG Import Walk &amp; Symbol Isolation</text>
+  <text x="422" y="286" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">mod_&lt;Mod&gt;_&lt;var&gt; + Stateless WASM REPL Driver</text>
+
+  <rect x="406" y="326" width="278" height="84" rx="9" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.2"/>
+  <text x="422" y="348" fill="#1F2328" font-size="13" font-weight="700">Diagnostics &amp; Recovery Engine</text>
+  <text x="422" y="366" fill="#57606A" font-size="11">Spid3r v1.5.0 Error Parser (BUG-01..BUG-31)</text>
+  <text x="422" y="384" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">BOM Stripper • 2-Pass fmt • Vendor Sync</text>
+
+  <rect x="406" y="424" width="278" height="74" rx="9" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.2"/>
+  <text x="422" y="446" fill="#1F2328" font-size="13" font-weight="700">MVC Control Panel (core/gui/*)</text>
+  <text x="422" y="464" fill="#57606A" font-size="11">3-Tab Shell • Open Project • Apple ID Signing</text>
+  <text x="422" y="482" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">StudioModel • StudioController • Jobs</text>
+
+  <!-- Arrows from Tiers to Core Hub -->
+  <line x1="328" y1="152" x2="380" y2="175" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="328" y1="234" x2="380" y2="350" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="328" y1="316" x2="380" y2="200" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="328" y1="480" x2="380" y2="270" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Column 3: 6 OS Target Outputs -->
+  <text x="770" y="104" fill="#57606A" font-size="11.5" font-weight="700" letter-spacing="1">6 NATIVE &amp; WEB TARGET PLATFORMS</text>
+
+  <!-- Target 1: iOS -->
+  <rect x="762" y="116" width="310" height="90" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="780" y="139" fill="#1F2328" font-size="14" font-weight="700">iOS Native (.ipa — No Mac Needed)</text>
+  <text x="780" y="158" fill="#57606A" font-size="11.5">SwiftPM + WKURLSchemeHandler (appstudio://)</text>
+  <text x="780" y="176" fill="#57606A" font-size="11">Darwin Swift SDK + xtool 1.24.0 Codesigning</text>
+  <text x="780" y="193" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">16 KB Chunked USB Deploy (ios_install_ipa.py)</text>
+
+  <!-- Target 2: Android -->
+  <rect x="762" y="218" width="310" height="90" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="780" y="241" fill="#1F2328" font-size="14" font-weight="700">Android Native (Gradle / APK)</text>
+  <text x="780" y="260" fill="#57606A" font-size="11.5">Kotlin WebViewAssetLoader + spid3r.wasm</text>
+  <text x="780" y="278" fill="#57606A" font-size="11">OnBackPressedCallback Hardware Back Navigation</text>
+  <text x="780" y="295" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">gradle assembleDebug + adb install -r</text>
+
+  <!-- Target 3: Windows, macOS, Linux Desktop -->
+  <rect x="762" y="320" width="310" height="90" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="780" y="343" fill="#1F2328" font-size="14" font-weight="700">Windows • macOS • Linux Desktop</text>
+  <text x="780" y="362" fill="#57606A" font-size="11.5">Native WebView2 / WKWebView / WebKitGTK</text>
+  <text x="780" y="380" fill="#57606A" font-size="11">AOT Launcher + Bytecode + Embedded host.html</text>
+  <text x="780" y="397" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">spid3r build --release --bundle-runtime</text>
+
+  <!-- Target 4: Web & Mobile PWA -->
+  <rect x="762" y="422" width="310" height="94" rx="10" fill="#F6F8FA" stroke="#D8DEE4" stroke-width="1.5"/>
+  <text x="780" y="445" fill="#1F2328" font-size="14" font-weight="700">Web &amp; Offline Mobile PWA</text>
+  <text x="780" y="464" fill="#57606A" font-size="11.5">Off-Main-Thread Web Worker (wasmworker.js)</text>
+  <text x="780" y="482" fill="#57606A" font-size="11">Offline Cache Service Worker (sw.js) + Manifest</text>
+  <text x="780" y="499" fill="#57606A" font-size="10.5" font-family="ui-monospace, Consolas, monospace">Live LAN Wi-Fi Server (DevWeb.mt)</text>
+
+  <!-- Arrows from Core Hub to 6 Targets -->
+  <line x1="704" y1="245" x2="756" y2="162" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="704" y1="265" x2="756" y2="262" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="704" y1="300" x2="756" y2="365" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="704" y1="320" x2="756" y2="465" stroke="#7A8494" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>

@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spid3r Studio — Complete Developer Guidelines &amp; Architecture Reference</title>
+<style>
+  /* ===================================================================
+     DESIGN TOKENS — Spid3r Studio docs system (Laravel documentation idiom)
+     White surfaces, one green accent, neutral grey borders.
+     #1a7f4b on white is 5.02:1, and white on #1a7f4b is also 5.02:1 — the
+     green carries both text and button labels, so no darker text variant.
+     #00BFFF is 2.12:1 on white: decorative-only in light, the accent in dark
+     (8.76:1 on --bg). Green in light, sky in dark.
+     =================================================================== */
+  :root {
+    --bg: #FFFFFF;
+    --surface: #FAFAFA;
+    --surface-2: #F3F4F6;
+    --border: #E4E4E7;
+    --text: #18181B;
+    --muted: #5B6472;
+    --primary: #1a7f4b;
+    --primary-strong: #146640;
+    --accent: #1a7f4b;
+    --primary-soft: #E9F6EF;
+    --sky: #00BFFF;
+    --ok: #15803D;
+    --warn: #B45309;
+    --err: #DC2626;
+    --code-bg: #F6F8FA;
+    --code-fg: #24292F;
+    --shadow: 0 1px 2px rgba(16,24,40,.06), 0 4px 12px rgba(16,24,40,.06);
+    --radius: 8px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --link: #1a7f4b;
+    --link-hover: #146640;
+    --badge-bg: #1a7f4b;
+    --badge-fg: #FFFFFF;
+    --focus: #1a7f4b;
+    --radius-sm: 4px;
+    --radius-pill: 999px;
+  }
+  [data-theme="dark"] {
+    --bg: #111318;
+    --surface: #171A21;
+    --surface-2: #1F232B;
+    --border: #2A2F3A;
+    --text: #F2F3F5;
+    --muted: #9AA3AF;
+    --primary: #3FBF7F;
+    --primary-strong: #4ADE80;
+    --accent: #00BFFF;
+    --primary-soft: #0C2A1E;
+    --sky: #00BFFF;
+    --ok: #4ADE80;
+    --warn: #FBBF24;
+    --err: #F87171;
+    --code-bg: #0B0D11;
+    --code-fg: #E6EDF3;
+    --shadow: 0 1px 2px rgba(0,0,0,.6), 0 8px 24px rgba(0,0,0,.5);
+    --link: #4ADE80;
+    --link-hover: #3FBF7F;
+    --badge-bg: #1a7f4b;
+    --badge-fg: #FFFFFF;
+    --focus: #00BFFF;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    font-size: 16px;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.65;
+  }
+  a { color: var(--link); text-decoration: none; }
+  a:hover { color: var(--link-hover); text-decoration: underline; }
+  /* Inline code also sits on --surface-2 rows and mini-cards, so it carries a
+     hairline border to stay a visible chip on every surface. */
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: .12em .38em;
+    border-radius: var(--radius-sm);
+  }
+  pre {
+    position: relative;
+    margin: 14px 0;
+    padding: 14px 16px;
+    padding-right: 76px;
+    background: var(--code-bg);
+    color: var(--code-fg);
+    border-radius: var(--radius);
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    line-height: 1.5;
+    border: 1px solid var(--border);
+  }
+  pre code {
+    background: none;
+    border: 0;
+    padding: 0;
+    color: inherit;
+    font-size: inherit;
+  }
+  /* ---- Offline syntax highlighting — pre code only, inline chips stay plain.
+     Light values are GitHub-light derived, dark GitHub-dark derived; every
+     pair is >=4.5:1 on its --code-bg. No red: keywords are purple. ---- */
+  pre code .tok-com  { color: #6E7781; font-style: italic; }
+  pre code .tok-key  { color: #8250DF; }
+  pre code .tok-str  { color: #0A3069; }
+  pre code .tok-num  { color: #0550AE; }
+  pre code .tok-fn   { color: #6639BA; }
+  pre code .tok-typ  { color: #953800; }
+  pre code .tok-var  { color: #116329; }
+  pre code .tok-cmd  { color: #1a7f4b; font-weight: 600; }
+  pre code .tok-flag { color: #0550AE; }
+  pre code .tok-path { color: #953800; }
+  pre code .tok-op   { color: #57606A; }
+  [data-theme="dark"] pre code .tok-com  { color: #8B949E; }
+  [data-theme="dark"] pre code .tok-key  { color: #D2A8FF; }
+  [data-theme="dark"] pre code .tok-str  { color: #A5D6FF; }
+  [data-theme="dark"] pre code .tok-num  { color: #79C0FF; }
+  [data-theme="dark"] pre code .tok-fn   { color: #D2A8FF; }
+  [data-theme="dark"] pre code .tok-typ  { color: #FFA657; }
+  [data-theme="dark"] pre code .tok-var  { color: #7EE787; }
+  [data-theme="dark"] pre code .tok-cmd  { color: #3FBF7F; }
+  [data-theme="dark"] pre code .tok-flag { color: #79C0FF; }
+  [data-theme="dark"] pre code .tok-path { color: #FFA657; }
+  [data-theme="dark"] pre code .tok-op   { color: #8B949E; }
+  /* Copy button sits on the LIGHT code surface now: neutral by default,
+     solid red only on hover, so it never washes out. */
+  .copy-btn {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    background: var(--surface-2);
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 4px 10px;
+    min-width: 32px;
+    min-height: 32px;
+    font-size: .74rem;
+    font-weight: 600;
+    font-family: var(--font);
+    cursor: pointer;
+  }
+  .copy-btn:hover {
+    background: var(--sky);
+    color: #0B2B36;
+    border-color: var(--sky);
+  }
+
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    max-width: 1360px;
+    margin: 0 auto;
+    gap: 28px;
+    padding: 24px 20px 64px;
+  }
+  /* Prevent the horizontal nav row from forcing the grid wider than the viewport. */
+  .layout > * { min-width: 0; }
+  aside.sidebar {
+    position: sticky;
+    top: 20px;
+    align-self: start;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 16px;
+    box-shadow: var(--shadow);
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 12px;
+  }
+  .brand-title {
+    font-weight: 800;
+    font-size: 1.08rem;
+    letter-spacing: -0.01em;
+  }
+  .brand-badge {
+    display: inline-block;
+    margin-top: 2px;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--badge-fg);
+    background: var(--badge-bg);
+    padding: 3px 9px;
+    border-radius: var(--radius-pill);
+  }
+  .theme-btn {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.8rem;
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .nav-list a {
+    display: block;
+    min-height: 44px;
+    padding: 11px 12px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 0.88rem;
+    font-weight: 500;
+  }
+  .nav-list a:hover {
+    background: var(--surface-2);
+    color: var(--text);
+    text-decoration: none;
+  }
+  .nav-list a.active {
+    background: var(--primary-soft);
+    color: var(--primary-strong);
+    box-shadow: inset 3px 0 0 var(--accent);
+    text-decoration: none;
+  }
+  .sidebar-meta {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+
+  main.content {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .hero {
+    background: var(--surface);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--accent);
+    border-radius: var(--radius);
+    padding: 28px 30px;
+    box-shadow: var(--shadow);
+  }
+  .hero h1 {
+    margin: 0 0 8px;
+    font-size: 40px;
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -.025em;
+    color: var(--text);
+  }
+  .hero p {
+    margin: 0 0 16px;
+    font-size: 16px;
+    line-height: 26px;
+    color: var(--muted);
+    max-width: 720px;
+  }
+  .pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 18px;
+  }
+  .pill {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--muted);
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    padding: 4px 11px;
+    border-radius: var(--radius-pill);
+  }
+  .pill-version {
+    background: var(--badge-bg);
+    color: var(--badge-fg);
+    border-color: transparent;
+  }
+
+  /* Primary / secondary actions */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-family: var(--font);
+    font-size: 0.9rem;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+  .btn:hover { text-decoration: none; }
+  /* Button fill is theme-independent: one green in both themes, white label
+     at 5.02:1 rest and 6.99:1 hover. */
+  .btn-primary {
+    background: #1a7f4b;
+    color: #FFFFFF;
+    border: 1px solid #146640;
+  }
+  .btn-primary:hover {
+    background: #146640;
+    border-color: #146640;
+    color: #FFFFFF;
+  }
+  /* The #1a7f4b fill is only 3.07:1 against a dark card, so the lighter border
+     restores the component boundary without touching fill or label. */
+  [data-theme="dark"] .btn-primary { border-color: #3FBF7F; }
+  .btn-secondary {
+    background: var(--surface);
+    color: var(--primary);
+    border: 1px solid var(--border);
+  }
+  .btn-secondary:hover {
+    background: var(--surface);
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  section.card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 24px 26px;
+    box-shadow: var(--shadow);
+    scroll-margin-top: 20px;
+  }
+  section.card h2 {
+    margin: 0 0 12px;
+    font-size: 28px;
+    font-weight: 600;
+    line-height: 1.25;
+    letter-spacing: -.015em;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 12px;
+  }
+  section.card h3 {
+    margin: 18px 0 8px;
+    font-size: 20px;
+    font-weight: 600;
+  }
+  p { margin: 8px 0 12px; }
+  ul, ol { margin: 8px 0 12px; padding-left: 20px; }
+  li { margin-bottom: 6px; }
+
+  .table-scroll { overflow-x: auto; }
+  .table-scroll table { min-width: 720px; }
+  /* Border-separated rows, no zebra: zebra and mini-cards and code chips all
+     resolved to --surface-2, which collapsed the surface hierarchy. */
+  .table-scroll tbody td { border-bottom: 1px solid var(--border); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 12px 0;
+    font-size: 0.9rem;
+  }
+  th, td {
+    text-align: left;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    background: var(--surface-2);
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+    color: var(--muted);
+  }
+
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 14px;
+    margin: 12px 0;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .mini-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    box-shadow: var(--shadow);
+  }
+  .mini-card h4 {
+    margin: 0 0 6px;
+    font-size: 0.98rem;
+    color: var(--primary);
+  }
+  /* Long install/verify commands stay readable inside narrow step cards. */
+  .mini-card pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.78rem;
+  }
+  .callout {
+    background: var(--primary-soft);
+    border-left: 3px solid var(--accent);
+    padding: 12px 14px;
+    border-radius: 0 var(--radius) var(--radius) 0;
+    margin: 12px 0;
+    font-size: 0.92rem;
+  }
+  .callout.warn {
+    background: rgba(180, 83, 9, 0.10);
+    border-left-color: var(--warn);
+  }
+
+  @media (max-width: 880px) {
+    .layout { grid-template-columns: 1fr; }
+    aside.sidebar { position: static; }
+    .nav-list {
+      flex-direction: row;
+      overflow-x: auto;
+      white-space: nowrap;
+      padding-bottom: 6px;
+    }
+    .nav-list li { flex: 0 0 auto; margin-bottom: 0; }
+    .nav-list a {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+    }
+    .copy-btn { min-width: 44px; min-height: 44px; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">
+      <div>
+        <div class="brand-title">Spid3r Studio</div>
+        <span class="brand-badge">v1.5.0 • Spid3r 1.5.0</span>
+      </div>
+      <button type="button" class="theme-btn" id="theme-toggle">Theme</button>
+    </div>
+    <ul class="nav-list">
+      <li><a href="#prerequisites">0. Get Started — Install Spid3r</a></li>
+      <li><a href="#architecture">1. 5-Tier A–Z Architecture</a></li>
+      <li><a href="#control-panel">2. MVC Control Panel GUI</a></li>
+      <li><a href="#developer-guidelines">3. Developer Guidelines</a></li>
+      <li><a href="#spid3r-rules">4. Spid3r &amp; .mt Rules</a></li>
+      <li><a href="#components">5. Declarative UI Components</a></li>
+      <li><a href="#state-navigation">6. State, Storage, Router &amp; HTTP</a></li>
+      <li><a href="#manifest">7. studio.json Configuration</a></li>
+      <li><a href="#platforms">8. 6-OS Build &amp; Deployment</a></li>
+      <li><a href="#diagnostics-recovery">9. Diagnostics, QA &amp; Recovery</a></li>
+      <li><a href="#cli-reference">10. Complete CLI Reference</a></li>
+    </ul>
+    <div class="sidebar-meta">
+      <div><strong>Targets:</strong> iOS, Android, Windows, macOS, Linux, Web/PWA</div>
+      <div><strong>Verification:</strong> 71 <code>.mt</code> files &bull; 5 Suites + Node JS Tests</div>
+    </div>
+  </aside>
+
+  <main class="content">
+    <header class="hero">
+      <h1>Spid3r Studio — Complete Developer Handbook</h1>
+      <p>Comprehensive architectural guide, coding standards, Spid3r v1.5.0 language patterns, MVC Control Panel manual, and 6-platform compilation reference for building production applications in <code>.mt</code>.</p>
+      <div class="pill-row">
+        <span class="pill pill-version">Spid3r v1.5.0</span>
+        <span class="pill">iOS (.ipa via xtool)</span>
+        <span class="pill">Android (Kotlin / APK)</span>
+        <span class="pill">Windows / macOS / Linux Native</span>
+        <span class="pill">WebWorker WASM + Offline PWA</span>
+        <span class="pill">MVC Control Panel</span>
+        <span class="pill">1-Click Failure Recovery</span>
+      </div>
+      <a class="btn btn-primary" href="#prerequisites">Download & Install Spid3r</a>
+    </header>
+
+    <!-- 0. GET STARTED — INSTALL SPID3R -->
+    <section class="card" id="prerequisites">
+      <h2>0. Get Started — Install Spid3r</h2>
+      <div class="callout">
+        <strong>Required before you begin:</strong> Spid3r Studio v1.5.0 targets Spid3r v1.5.0 and requires the <code>spid3r</code> CLI on your PATH before running any <code>spid3r run studio.mt ...</code> command.
+      </div>
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>1. Install on Windows</h4>
+          <p>Install directly from the <a href="https://apps.microsoft.com/detail/9NPH5XX0F6KF">Microsoft Store</a> (<code>9NPH5XX0F6KF</code>) or download <code>Spid3r-Setup-&lt;version&gt;.exe</code> from <a href="https://github.com/needyamin/spid3r/releases">Spid3r Releases</a>.</p>
+        </div>
+        <div class="mini-card">
+          <h4>2. Linux / macOS</h4>
+          <p>Install with the official script:</p>
+<pre><code>curl -fsSL https://raw.githubusercontent.com/needyamin/spid3r/main/install.sh | sh</code></pre>
+          <p>Verify release checksums on the <a href="https://github.com/needyamin/spid3r/releases">releases page</a>. If <code>spid3r</code> is not recognized afterward, reopen your terminal once to refresh PATH.</p>
+        </div>
+        <div class="mini-card">
+          <h4>3. Verify your setup</h4>
+          <p>Audit the environment from the repository root:</p>
+<pre><code>spid3r run studio.mt doctor</code></pre>
+          <p>Run that command from the repository root; it checks that the language runtime, CLI, and toolchain are wired up correctly.</p>
+        </div>
+      </div>
+      <p>
+        <a class="btn btn-primary" href="https://apps.microsoft.com/detail/9NPH5XX0F6KF">Install from Microsoft Store</a>
+        <a class="btn btn-secondary" href="https://github.com/needyamin/spid3r/releases">View all downloads &amp; checksums</a>
+      </p>
+      <p>New to <code>.mt</code>? Read the <a href="tutorials/matrix-language-tutorial.md">matrix-language-tutorial.md</a> language tutorial.</p>
+    </section>
+
+    <!-- 1. 5-TIER A-Z ARCHITECTURE -->
+    <section class="card" id="architecture">
+      <h2>1. 5-Tier A–Z Codebase Architecture</h2>
+      <p>Spid3r Studio enforces a strict <strong>5-folder root architecture</strong> so frameworks, large binary downloads, developer documentation, user application workspaces, and core engine tools never mix.</p>
+      <p style="margin: 14px 0;"><img src="diagrams/architecture-overview.svg" alt="Spid3r Studio 5-Tier Architecture and 6-Platform Pipeline" style="width:100%;height:auto;border-radius:16px;display:block;"></p>
+
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Top-Level Folder</th>
+            <th>Subdirectories &amp; Key Files</th>
+            <th>Responsibility &amp; Ownership Guidelines</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>1. <code>frameworks/</code></strong></td>
+            <td><code>studio/*.mt</code><br><code>targets/*</code><br><code>templates/starter/*</code><br><code>registry.json</code></td>
+            <td>All reusable UI framework modules (<code>App</code>, <code>Bridge</code>, <code>ClientJS</code>, <code>Components</code>, <code>CSS</code>, <code>Http</code>, <code>Render</code>, <code>Router</code>, <code>State</code>, <code>Storage</code>, <code>Theme</code>, <code>Util</code>), 6-OS host templates, starter scaffolding templates, and the SDK registry.</td>
+          </tr>
+          <tr>
+            <td><strong>2. <code>core/</code></strong></td>
+            <td><code>cli/*.mt</code><br><code>gui/*</code> (MVC Control Panel)<br><code>tools/FlatKit.mt</code><br><code>tests/*.mt</code><br><code>Diagnostics.mt</code>, <code>Recovery.mt</code>, <code>Plugins.mt</code></td>
+            <td>Application engine, compiler driver subcommands (incl. <code>install</code>, <code>toolchain</code> &amp; iOS Apple ID auth), lexer-aware multi-file bundler, paced iOS USB installer, automated failure recovery, structured diagnostics, MVC Control Panel GUI, and 5 verification suites plus a Node JS client test.</td>
+          </tr>
+          <tr>
+            <td><strong>3. <code>packages/</code></strong></td>
+            <td><code>catalog.json</code><br><code>catalog.json.sha256</code></td>
+            <td>Checksum-pinned toolchain catalog that drives on-demand <code>studio toolchain install</code> downloads into the per-user SDK home.</td>
+          </tr>
+          <tr>
+            <td><strong>4. <code>docs/</code></strong></td>
+            <td><code>documentation.html</code><br><code>guides/*</code>, <code>tutorials/*</code><br><code>references/*</code><br><code>logs/*</code>, <code>reports/*</code></td>
+            <td>Developer guidelines, <code>.mt</code> language tutorials, <code>studio.json</code> references, exported Control Panel console logs (<code>studio-control-panel.log</code>), and JSON diagnostic reports.</td>
+          </tr>
+          <tr>
+            <td><strong>5. <code>examples/</code></strong></td>
+            <td><code>demo/</code><br><code>LiveTV/</code></td>
+            <td>Showcase applications. <code>LiveTV</code> is the 100% local-media IPTV showcase: zero external links, catalog generated from <code>assets/media/&lt;Category&gt;/</code> video files via <code>tools/gen_media_catalog.py</code> (each subfolder becomes a category; playback is fully offline). Your own apps are self-contained projects created in any folder via <code>studio new</code> and opened via the Control Panel's <strong>Open Project</strong>.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <!-- 2. MVC CONTROL PANEL GUI -->
+    <section class="card" id="control-panel">
+      <h2>2. Spid3r Studio MVC Control Panel GUI (<code>core/gui/</code>)</h2>
+      <p>The native desktop Control Panel is architected using strict <strong>Model–View–Controller (MVC)</strong> separation:</p>
+      <p style="margin: 14px 0;"><img src="diagrams/mvc-control-panel.svg" alt="Spid3r Studio MVC Control Panel and Self-Healing Engine Diagram" style="width:100%;height:auto;border-radius:16px;display:block;"></p>
+      <ul>
+        <li><strong>Models (<code>core/gui/models/StudioModel.mt</code> &amp; <code>core/gui/Toolchain.mt</code>):</strong> Encapsulate the 3-layer layout inventory, active project metadata, source file discovery, compiler diagnostics queue, notification history, vendor sync status, 6-OS toolchain probes, and xtool Apple ID auth state.</li>
+        <li><strong>Controllers (<code>core/gui/controllers/StudioController.mt</code> &amp; <code>core/gui/Jobs.mt</code>):</strong> Handle multi-kind project creation (UI App / CLI Service) in any folder plus <strong>Open Project</strong> from disk with recent-project registration, external editor handoff (<code>Open in VS Code</code>, <code>Open Folder</code>), 2-pass formatting, static compilation &amp; error analysis, 1-click Auto-Recovery, background job workers with live log repainting, iOS Apple ID re-auth actions, live Web/PWA server management, project tests, and log exporting.</li>
+        <li><strong>Views (<code>core/gui/Shell.mt</code> &amp; <code>core/gui/pages/*.mt</code>):</strong> Minimal 3-tab Control Panel (<code>Projects.mt</code>, <code>Platforms.mt</code>, <code>Doctor.mt</code>) featuring the official <code>core/app_studio.svg</code> logo, 2 topbar actions (<strong>Run</strong>, <strong>Open in VS Code</strong>), and a collapsible bottom Output drawer:</li>
+      </ul>
+
+      <div class="grid-3">
+        <div class="mini-card">
+          <h4>1. Projects</h4>
+          <p>Switch, create (in any folder), or open UI Apps and CLI programs from disk, open in VS Code or Folder, and run Desktop, Web LAN Preview, Check &amp; Tests, or jump to Build.</p>
+        </div>
+        <div class="mini-card">
+          <h4>2. Build</h4>
+          <p>Simple <strong>Debug / Release</strong> switch plus clean 2x2 packaging cards for <strong>Desktop</strong>, <strong>Web &amp; PWA</strong>, <strong>Android APK</strong>, and <strong>iOS (<code>.ipa</code>)</strong>.</p>
+        </div>
+        <div class="mini-card">
+          <h4>3. Setup</h4>
+          <p>SDK readiness checklist with 1-click dependency installs, optional <code>Xcode.xip</code> setup, SDK home <code>toolchains/</code> shortcut, an Apple ID Signing block for iOS device installs (xtool auth status / re-sign in / logout), and Studio self-tests.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. DEVELOPER GUIDELINES -->
+    <section class="card" id="developer-guidelines">
+      <h2>3. Developer Guidelines &amp; Project Structure</h2>
+      <p>Every developer application is a <strong>self-contained folder</strong> created in any location via <code>studio new &lt;AppName&gt;</code>, separating pure application logic (<code>app.mt</code> + <code>pages/*.mt</code>) from the thin native entry file (<code>main.mt</code>) and declarative manifest (<code>studio.json</code>).</p>
+
+      <div class="grid-2">
+        <div>
+          <h3><code>app.mt</code> (Author File — Pages &amp; Handlers)</h3>
+<pre><code>import "studio/App" as appkit;
+import "studio/Components" as ui;
+import "studio/State" as state;
+import "studio/Storage" as storage;
+
+fn boot_app() {
+    state.set("count", int(storage.get("count", 0)));
+}
+
+fn increment(_ev) {
+    let next = int(state.get_or("count", 0)) + 1;
+    state.set("count", next);
+    storage.set("count", next);
+}
+
+fn Home() -> map {
+    let n = int(state.get_or("count", 0));
+    return ui.page([
+        ui.navbar("Counter Pro"),
+        ui.card([
+            ui.title("Taps: " + string(n)),
+            ui.button("Increment", "increment", "primary"),
+        ]),
+    ]);
+}
+
+public fn studio_app() {
+    return appkit.App("Counter Pro", "com.example.counter", "1.0.0")
+        .data_dir("CounterPro/storage")
+        .page("Home", Home)
+        .handler("increment", increment)
+        .boot(boot_app);
+}</code></pre>
+        </div>
+        <div>
+          <h3><code>main.mt</code> (5 Required Entry Shims)</h3>
+<pre><code>import "app" as appdef;
+
+fn studio_title(t: string) { gui_title(t); }
+fn studio_html(h: string) { gui_set_html(h); }
+fn studio_eval(js: string) { gui_eval(js); }
+fn studio_on(n: string, cb) { gui_on(n, cb); }
+fn studio_emit(n: string, p: string) { gui_emit(n, p); }
+
+fn main() -> int {
+    return appdef.studio_app()
+        .bridge(
+            studio_title,
+            studio_html,
+            studio_eval,
+            studio_on,
+            studio_emit
+        )
+        .run();
+}</code></pre>
+          <div class="callout">
+            <strong>Why is <code>main.mt</code> separate?</strong><br>
+            Native WebView and window natives (<code>gui_title</code>, <code>gui_set_html</code>, <code>gui_eval</code>, <code>gui_on</code>, <code>gui_emit</code>, <code>gui_size</code>, etc.) exist only in the desktop <code>spid3r gui</code> runtime (not in browser/mobile WASM). Passing them via <code>.bridge(...)</code> and <code>.window_bridge(...)</code> keeps <code>app.mt</code> 100% portable across Desktop, Web, Android, and iOS.
+          </div>
+        </div>
+      </div>
+
+      <h3>Core Engineering Best Practices</h3>
+      <ol>
+        <li><strong>Always scope <code>.data_dir(...)</code> inside your project folder:</strong> Set <code>.data_dir("&lt;AppName&gt;/storage")</code> so persistent <code>kv.json</code> files never pollute the project root.</li>
+        <li><strong>Split multi-screen apps into <code>pages/*.mt</code>:</strong> Export each page function as <code>public fn Detail() -&gt; map</code> and import it in <code>app.mt</code> (`import "pages/Detail" as p_detail;` or named `import { Detail } from "pages/Detail";`). `FlatKit.mt` automatically resolves the dependency DAG and isolates module globals (`mod_u_pages_Detail_<var>`).</li>
+        <li><strong>Use named string handlers for async HTTP callbacks:</strong> Because Web/Android/iOS WASM runs across worker turns, pass registered handler names (e.g. <code>http.get_async(url, "on_api_done")</code> + <code>.handler("on_api_done", on_api_done)</code>) rather than ephemeral closures for async callbacks.</li>
+        <li><strong>Provide stable <code>"key"</code> props on dynamic lists:</strong> Pass <code>{"key": "item-" + string(id)}</code> on list rows so <code>window.__studio.patch</code> morphs DOM nodes in place without losing input focus or scroll position.</li>
+      </ol>
+    </section>
+
+    <!-- 4. SPID3R & .MATRIX COMPATIBILITY RULES -->
+    <section class="card" id="spid3r-rules">
+      <h2>4. Spid3r v1.5.0 &amp; <code>.mt</code> Authoring Best Practices</h2>
+      <p>Spid3r v1.5.0 introduces first-class <code>enum</code> + exhaustive <code>match</code>, named imports, 26 embedded stdlib modules in WASM, and strict visibility defaults. Follow these verified practices across all <code>.mt</code> and <code>.mt</code> files:</p>
+
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Topic</th>
+            <th>Avoid</th>
+            <th>Recommended Spid3r v1.5.0 Pattern</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Class &amp; Module Visibility</strong></td>
+            <td>Omitting <code>public</code> on class methods or exported functions.<br><em>Class members default to <code>private</code> in Spid3r v1.5.0.</em></td>
+            <td>Mark exported module symbols and public class methods/fields explicitly with <code>public</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Enums &amp; Exhaustive <code>match</code></strong></td>
+            <td>Hand-rolled tag maps or non-exhaustive <code>match</code> arms.</td>
+            <td>Use <code>public enum Status { Idle, Ready(msg) }</code> with exhaustive <code>match (s) { ... }</code> across native and WASM.</td>
+          </tr>
+          <tr>
+            <td><strong>Raw Strings for JS / CSS / JSON</strong></td>
+            <td><code>let js = "function(){ return {a: 1}; }";</code><br><em>Regular strings interpolate <code>{...}</code> expressions!</em></td>
+            <td>Always use raw strings <code>r#"function(){ return {a: 1}; }"#</code> for JS, CSS, or JSON literals.</td>
+          </tr>
+          <tr>
+            <td><strong>Root-Relative Imports</strong></td>
+            <td><code>import "../studio/App" as appkit;</code><br><em>Parent-relative <code>../</code> imports are disallowed.</em></td>
+            <td>Use root-relative imports (<code>import "studio/App" as appkit;</code> or <code>import { App } from "studio/App";</code>).</td>
+          </tr>
+          <tr>
+            <td><strong>UTF-8 Without BOM &amp; <code>fmt</code></strong></td>
+            <td>Saving files with a UTF-8 BOM.<br><em>Causes <code>spid3r fmt --check</code> to fail.</em></td>
+            <td>Save as UTF-8 without BOM (or click <strong>Save</strong> / <strong>Auto-Recover</strong> in the Control Panel) and run <code>spid3r fmt</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Background Thread UI Updates</strong></td>
+            <td>Calling <code>gui_eval(...)</code> directly inside <code>spawn fn()</code>.<br><em>Never touch WebView APIs directly from worker threads.</em></td>
+            <td>Mutate <code>State</code> inside <code>spawn fn()</code> and call <code>appkit.request_render()</code> (or use <code>jobs.run_async(...)</code>).</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <!-- 5. DECLARATIVE UI COMPONENTS -->
+    <section class="card" id="components">
+      <h2>5. Declarative UI Component Reference (<code>frameworks/studio/Components.mt</code>)</h2>
+      <p>Import <code>"studio/Components" as ui;</code> to build responsive mobile and desktop layouts. Every widget accepts an optional trailing <code>props: map</code> supporting <code>"cls"</code>, <code>"key"</code>, <code>"flex"</code>, <code>"width"</code>, <code>"gap"</code>, <code>"pad"</code>, <code>"disabled"</code>, <code>"role"</code>, and <code>"aria_label"</code>.</p>
+
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Category</th>
+            <th>Function Signatures</th>
+            <th>Notes &amp; Variants</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Layout &amp; Containers</strong></td>
+            <td>
+              <code>ui.page(children, props = {})</code><br>
+              <code>ui.card(children, props = {})</code><br>
+              <code>ui.column(children, props = {})</code><br>
+              <code>ui.row(children, props = {})</code><br>
+              <code>ui.grid(children, cols = 2, gap = 10, props = {})</code><br>
+              <code>ui.scroll(children, props = {})</code><br>
+              <code>ui.spacer(px = 12)</code> / <code>ui.flex_spacer()</code> / <code>ui.divider()</code>
+            </td>
+            <td><code>ui.page</code> automatically hoists any child <code>ui.navbar</code> to a sticky top header. Pass <code>{"wrap": true, "gap": 8}</code> on <code>ui.row</code> for responsive flex wrapping.</td>
+          </tr>
+          <tr>
+            <td><strong>Typography &amp; Chrome</strong></td>
+            <td>
+              <code>ui.text(t, style = "body", props = {})</code><br>
+              <code>ui.title(t)</code> / <code>ui.subtitle(t)</code> / <code>ui.caption(t)</code><br>
+              <code>ui.navbar(title, actions = [])</code><br>
+              <code>ui.tabbar(tabs, active_idx)</code><br>
+              <code>ui.fab(icon, onTap, props = {})</code>
+            </td>
+            <td>Text styles: <code>"h1"</code>, <code>"h2"</code>, <code>"h3"</code>, <code>"title"</code>, <code>"subtitle"</code>, <code>"body"</code>, <code>"caption"</code>, <code>"muted"</code>, <code>"mono"</code>, <code>"bold"</code>. All text is HTML-escaped automatically.</td>
+          </tr>
+          <tr>
+            <td><strong>Buttons &amp; Chips</strong></td>
+            <td>
+              <code>ui.button(label, onTap, variant = "primary", props = {})</code><br>
+              <code>ui.iconbutton(icon, onTap, variant = "ghost", props = {})</code><br>
+              <code>ui.chip(label, onTap = null, selected = false, props = {})</code><br>
+              <code>ui.badge(label, color = "primary")</code>
+            </td>
+            <td>Button variants: <code>"primary"</code>, <code>"secondary"</code>, <code>"danger"</code>, <code>"outline"</code>, <code>"ghost"</code>. Badge colors: <code>"primary"</code>, <code>"secondary"</code>, <code>"accent"</code>, <code>"danger"</code>, <code>"success"</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>Forms &amp; Inputs</strong></td>
+            <td>
+              <code>ui.form(children, onSubmit, props = {})</code><br>
+              <code>ui.input(placeholder, onInput, value = "", kind = "text", props = {})</code><br>
+              <code>ui.textarea(placeholder, onInput, value = "", props = {})</code><br>
+              <code>ui.checkbox(checked, onChange, label = "", props = {})</code><br>
+              <code>ui.select(options, value, onChange, props = {})</code><br>
+              <code>ui.segmented(options, selected_idx, onChange, props = {})</code><br>
+              <code>ui.toggle(on, onChange, props = {})</code><br>
+              <code>ui.slider(min, max, value, onInput, props = {})</code>
+            </td>
+            <td>Inputs debounce keystrokes in the browser and automatically flush pending values before any button click or form submit so fast typing is never lost.</td>
+          </tr>
+          <tr>
+            <td><strong>Feedback &amp; Overlays</strong></td>
+            <td>
+              <code>ui.progress(ratio)</code> (clamped <code>0.0..1.0</code>)<br>
+              <code>ui.spinner(size = 24, label = "Loading")</code><br>
+              <code>ui.dialog(title, message, actions = [], props = {})</code><br>
+              <code>ui.confirm(title, message, onConfirm, onCancel)</code><br>
+              <code>ui.toast(message, variant = "info", onDismiss = null)</code><br>
+              <code>ui.sheet(title, children, onDismiss = null)</code>
+            </td>
+            <td>Overlays render with proper ARIA <code>role="dialog"</code> / <code>role="status"</code> attributes and backdrop click dismissal.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <!-- 6. STATE, STORAGE, ROUTER & HTTP -->
+    <section class="card" id="state-navigation">
+      <h2>6. State, Storage, Router, Theme &amp; Host Effects</h2>
+      <div class="grid-2">
+        <div class="mini-card">
+          <h4>In-Memory Reactive State (<code>studio/State</code>)</h4>
+          <ul>
+            <li><code>state.set(key, val)</code> / <code>state.get_or(key, default_val)</code></li>
+            <li><code>state.get_int(key, 0)</code> / <code>state.get_bool(key, false)</code> / <code>state.get_list(key)</code></li>
+            <li><code>state.incr(key, delta)</code> / <code>state.toggle(key)</code> / <code>state.drop(key)</code></li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Persistent Key-Value Storage (<code>studio/Storage</code>)</h4>
+          <ul>
+            <li><code>storage.set(key, val)</code> / <code>storage.get(key, default_val)</code></li>
+            <li>Atomic temp-file + rename persistence on Desktop; synced automatically to <code>localStorage</code> on Web/Android/iOS WASM.</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Multi-Stack Router (<code>studio/Router</code>)</h4>
+          <ul>
+            <li><code>nav.push(page, params = {})</code> / <code>nav.pop()</code> / <code>nav.replace(page, params = {})</code></li>
+            <li><code>nav.param(key, default_val)</code> / <code>nav.switch_tab(idx)</code></li>
+            <li>Android hardware back button automatically pops the active tab stack when depth &gt; 1.</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Host Effects &amp; Async HTTP (<code>studio/Bridge</code> &amp; <code>studio/Http</code>)</h4>
+          <ul>
+            <li><code>br.copy_text(str)</code>, <code>br.open_url(https_or_mailto)</code>, <code>br.haptic("light"|"medium"|"heavy")</code></li>
+            <li><code>http.get_async(url, "handler_name")</code> / <code>http.post_json_async(url, body, "handler_name")</code> / <code>http.get_cached(...)</code></li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Cache, Cookies &amp; Sessions (<code>studio/Cache</code>, <code>Cookies</code>, <code>Session</code>)</h4>
+          <ul>
+            <li><code>cache.MemoryCache(max, ttl)</code> &amp; <code>PersistentCache(store)</code> with tag invalidation &amp; SWR</li>
+            <li><code>cookies.jar(store)</code> RFC-6265 Cookie Jar &amp; <code>session.manager(jar, cache)</code> atomic wipe</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Validation, Events &amp; Redacted Logs (<code>studio/Validate</code>, <code>EventBus</code>, <code>Log</code>)</h4>
+          <ul>
+            <li><code>validate.validator().field(...)</code> returning structured <code>AppError</code> maps</li>
+            <li><code>bus.on/emit</code> isolated pub/sub &amp; <code>log.info/warn/error</code> auto-redacting secrets</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. STUDIO.JSON CONFIGURATION -->
+    <section class="card" id="manifest">
+      <h2>7. Project Manifest (<code>studio.json</code>) Schema</h2>
+      <p>Every app — wherever it lives on disk — is configured by a single <code>studio.json</code> file at its root:</p>
+<pre><code>{
+  "name": "Studio Demo",
+  "bundleID": "sh.appstudio.demo",
+  "version": "1.0.0",
+  "entry": "main.mt",
+  "icon": "assets/logo.svg",
+  "theme": {
+    "mode": "dark",
+    "primary": "#6366F1"
+  },
+  "android": {
+    "minSdk": 24,
+    "targetSdk": 34,
+    "versionCode": 1
+  },
+  "ios": {
+    "deploymentTarget": "16.0"
+  }
+}</code></pre>
+      <p>Any static files placed inside <code>&lt;appdir&gt;/assets/</code> are automatically copied into Web (<code>build/web/assets/</code>), Desktop (<code>build/desktop/assets/</code>), Android (<code>app/src/main/assets/assets/</code>), and iOS (<code>Resources/app/assets/</code>) builds.</p>
+    </section>
+
+    <!-- 8. 6-OS BUILD & DEPLOYMENT -->
+    <section class="card" id="platforms">
+      <h2>8. Cross-Platform Build &amp; Deployment Pipelines (6 OS)</h2>
+      <p style="margin: 14px 0;"><img src="diagrams/runtime-protocol.svg" alt="Dual-Mode Runtime Architecture and Atomic STUDIO_FRAME Protocol" style="width:100%;height:auto;border-radius:16px;display:block;"></p>
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>Platform</th>
+            <th>CLI Command</th>
+            <th>Output Location</th>
+            <th>Architecture &amp; Deployment Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>Windows / macOS / Linux Desktop</strong></td>
+            <td><code>spid3r run studio.mt build &lt;appdir&gt; --target desktop</code></td>
+            <td><code>&lt;appdir&gt;/build/desktop/&lt;Name&gt;(.exe)</code></td>
+            <td>Compiles <code>main.mt</code> to bytecode and links a standalone native executable with embedded <code>frameworks/targets/host.html</code> and bundled runtime.</td>
+          </tr>
+          <tr>
+            <td><strong>Web &amp; Offline Mobile PWA</strong></td>
+            <td><code>spid3r run studio.mt build &lt;appdir&gt; --target web</code></td>
+            <td><code>&lt;appdir&gt;/build/web/index.html</code></td>
+            <td>Bundles <code>frameworks/studio/*</code> + app modules via <code>FlatKit.mt</code>, emits <code>wasmworker.js</code>, <code>spid3r.wasm</code>, <code>manifest.json</code>, and offline Service Worker <code>sw.js</code>.</td>
+          </tr>
+          <tr>
+            <td><strong>iOS Native (<code>.ipa</code> without a Mac)</strong></td>
+            <td><code>spid3r run studio.mt ios run &lt;appdir&gt;</code></td>
+            <td><code>&lt;appdir&gt;/build/ios/&lt;SwiftName&gt;/xtool/&lt;SwiftName&gt;.ipa</code></td>
+            <td>Generates a SwiftPM package with a custom <code>WKURLSchemeHandler</code> (<code>appstudio://app/</code>), compiles arm64 Darwin code via Swift + <code>xtool 1.24.0</code>, signs with your Apple ID (manage the session via <code>ios auth-status | auth | logout</code> — an expired token fails fast with a clear hint instead of hanging), and installs over USB via <code>core/tools/ios_install_ipa.py</code> (16 KB paced chunks).</td>
+          </tr>
+          <tr>
+            <td><strong>Android Native (Gradle / APK)</strong></td>
+            <td><code>spid3r run studio.mt build &lt;appdir&gt; --target android</code></td>
+            <td><code>&lt;appdir&gt;/build/android/AndroidApp/</code></td>
+            <td>Generates a complete Kotlin + Gradle project using <code>WebViewAssetLoader</code> (<code>https://appassets.androidplatform.net/assets/index.html</code>) and hardware Back navigation. Assemble APK via <code>gradle assembleDebug</code>.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <!-- 9. DIAGNOSTICS, QA & RECOVERY -->
+    <section class="card" id="diagnostics-recovery">
+      <h2>9. Compiler Diagnostics, Automated QA &amp; 1-Click Failure Recovery</h2>
+      <ul>
+        <li><strong>Structured Error &amp; Suggestion Engine (<code>core/Diagnostics.mt</code>):</strong> Parses <code>error[parser]</code>, <code>error[semantic]</code>, <code>error[runtime]</code>, and formatter warnings, and maps Spid3r v1.5.0 diagnostics (visibility, exhaustive <code>match</code>, checked arithmetic, module resolution) to exact fix instructions in the Control Panel.</li>
+        <li><strong>Self-Healing Project Recovery (<code>core/Recovery.mt</code>):</strong> Clicking <strong>Auto-Recover</strong> in the Control Panel strips UTF-8 BOMs across all project files, runs <code>spid3r fmt</code> convergence, synchronizes <code>vendor/studio/</code> and <code>targets/host.html</code> from <code>frameworks/</code>, clears stale lock flags, and exports diagnostic reports to <code>docs/logs/</code> and <code>docs/reports/</code>.</li>
+      </ul>
+    </section>
+
+    <!-- 10. COMPLETE CLI REFERENCE -->
+    <section class="card" id="cli-reference">
+      <h2>10. Complete CLI Command Reference</h2>
+<pre><code># Launch the Desktop MVC Control Panel GUI
+spid3r run studio.mt gui
+
+# Scaffold a new MVC project in the current folder (use --template minimal for single-file)
+spid3r run studio.mt new MyApp
+
+# Optional: install the SDK + `studio` command to the per-user SDK home, then use `studio` anywhere
+spid3r run studio.mt install
+studio toolchain list
+
+# Preview &amp; Hot-Reload Development
+spid3r run studio.mt run examples/demo
+spid3r run studio.mt dev examples/demo
+spid3r run studio.mt dev examples/demo --target web --host 0.0.0.0 --port 8080
+
+# Static Analysis, MVC Layer Lint &amp; Multi-Platform Packaging
+spid3r run studio.mt check examples/demo --arch
+spid3r run studio.mt build examples/demo --target web
+spid3r run studio.mt build examples/demo --target desktop
+spid3r run studio.mt build examples/demo --target android
+spid3r run studio.mt build examples/demo --target ios
+
+# iOS Toolchain &amp; Real-Device Deployment (xtool 1.24.0)
+spid3r run studio.mt ios install-tools
+spid3r run studio.mt ios sdk-install <path/to/Xcode_27.2.xip>
+spid3r run studio.mt ios status
+spid3r run studio.mt ios auth-status
+spid3r run studio.mt ios auth
+spid3r run studio.mt ios logout [--reset-2fa]
+spid3r run studio.mt ios devices
+spid3r run studio.mt ios run examples/demo
+spid3r run studio.mt ios launch examples/demo
+spid3r run studio.mt ios uninstall examples/demo
+
+# Verification, Maintenance &amp; Environment Audit
+spid3r run studio.mt test
+spid3r run studio.mt upgrade examples/demo
+spid3r run studio.mt clean examples/demo [--cache]
+spid3r run studio.mt doctor</code></pre>
+    </section>
+  </main>
+</div>
+
+<script>
+(function() {
+  var root = document.documentElement;
+  var saved = null;
+  try { saved = localStorage.getItem("studio_docs_theme"); } catch (_e) {}
+  if (saved === "dark") {
+    root.setAttribute("data-theme", "dark");
+  }
+  var btn = document.getElementById("theme-toggle");
+  if (btn) {
+    btn.addEventListener("click", function() {
+      var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+      if (next === "dark") {
+        root.setAttribute("data-theme", "dark");
+      } else {
+        root.removeAttribute("data-theme");
+      }
+      try { localStorage.setItem("studio_docs_theme", next); } catch (_e) {}
+    });
+  }
+
+  /* ---- Offline syntax highlighting. One alternation regex per language,
+     single pass with a replace callback, source escaped before wrapping. ---- */
+  var GRAMMAR = {
+    bash: [
+      ["com",  "#[^\\n]*"],
+      ["str",  "\"[^\"]*\"|'[^']*'"],
+      ["cmd",  "^(?:\\$ )?(?:spid3r|studio|node|curl|cd|git)\\b"],
+      ["path", "[\\w.:/-]*\\/[\\w.:/-]+"],
+      ["flag", "\\B-{1,2}[A-Za-z][\\w-]*"],
+      ["op",   "\\|"]
+    ],
+    mt: [
+      ["com", "\\/\\/[^\\n]*"],
+      ["str", "\"[^\"]*\""],
+      ["key", "\\b(?:fn|let|var|if|else|return|import|as|from|class|interface|implements|enum|match|component|for|while|break|continue|struct|const|public|private|static|async|await|try|catch|throw|true|false|null)\\b"],
+      ["typ", "\\b(?:string|int|float|bool|map|list|any|void)\\b"],
+      ["num", "\\b\\d+(?:\\.\\d+)?\\b"],
+      ["fn",  "\\b[A-Za-z_]\\w*(?=\\()"],
+      ["op",  "-&gt;|=&gt;"]
+    ],
+    json: [
+      ["var", "\"[^\"]*\"(?=\\s*:)"],
+      ["str", "\"[^\"]*\""],
+      ["key", "\\b(?:true|false|null)\\b"],
+      ["num", "-?\\b\\d+(?:\\.\\d+)?\\b"],
+      ["op",  "[{}\\[\\],:]"]
+    ]
+  };
+
+  function highlight(code) {
+    if (!code || code.getAttribute("data-hl")) return;
+    var raw = code.textContent;
+    var lang = /^\s*[\[{]/.test(raw) ? "json"
+      : /(^|\n)\s*(fn|import|let|enum|interface)\s/.test(raw) ? "mt"
+      : /(^|\n)\s*(\$ )?(spid3r|studio|node|curl|cd|git)\s/.test(raw) ? "bash"
+      : "";
+    if (!lang) return;
+    var rules = GRAMMAR[lang];
+    var re = new RegExp(rules.map(function (r) { return "(" + r[1] + ")"; }).join("|"), "gm");
+    var src = raw.replace(/[&<>]/g, function (c) {
+      return c === "&" ? "&amp;" : c === "<" ? "&lt;" : "&gt;";
+    });
+    code.innerHTML = src.replace(re, function () {
+      var a = arguments;
+      for (var k = 1; k <= rules.length; k++) {
+        if (a[k] !== undefined) {
+          return '<span class="tok-' + rules[k - 1][0] + '">' + a[0] + "</span>";
+        }
+      }
+      return a[0];
+    });
+    code.setAttribute("data-hl", "1");
+  }
+
+  var codes = document.querySelectorAll("pre code");
+  for (var c = 0; c < codes.length; c++) {
+    highlight(codes[c]);
+  }
+
+  var pres = document.querySelectorAll("pre");
+  for (var i = 0; i < pres.length; i++) {
+    (function(pre) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "copy-btn";
+      b.textContent = "Copy";
+      b.addEventListener("click", function() {
+        var code = pre.querySelector("code");
+        var txt = code ? code.textContent : pre.textContent;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(txt);
+        }
+        b.textContent = "Copied!";
+        setTimeout(function() { b.textContent = "Copy"; }, 1400);
+      });
+      pre.appendChild(b);
+    })(pres[i]);
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Spid3r v1.5.0
+        run: |
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 ca-certificates curl gnupg lsb-release
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor --yes -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          CODENAME="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 libllvm23
+          sudo ldconfig
+          if [ -d /usr/lib/llvm-23/lib ]; then
+            echo "LD_LIBRARY_PATH=/usr/lib/llvm-23/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/needyamin/spid3r/main/install.sh | sh -s -- --no-modify-path --no-editor-ext
+          echo "$HOME/.spid3r/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Guard — verify spid3r binary is on PATH
+        run: |
+          command -v spid3r >/dev/null 2>&1 || { echo "spid3r not on PATH — gate did not run"; exit 1; }
+          spid3r --version
+
+      - name: Canary — assert static gate fails on a broken fixture
+        run: |
+          TMP_BAD=$(mktemp --suffix=.mt)
+          printf 'fn bad(unused_param: int) -> int { return 1; }\n' > "$TMP_BAD"
+          if spid3r check --deny-warnings "$TMP_BAD" >/dev/null 2>&1; then
+            rm -f "$TMP_BAD"
+            echo "ERROR: canary passed when spid3r check --deny-warnings was expected to fail"
+            exit 1
+          fi
+          rm -f "$TMP_BAD"
+          echo "canary ok: static gate rejects warnings as errors"
+
+      - name: Format check, strict static checks, and all test suites
+        run: |
+          unset SPID3R_PATH
+          spid3r run studio.mt test
+
+      - name: Client JS & wasmhost test suite (A-22)
+        run: |
+          node --version
+          node --test core/tests/client_js.test.mjs
+
+  build-matrix:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Spid3r v1.5.0
+        run: |
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 ca-certificates curl gnupg lsb-release
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor --yes -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          CODENAME="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 libllvm23
+          sudo ldconfig
+          if [ -d /usr/lib/llvm-23/lib ]; then
+            echo "LD_LIBRARY_PATH=/usr/lib/llvm-23/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/needyamin/spid3r/main/install.sh | sh -s -- --no-modify-path --no-editor-ext
+          echo "$HOME/.spid3r/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Guard — verify spid3r binary is on PATH
+        run: |
+          command -v spid3r >/dev/null 2>&1 || { echo "spid3r not on PATH — gate did not run"; exit 1; }
+          spid3r --version
+
+      - name: Set up JDK 17 (Android)
+        if: matrix.target == 'android'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.5 (Android)
+        if: matrix.target == 'android'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.5'
+
+      - name: Build examples/demo for ${{ matrix.target }}
+        run: |
+          unset SPID3R_PATH
+          spid3r run studio.mt build examples/demo --target "${{ matrix.target }}"
+          case "${{ matrix.target }}" in
+            web)
+              test -s examples/demo/build/web/index.html
+              test -s examples/demo/build/web/offline.html
+              test -s examples/demo/build/web/icon-192.png
+              test -s examples/demo/build/web/icon-512.png
+              test -s examples/demo/build/web/app.mt
+              test -s examples/demo/build/web/manifest.json
+              test -s examples/demo/build/web/sw.js
+              ;;
+            android)
+              test -s examples/demo/build/android/AndroidApp/app/build.gradle.kts
+              test -s examples/demo/build/android/AndroidApp/app/src/main/assets/app.mt
+              test -s examples/demo/build/android/AndroidApp/app/src/main/res/xml/network_security_config.xml
+              test -s examples/demo/build/android/AndroidApp/app/src/test/java/sh/appstudio/demo/MainActivityTest.kt
+              test -s examples/demo/build/android/AndroidApp/gradlew
+              test -s examples/demo/build/android/AndroidApp/gradle/wrapper/gradle-wrapper.properties
+              if command -v gradle >/dev/null 2>&1 && [ -n "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" ]; then
+                (cd examples/demo/build/android/AndroidApp && gradle --no-daemon assembleDebug testDebugUnitTest)
+              fi
+              ;;
+            ios)
+              test -s examples/demo/build/ios/StudioDemo/Package.swift
+              test -s examples/demo/build/ios/StudioDemo/Info.plist
+              test -s examples/demo/build/ios/StudioDemo/LaunchScreen.storyboard
+              test -s examples/demo/build/ios/StudioDemo/Entitlements.plist
+              test -s examples/demo/build/ios/StudioDemo/xtool.yml
+              test -s examples/demo/build/ios/StudioDemo/sbom.json
+              test -s examples/demo/build/ios/StudioDemo/Assets.xcassets/AppIcon.appiconset/Contents.json
+              test -s examples/demo/build/ios/StudioDemo/Sources/StudioDemo/Resources/app/app.mt
+              ;;
+          esac
+
+  release:
+    needs: [check, build-matrix]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [web, android, ios]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Spid3r v1.5.0
+        run: |
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 ca-certificates curl gnupg lsb-release
+          curl -fsSL --retry 3 https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor --yes -o /usr/share/keyrings/llvm-archive-keyring.gpg
+          CODENAME="$(lsb_release -cs)"
+          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] https://apt.llvm.org/${CODENAME}/ llvm-toolchain-${CODENAME}-23 main" | sudo tee /etc/apt/sources.list.d/llvm-23.list >/dev/null
+          sudo apt-get update -qq -o Acquire::Retries=3
+          sudo apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 libllvm23
+          sudo ldconfig
+          if [ -d /usr/lib/llvm-23/lib ]; then
+            echo "LD_LIBRARY_PATH=/usr/lib/llvm-23/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          fi
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/needyamin/spid3r/main/install.sh | sh -s -- --no-modify-path --no-editor-ext
+          echo "$HOME/.spid3r/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build release package for ${{ matrix.target }}
+        run: |
+          unset SPID3R_PATH
+          spid3r run studio.mt build examples/demo --target "${{ matrix.target }}" --release
+          case "${{ matrix.target }}" in
+            web)
+              test -s examples/demo/build/web/index.html
+              test -s examples/demo/build/web/sbom.json
+              test ! -e examples/demo/build/web/app.mt.map.json
+              ;;
+            android)
+              test -s examples/demo/build/android/AndroidApp/app/proguard-rules.pro
+              test -s examples/demo/build/android/AndroidApp/sbom.json
+              ;;
+            ios)
+              test -s examples/demo/build/ios/StudioDemo/Entitlements.plist
+              test -s examples/demo/build/ios/StudioDemo/sbom.json
+              ;;
+          esac
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: appstudio-demo-${{ matrix.target }}-release
+          path: examples/demo/build/${{ matrix.target }}
+          if-no-files-found: error
