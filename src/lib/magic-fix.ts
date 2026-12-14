@@ -104,15 +104,287 @@ function needsSpid3rSemicolon(trimmed: string): boolean {
   if (trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*')) return false;
   const last = trimmed[trimmed.length - 1];
   if (';{},:'.includes(last)) return false;
-  if (/^(let|return)\b/.test(trimmed)) return true;
-  if (/^[A-Za-z_][A-Za-z0-9_.\[\]]*\s*=\s*.+$/.test(trimmed)) return true;
-  if (/^[A-Za-z_][A-Za-z0-9_.]*\([^;]*\)$/.test(trimmed) && !/^(if|while|for|match|fn|public|async)\b/.test(trimmed)) {
+  if (/^(let|const|return|break|continue|throw|import)\b/.test(trimmed)) return true;
+  if (/^[A-Za-z_][A-Za-z0-9_.\[\]]*\s*(?:\+=|-=|\*=|\/=|=)\s*.+$/.test(trimmed)) return true;
+  if (/^[A-Za-z_][A-Za-z0-9_.]*\([^;]*\)$/.test(trimmed) && !/^(if|elif|else|while|for|match|fn|public|private|async|class|interface|enum)\b/.test(trimmed)) {
     return true;
   }
   return false;
 }
 
-export function detectCodeIssues(code: string, lang?: string): MagicFixIssue[] {
+/** Splits a single line into code portion + trailing inline `// comment` outside strings. */
+function splitTrailingLineComment(line: string): { codePart: string; commentPart: string } {
+  let inStr: string | null = null;
+  let escaped = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (inStr) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      inStr = ch;
+      continue;
+    }
+    if (ch === '/' && line[i + 1] === '/') {
+      return { codePart: line.slice(0, i), commentPart: line.slice(i) };
+    }
+  }
+  return { codePart: line, commentPart: '' };
+}
+
+/** Converts invalid single-quoted `'...'` literals to `"..."` outside double-quoted strings. */
+function convertSingleQuotesToDouble(codePart: string): { text: string; changed: boolean } {
+  let out = '';
+  let inDouble = false;
+  let escaped = false;
+  let changed = false;
+
+  for (let i = 0; i < codePart.length; i += 1) {
+    const ch = codePart[i];
+    if (inDouble) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inDouble = false;
+      continue;
+    }
+    if (ch === '"') {
+      inDouble = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "'") {
+      let j = i + 1;
+      let inner = '';
+      let closed = false;
+      while (j < codePart.length) {
+        const c = codePart[j];
+        if (c === '\\' && j + 1 < codePart.length) {
+          const nextChar = codePart[j + 1];
+          inner += nextChar === "'" ? "'" : `\\${nextChar}`;
+          j += 2;
+          continue;
+        }
+        if (c === "'") {
+          closed = true;
+          break;
+        }
+        inner += c === '"' ? '\\"' : c;
+        j += 1;
+      }
+      if (closed) {
+        out += `"${inner}"`;
+        i = j;
+        changed = true;
+        continue;
+      }
+    }
+    out += ch;
+  }
+  return { text: out, changed };
+}
+
+/** Replaces regex matches only outside double-quoted/single-quoted string literals. */
+function replaceOutsideStrings(codePart: string, applyToCodeChunk: (chunk: string) => string): string {
+  let out = '';
+  let chunkStart = 0;
+  let inStr: string | null = null;
+  let escaped = false;
+
+  for (let i = 0; i < codePart.length; i += 1) {
+    const ch = codePart[i];
+    if (inStr) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === inStr) {
+        inStr = null;
+        out += codePart.slice(chunkStart, i + 1);
+        chunkStart = i + 1;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      out += applyToCodeChunk(codePart.slice(chunkStart, i));
+      inStr = ch;
+      chunkStart = i;
+    }
+  }
+  out += inStr ? codePart.slice(chunkStart) : applyToCodeChunk(codePart.slice(chunkStart));
+  return out;
+}
+
+const RUST_OR_BAD_TYPE_PAT =
+  /(\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*|->\s*)(i32|i64|i16|i8|u32|u64|u16|u8|usize|isize|f32|f64|String|str|boolean)\b/;
+const RUST_OR_BAD_TYPE_GLOBAL_PAT =
+  /(\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*|->\s*)(i32|i64|i16|i8|u32|u64|u16|u8|usize|isize|f32|f64|String|str|boolean)\b/g;
+
+function mapTypeToSpid3r(_m: string, prefix: string, ty: string): string {
+  if (ty === 'f32' || ty === 'f64') return `${prefix}float`;
+  if (ty === 'str' || ty === 'String') return `${prefix}string`;
+  if (ty === 'boolean') return `${prefix}bool`;
+  return `${prefix}int`;
+}
+
+function fixSingleSpid3rLine(
+  line: string,
+  targetCode?: string
+): { line: string; fixes: string[] } {
+  const { codePart, commentPart } = splitTrailingLineComment(line);
+  let code = codePart;
+  const fixes: string[] = [];
+  const want = (ruleCode: string) => !targetCode || targetCode === ruleCode;
+
+  if (want('SPID3R_SINGLE_QUOTE')) {
+    const sq = convertSingleQuotesToDouble(code);
+    if (sq.changed) {
+      code = sq.text;
+      fixes.push('Single quotes -> double quotes');
+    }
+  }
+
+  code = replaceOutsideStrings(code, (chunk) => {
+    let next = chunk;
+
+    if (want('SPID3R_PRINTLN')) {
+      const updated = next
+        .replace(/\bprintln!\s*\(/g, 'println(')
+        .replace(/\bprint!\s*\(/g, 'print(')
+        .replace(/\bconsole\.log\s*\(/g, 'println(');
+      if (updated !== next) {
+        next = updated;
+        fixes.push('println!/console.log -> println');
+      }
+    }
+
+    if (want('SPID3R_VOID')) {
+      const updated = next.replace(/\s*->\s*void\b/g, '');
+      if (updated !== next) {
+        next = updated;
+        fixes.push('Removed invalid -> void');
+      }
+    }
+
+    if (want('SPID3R_TYPE')) {
+      const updated = next.replace(RUST_OR_BAD_TYPE_GLOBAL_PAT, mapTypeToSpid3r);
+      if (updated !== next) {
+        next = updated;
+        fixes.push('Mapped foreign types -> Spid3r types');
+      }
+    }
+
+    if (want('SPID3R_MUT')) {
+      const updated = next.replace(/\blet\s+mut\s+/g, 'let ');
+      if (updated !== next) {
+        next = updated;
+        fixes.push('let mut -> let');
+      }
+    }
+
+    if (want('SPID3R_LET_COLON')) {
+      const updated = next.replace(
+        /^(\s*let\s+)([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+?)\s*:\s*([A-Za-z_][A-Za-z0-9_<>\[\]]*)\s*(;?)\s*$/,
+        (_m, kw: string, name: string, val: string, ty: string, semi: string) =>
+          `${kw}${name}: ${ty} = ${val}${semi}`
+      );
+      if (updated !== next) {
+        next = updated;
+        fixes.push('Moved : Type before =');
+      }
+    }
+
+    if (want('SPID3R_FN_SYNTAX')) {
+      const updated = next.replace(
+        /^(\s*(?:export\s+)?(?:public\s+|private\s+)?(?:async\s+)?)function\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(/,
+        '$1fn $2('
+      );
+      if (updated !== next) {
+        next = updated;
+        fixes.push('function -> fn');
+      }
+    }
+
+    if (want('SPID3R_STRICT_EQ')) {
+      const updated = next.replace(/===/g, '==').replace(/!==/g, '!=');
+      if (updated !== next) {
+        next = updated;
+        fixes.push('=== / !== -> == / !=');
+      }
+    }
+
+    if (want('SPID3R_INC_DEC')) {
+      const updated = next
+        .replace(/\b([A-Za-z_][A-Za-z0-9_]*)\s*\+\+/g, '$1 += 1')
+        .replace(/\b([A-Za-z_][A-Za-z0-9_]*)\s*--/g, '$1 -= 1');
+      if (updated !== next) {
+        next = updated;
+        fixes.push('++ / -- -> += 1 / -= 1');
+      }
+    }
+
+    if (want('SPID3R_FOR_PARENS')) {
+      const updated = next.replace(
+        /^(\s*)for\s*\(\s*(?:let\s+|[A-Za-z_]).+?\)\s*\{(.*)$/,
+        (full) => {
+          const fm = /^(\s*)for\s*\(\s*(.+?)\s*\)\s*\{(.*)$/.exec(full);
+          return fm ? `${fm[1]}for ${fm[2]} {${fm[3]}` : full;
+        }
+      );
+      if (updated !== next) {
+        next = updated;
+        fixes.push('Removed parens around for loop');
+      }
+    }
+
+    if (want('SPID3R_SWITCH')) {
+      const sm = /^(\s*)switch\s*\((.+)\)\s*\{(.*)$/.exec(next);
+      if (sm) {
+        next = `${sm[1]}match (${sm[2].trim()}) {${sm[3]}`;
+        fixes.push('switch -> match');
+      }
+    }
+
+    if (want('SPID3R_MATCH_PARENS')) {
+      const mm = /^(\s*)match\s+([^(={\n]+?)\s*\{(.*)$/.exec(next);
+      if (mm) {
+        next = `${mm[1]}match (${mm[2].trim()}) {${mm[3]}`;
+        fixes.push('Wrapped match subject in ()');
+      }
+    }
+
+    if (want('SPID3R_LITERAL')) {
+      const updated = next
+        .replace(/\bTrue\b/g, 'true')
+        .replace(/\bFalse\b/g, 'false')
+        .replace(/\b(?:None|nil|undefined)\b/g, 'null');
+      if (updated !== next) {
+        next = updated;
+        fixes.push('Normalized bool/null literal');
+      }
+    }
+
+    return next;
+  });
+
+  if (want('SPID3R_SEMI')) {
+    const trimmed = code.trim();
+    if (needsSpid3rSemicolon(trimmed)) {
+      const trailingWs = /\s*$/.exec(code)?.[0] ?? '';
+      code = `${code.slice(0, code.length - trailingWs.length)};${trailingWs}`;
+      fixes.push('Added missing semicolon');
+    }
+  }
+
+  return { line: `${code}${commentPart}`, fixes };
+}
+
+export function detectCodeIssues(
+  code: string,
+  lang?: string,
+  opts: { singleLine?: boolean } = {}
+): MagicFixIssue[] {
   const family = normalizeLang(lang);
   const normalized = String(code ?? '').replace(/\r\n/g, '\n');
   const lines = normalized.split('\n');
@@ -132,24 +404,52 @@ export function detectCodeIssues(code: string, lang?: string): MagicFixIssue[] {
 
   lines.forEach((line, idx) => {
     const ln = idx + 1;
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('//')) return;
+    const { codePart } = splitTrailingLineComment(line);
+    const trimmed = codePart.trim();
+    if (!trimmed) return;
 
     if (family === 'spid3r') {
-      if (/\bprintln!\s*\(/.test(line)) {
-        issues.push({ line: ln, code: 'SPID3R_PRINTLN', message: "Use Spid3r's print(...) instead of Rust println!(...)" });
+      if (convertSingleQuotesToDouble(codePart).changed) {
+        issues.push({ line: ln, code: 'SPID3R_SINGLE_QUOTE', message: 'Use double quotes "..." for Spid3r strings (E1100)' });
       }
-      if (/(\b(?:i32|i64|u32|u64|usize|f32|f64|str|String|bool)\b)/.test(line) && /[:->]\s*(?:i32|i64|u32|u64|usize|f32|f64|str|String|bool)\b/.test(line)) {
-        issues.push({ line: ln, code: 'SPID3R_TYPE', message: 'Replace Rust type annotation with Spid3r type (int/float/string/boolean)' });
+      if (/\bprintln!\s*\(|\bprint!\s*\(|\bconsole\.log\s*\(/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_PRINTLN', message: "Use Spid3r's println(...) / print(...)" });
       }
-      if (/\blet\s+mut\s+/.test(line)) {
+      if (/\s*->\s*void\b/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_VOID', message: "Remove '-> void' (omit return type for void in Spid3r, E1304)" });
+      }
+      if (RUST_OR_BAD_TYPE_PAT.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_TYPE', message: 'Use valid Spid3r type (int / float / string / bool)' });
+      }
+      if (/\blet\s+mut\s+/.test(codePart)) {
         issues.push({ line: ln, code: 'SPID3R_MUT', message: "Spid3r variables use 'let', not 'let mut'" });
       }
-      if (/^\s*match\s+[^(={\n]+\{/.test(line)) {
+      if (/^\s*let\s+[A-Za-z_][A-Za-z0-9_]*\s*=\s*.+?\s*:\s*[A-Za-z_][A-Za-z0-9_<>\[\]]*\s*;?\s*$/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_LET_COLON', message: 'Put : Type before = in typed let (E1027)' });
+      }
+      if (/^\s*(?:export\s+)?(?:public\s+|private\s+)?(?:async\s+)?function\s+[A-Za-z_]/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_FN_SYNTAX', message: "Use 'fn' instead of 'function' in Spid3r" });
+      }
+      if (/===|!==/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_STRICT_EQ', message: "Use '==' / '!=' instead of '===' / '!==' (E1027)" });
+      }
+      if (/\b[A-Za-z_][A-Za-z0-9_]*\s*(?:\+\+|--)/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_INC_DEC', message: "Use '+= 1' / '-= 1' instead of '++' / '--' (E1027)" });
+      }
+      if (/^\s*for\s*\(/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_FOR_PARENS', message: "Remove parentheses around 'for' header in Spid3r (E1023)" });
+      }
+      if (/^\s*switch\s*\(/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_SWITCH', message: "Use 'match (expr) { ... }' in Spid3r" });
+      }
+      if (/^\s*match\s+[^(={\n]+\{/.test(codePart)) {
         issues.push({ line: ln, code: 'SPID3R_MATCH_PARENS', message: 'Wrap match expression in parentheses: match (expr) {' });
       }
+      if (/\b(?:True|False|None|nil|undefined)\b/.test(codePart)) {
+        issues.push({ line: ln, code: 'SPID3R_LITERAL', message: 'Use true / false / null in Spid3r' });
+      }
       if (needsSpid3rSemicolon(trimmed)) {
-        issues.push({ line: ln, code: 'SPID3R_SEMI', message: 'Add missing trailing semicolon' });
+        issues.push({ line: ln, code: 'SPID3R_SEMI', message: 'Add missing trailing semicolon (E1027)' });
       }
     } else if (family === 'jsts') {
       if (/^\s*(?:export\s+)?var\s+/.test(line)) {
@@ -164,31 +464,37 @@ export function detectCodeIssues(code: string, lang?: string): MagicFixIssue[] {
     }
   });
 
-  const { openBraces, closeBraces, openParens, closeParens } = countDelimiters(normalized);
-  if (openBraces > closeBraces) {
-    issues.push({
-      line: lines.length,
-      code: 'UNCLOSED_BRACE',
-      message: `Missing ${openBraces - closeBraces} closing '}'`,
-    });
-  }
-  if (openParens > closeParens) {
-    issues.push({
-      line: lines.length,
-      code: 'UNCLOSED_PAREN',
-      message: `Missing ${openParens - closeParens} closing ')'`,
-    });
+  if (!opts.singleLine) {
+    const { openBraces, closeBraces, openParens, closeParens } = countDelimiters(normalized);
+    if (openBraces > closeBraces) {
+      issues.push({
+        line: lines.length,
+        code: 'UNCLOSED_BRACE',
+        message: `Missing ${openBraces - closeBraces} closing '}'`,
+      });
+    }
+    if (openParens > closeParens) {
+      issues.push({
+        line: lines.length,
+        code: 'UNCLOSED_PAREN',
+        message: `Missing ${openParens - closeParens} closing ')'`,
+      });
+    }
   }
 
   return issues;
 }
 
-export function applyLocalMagicFixes(code: string, lang?: string): MagicFixResult {
+export function applyLocalMagicFixes(
+  code: string,
+  lang?: string,
+  opts: { singleLine?: boolean } = {}
+): MagicFixResult {
   const family = normalizeLang(lang);
   const original = String(code ?? '');
   const eol = original.includes('\r\n') ? '\r\n' : '\n';
   const normalized = original.replace(/\r\n/g, '\n');
-  const issues = detectCodeIssues(normalized, lang);
+  const issues = detectCodeIssues(normalized, lang, opts);
   const applied = new Set<string>();
 
   if (family === 'json') {
@@ -215,40 +521,9 @@ export function applyLocalMagicFixes(code: string, lang?: string): MagicFixResul
   const lines = normalized.split('\n').map((line) => {
     let next = line;
     if (family === 'spid3r') {
-      if (/\bprintln!\s*\(/.test(next)) {
-        next = next.replace(/\bprintln!\s*\(/g, 'print(');
-        applied.add('println! -> print');
-      }
-      const beforeTypes = next;
-      next = next.replace(
-        /(\b[A-Za-z_][A-Za-z0-9_]*\s*:\s*|->\s*)(i32|i64|u32|u64|usize|f32|f64|String|str|bool)\b/g,
-        (_m, prefix: string, ty: string) => {
-          if (ty === 'f32' || ty === 'f64') return `${prefix}float`;
-          if (ty === 'str' || ty === 'String') return `${prefix}string`;
-          if (ty === 'bool') return `${prefix}boolean`;
-          return `${prefix}int`;
-        }
-      );
-      if (next !== beforeTypes) applied.add('Mapped Rust types -> Spid3r types');
-
-      if (/\blet\s+mut\s+/.test(next)) {
-        next = next.replace(/\blet\s+mut\s+/g, 'let ');
-        applied.add('let mut -> let');
-      }
-
-      const matchPat = /^(\s*)match\s+([^(={\n]+?)\s*\{(.*)$/;
-      const mm = matchPat.exec(next);
-      if (mm) {
-        next = `${mm[1]}match (${mm[2].trim()}) {${mm[3]}`;
-        applied.add('Wrapped match condition in ()');
-      }
-
-      const trimmed = next.trim();
-      if (needsSpid3rSemicolon(trimmed)) {
-        const trailingWs = /\s*$/.exec(next)?.[0] ?? '';
-        next = `${next.slice(0, next.length - trailingWs.length)};${trailingWs}`;
-        applied.add('Added missing semicolons');
-      }
+      const res = fixSingleSpid3rLine(line);
+      next = res.line;
+      for (const f of res.fixes) applied.add(f);
     } else if (family === 'jsts') {
       const varFixed = next.replace(/^(\s*(?:export\s+)?)var\b/, '$1let');
       if (varFixed !== next) {
@@ -267,15 +542,17 @@ export function applyLocalMagicFixes(code: string, lang?: string): MagicFixResul
   });
 
   let joined = lines.join('\n');
-  const { openBraces, closeBraces, openParens, closeParens } = countDelimiters(joined);
-  if (openParens > closeParens) {
-    joined += ')'.repeat(openParens - closeParens);
-    applied.add('Balanced missing )');
-  }
-  if (openBraces > closeBraces) {
-    const needsNewline = joined.length > 0 && !joined.endsWith('\n');
-    joined += (needsNewline ? '\n' : '') + Array(openBraces - closeBraces).fill('}').join('\n');
-    applied.add('Closed unclosed } block(s)');
+  if (!opts.singleLine) {
+    const { openBraces, closeBraces, openParens, closeParens } = countDelimiters(joined);
+    if (openParens > closeParens) {
+      joined += ')'.repeat(openParens - closeParens);
+      applied.add('Balanced missing )');
+    }
+    if (openBraces > closeBraces) {
+      const needsNewline = joined.length > 0 && !joined.endsWith('\n');
+      joined += (needsNewline ? '\n' : '') + Array(openBraces - closeBraces).fill('}').join('\n');
+      applied.add('Closed unclosed } block(s)');
+    }
   }
 
   const finalText = eol === '\r\n' ? joined.replace(/\n/g, '\r\n') : joined;
@@ -284,6 +561,36 @@ export function applyLocalMagicFixes(code: string, lang?: string): MagicFixResul
     changed: finalText !== original,
     issues,
     appliedFixes: [...applied],
+  };
+}
+
+/**
+ * Fixes ONLY lines `startLine..endLine` (1-indexed inclusive) inside `code`,
+ * leaving every other line byte-for-byte unchanged.
+ */
+export function applyMagicFixToLineRange(
+  code: string,
+  lang: string | undefined,
+  startLine: number,
+  endLine: number
+): { fixedCode: string; changed: boolean; appliedFixes: string[] } {
+  const original = String(code ?? '');
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const normalized = original.replace(/\r\n/g, '\n');
+  const lines = normalized.split('\n');
+  const lo = Math.max(1, Math.min(lines.length, Math.min(startLine, endLine)));
+  const hi = Math.max(lo, Math.min(lines.length, Math.max(startLine, endLine)));
+  const slice = lines.slice(lo - 1, hi).join('\n');
+  const res = applyLocalMagicFixes(slice, lang, { singleLine: lo === hi });
+  if (!res.changed) return { fixedCode: original, changed: false, appliedFixes: [] };
+  const replacementLines = res.fixedCode.split('\n');
+  lines.splice(lo - 1, hi - lo + 1, ...replacementLines);
+  const joined = lines.join('\n');
+  const finalText = eol === '\r\n' ? joined.replace(/\n/g, '\r\n') : joined;
+  return {
+    fixedCode: finalText,
+    changed: finalText !== original,
+    appliedFixes: res.appliedFixes,
   };
 }
 
@@ -343,4 +650,84 @@ export function findFunctionsInSource(text: string, lang?: string): EditorFuncti
   }
 
   return out;
+}
+
+/** Unwraps optional leading/trailing triple-backtick markdown fence if an AI reply returned one. */
+export function stripCodeFence(raw: string): string {
+  const trimmed = String(raw ?? '').trim();
+  const match = /^```[^\r\n]*\r?\n([\s\S]*?)\r?\n```\s*$/.exec(trimmed);
+  if (match) return match[1];
+  const single = /^```[^\r\n]*\s+([\s\S]*?)```\s*$/.exec(trimmed);
+  if (single) return single[1].trim();
+  return trimmed;
+}
+
+/** Applies a single diagnostic fix at `issue.line` without touching unrelated lines. */
+export function applySingleIssueFix(
+  code: string,
+  lang: string | undefined,
+  issue: MagicFixIssue
+): { fixedCode: string; changed: boolean; summary: string } {
+  const original = String(code ?? '');
+  const eol = original.includes('\r\n') ? '\r\n' : '\n';
+  const normalized = original.replace(/\r\n/g, '\n');
+
+  if (issue.code === 'JSON_TRAILING_COMMA' || issue.code === 'JSON_SYNTAX') {
+    const res = applyLocalMagicFixes(original, 'json');
+    return { fixedCode: res.fixedCode, changed: res.changed, summary: issue.message };
+  }
+
+  if (issue.code === 'UNCLOSED_PAREN') {
+    const { openParens, closeParens } = countDelimiters(normalized);
+    if (openParens > closeParens) {
+      const next = normalized + ')'.repeat(openParens - closeParens);
+      const out = eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next;
+      return { fixedCode: out, changed: out !== original, summary: 'Balanced missing )' };
+    }
+  }
+
+  if (issue.code === 'UNCLOSED_BRACE') {
+    const { openBraces, closeBraces } = countDelimiters(normalized);
+    if (openBraces > closeBraces) {
+      const needsNewline = normalized.length > 0 && !normalized.endsWith('\n');
+      const next = normalized + (needsNewline ? '\n' : '') + Array(openBraces - closeBraces).fill('}').join('\n');
+      const out = eol === '\r\n' ? next.replace(/\n/g, '\r\n') : next;
+      return { fixedCode: out, changed: out !== original, summary: "Closed missing '}'" };
+    }
+  }
+
+  const lines = normalized.split('\n');
+  const idx = Math.max(0, Math.min(lines.length - 1, issue.line - 1));
+  let line = lines[idx] ?? '';
+  const prevLine = line;
+
+  switch (issue.code) {
+    case 'JS_VAR':
+      line = line.replace(/^(\s*(?:export\s+)?)var\b/, '$1let');
+      break;
+    case 'JS_EQ':
+      line = line.replace(/([^=!])==([^=])/g, (_m, a: string, b: string) => `${a}===${b}`);
+      break;
+    case 'JS_NEQ':
+      line = line.replace(/([^!])!=([^=])/g, (_m, a: string, b: string) => `${a}!==${b}`);
+      break;
+    default: {
+      if (normalizeLang(lang) === 'spid3r' && issue.code.startsWith('SPID3R_')) {
+        line = fixSingleSpid3rLine(line, issue.code).line;
+      } else {
+        const singleRes = applyLocalMagicFixes(line, lang, { singleLine: true });
+        if (singleRes.changed) line = singleRes.fixedCode;
+      }
+      break;
+    }
+  }
+
+  if (line !== prevLine) {
+    lines[idx] = line;
+    const joined = lines.join('\n');
+    const out = eol === '\r\n' ? joined.replace(/\n/g, '\r\n') : joined;
+    return { fixedCode: out, changed: true, summary: `L${issue.line}: ${issue.message}` };
+  }
+
+  return { fixedCode: original, changed: false, summary: issue.message };
 }

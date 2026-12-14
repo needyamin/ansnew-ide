@@ -44,7 +44,7 @@ namespace Spid3rIDE
 
             if (HasArg(args, "--version") || HasArg(args, "-v"))
             {
-                WriteConsoleLine("Spid3r Studio " + GetProductVersion());
+                WriteConsoleLine("ANSNEW IDE " + GetProductVersion());
                 return 0;
             }
 
@@ -64,8 +64,8 @@ namespace Spid3rIDE
             if (!VerifyLayout(appDir, out layoutError))
             {
                 MessageBox.Show(
-                    "Spid3r IDE cannot start because a required runtime component is missing:\n\n" + layoutError,
-                    "Spid3r IDE",
+                    "ANSNEW IDE cannot start because a required runtime component is missing:\n\n" + layoutError,
+                    "ANSNEW IDE",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -73,7 +73,7 @@ namespace Spid3rIDE
             }
 
             string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            _dataRoot = Path.Combine(localAppData, "Spid3rIDE");
+            _dataRoot = Path.Combine(localAppData, "ANSNEWIDE");
             string dataDir = Path.Combine(_dataRoot, "data");
             string projectsDir = Path.Combine(_dataRoot, "projects");
             string workspaceDir = Path.Combine(_dataRoot, "workspace");
@@ -86,7 +86,7 @@ namespace Spid3rIDE
             SeedWorkspaceIfNeeded(Path.Combine(appDir, "workspace"), workspaceDir);
 
             bool createdNew;
-            using (Mutex instanceMutex = new Mutex(true, "Local\\Spid3rIDE_Launcher", out createdNew))
+            using (Mutex instanceMutex = new Mutex(true, "Local\\ANSNEWIDE_Launcher", out createdNew))
             {
                 if (!createdNew)
                 {
@@ -114,8 +114,8 @@ namespace Spid3rIDE
                 {
                     StopBridge();
                     MessageBox.Show(
-                        "Timed out waiting for the Spid3r Studio bridge server to start.\n\nSee log: " + logFile,
-                        "Spid3r IDE",
+                        "Timed out waiting for the ANSNEW IDE bridge server to start.\n\nSee log: " + logFile,
+                        "ANSNEW IDE",
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Error
                     );
@@ -360,8 +360,8 @@ namespace Spid3rIDE
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    "Failed to launch Spid3r Studio bridge server:\n\n" + ex.Message,
-                    "Spid3r IDE",
+                    "Failed to launch ANSNEW IDE bridge server:\n\n" + ex.Message,
+                    "ANSNEW IDE",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -388,7 +388,7 @@ namespace Spid3rIDE
             {
                 if (_trayIcon != null)
                 {
-                    _trayIcon.ShowBalloonTip(3000, "Spid3r IDE", "The local bridge server stopped.", ToolTipIcon.Warning);
+                    _trayIcon.ShowBalloonTip(3000, "ANSNEW IDE", "The local bridge server stopped.", ToolTipIcon.Warning);
                 }
             }
             catch
@@ -490,7 +490,7 @@ namespace Spid3rIDE
         {
             ContextMenuStrip menu = new ContextMenuStrip();
 
-            ToolStripMenuItem openItem = new ToolStripMenuItem("Open Spid3r IDE");
+            ToolStripMenuItem openItem = new ToolStripMenuItem("Open ANSNEW IDE");
             openItem.Font = new Font(openItem.Font, FontStyle.Bold);
             openItem.Click += delegate { OpenIdeWindow(_appUrl); };
 
@@ -524,7 +524,7 @@ namespace Spid3rIDE
                 }
             };
 
-            ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit Spid3r IDE");
+            ToolStripMenuItem exitItem = new ToolStripMenuItem("Exit ANSNEW IDE");
             exitItem.Click += delegate { ExitGracefully(); };
 
             menu.Items.Add(openItem);
@@ -534,7 +534,7 @@ namespace Spid3rIDE
             menu.Items.Add(exitItem);
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Text = "Spid3r IDE (" + _appUrl + ")";
+            _trayIcon.Text = "ANSNEW IDE (" + _appUrl + ")";
             _trayIcon.ContextMenuStrip = menu;
             _trayIcon.Visible = true;
             _trayIcon.DoubleClick += delegate { OpenIdeWindow(_appUrl); };

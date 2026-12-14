@@ -1534,18 +1534,38 @@ app.post('/api/git/init', async (_req, res) => {
 // ---------------------------------------------------------------- static
 
 const DIST = path.join(PROJECT_ROOT, 'dist');
-app.use(express.static(DIST));
+let lastGoodIndexHtml = null;
+app.use(
+  express.static(DIST, {
+    index: false,
+    setHeaders(res, filePath) {
+      const normalized = filePath.replace(/\\/g, '/');
+      if (/\/assets\/[^/]+-[a-zA-Z0-9_-]{6,}\.[a-z0-9]+$/i.test(normalized)) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+      }
+    },
+  })
+);
 app.get(/^\/(?!api\/).*/, async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   try {
     const html = await fs.readFile(path.join(DIST, 'index.html'), 'utf8');
-    res.setHeader('Cache-Control', 'no-store');
+    lastGoodIndexHtml = html;
     res.type('html').send(html);
   } catch {
+    if (lastGoodIndexHtml) {
+      res.type('html').send(lastGoodIndexHtml);
+      return;
+    }
     res
       .status(503)
       .type('html')
       .send(
-        '<h1>Spid3r Studio</h1><p>The frontend has not been built yet. Run <code>npm run dev</code> for development, or <code>npm run build</code> first.</p>'
+        '<h1>ANSNEW IDE</h1><p>The frontend has not been built yet. Run <code>npm run dev</code> for development, or <code>npm run build</code> first.</p>'
       );
   }
 });

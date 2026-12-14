@@ -52,7 +52,7 @@ import { ToolchainSetupModal } from './components/ToolchainSetupModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { loadIdeSettings, saveIdeSettings, type IdeSettings } from './lib/settings';
-import { applyLocalMagicFixes } from './lib/magic-fix';
+import { applyLocalMagicFixes, stripCodeFence } from './lib/magic-fix';
 import { SourceControlView } from './components/SourceControlView';
 import { useFocusTrap } from './lib/useFocusTrap';
 import { MonacoDiffModal, type DiffModalRequest } from './components/MonacoDiffModal';
@@ -181,6 +181,7 @@ export function App() {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const closedHistoryRef = useRef<string[]>([]);
   const [closedCount, setClosedCount] = useState(0);
+  const [magicFixReview, setMagicFixReview] = useState<{ path: string; uri: string; fnName: string; summary: string } | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<Omit<ConfirmDialogProps, 'onClose'> | null>(null);
   const [breakpoints, setBreakpoints] = useState<Record<string, number[]>>(() => {
     try {
@@ -736,7 +737,7 @@ export function App() {
             modelId: null,
             lastError:
               attempts === 1
-                ? 'the bridge is not running — start Spid3r Studio (start.bat); this panel reconnects by itself'
+                ? 'the bridge is not running — start ANSNEW IDE (start.bat); this panel reconnects by itself'
                 : `reconnecting… (${attempts} probes)`,
           });
           await new Promise((r) => setTimeout(r, 4000));
@@ -2218,48 +2219,60 @@ export function App() {
     const onMagicFixFn = (e: Event) => {
       const detail = (e as CustomEvent<{
         path: string;
+        uri?: string;
+        scope?: 'line' | 'selection' | 'function' | 'file';
         fnName?: string;
         startLine: number;
         endLine: number;
         language?: string;
         diagnostic?: Record<string, unknown> | null;
       }>).detail;
-      if (!detail?.path) return;
-      const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(detail.path));
+      if (!detail?.path && !detail?.uri) return;
+      const model = monaco.editor
+        .getModels()
+        .find((m) => (detail.uri && m.uri.toString() === detail.uri) || (detail.path && m.uri.toString() === pathToUri(detail.path)));
       if (!model) return;
 
       const sLine = Math.max(1, Math.min(detail.startLine, model.getLineCount()));
       const eLine = Math.max(sLine, Math.min(detail.endLine, model.getLineCount()));
       const range = new monaco.Range(sLine, 1, eLine, model.getLineMaxColumn(eLine));
       const fnText = model.getValueInRange(range);
-      const local = applyLocalMagicFixes(fnText, detail.language || languageForPath(detail.path));
+      const isSingleLine = detail.scope === 'line';
+      const scopeLabel = detail.fnName || (isSingleLine ? `line ${sLine}` : detail.path);
+      const local = applyLocalMagicFixes(fnText, detail.language || languageForPath(detail.path), {
+        singleLine: isSingleLine,
+      });
 
       const applyInlineEdit = (nextText: string, label: string) => {
         if (!nextText || nextText === fnText) {
-          toast(`No automatic fixes needed in ${detail.fnName || 'code block'}.`, 'info');
+          toast(`No automatic fixes needed in ${scopeLabel}.`, 'info');
           return;
         }
         const editors = monaco.editor.getEditors();
         const targetEditor = editors.find((ed) => ed.getModel() === model) ?? editors[0];
         if (targetEditor) {
+          targetEditor.pushUndoStop();
           targetEditor.executeEdits('spid3r-magic-fix', [{ range, text: nextText, forceMoveMarkers: true }]);
+          targetEditor.pushUndoStop();
           targetEditor.focus();
         } else {
+          model.pushStackElement();
           model.applyEdits([{ range, text: nextText, forceMoveMarkers: true }]);
+          model.pushStackElement();
         }
-        toast(`Magic Fix updated ${detail.fnName || detail.path} inline (${label})`, 'success');
+        toast(`Magic Fix updated ${scopeLabel} inline (${label})`, 'success');
+        setMagicFixReview({ path: detail.path, uri: model.uri.toString(), fnName: scopeLabel, summary: label });
       };
 
       const ai = aiRef.current;
-      const langNorm = (detail.language || languageForPath(detail.path)).toLowerCase();
-      const isSpid3r = langNorm === 'spid3r' || isSpid3rSource(detail.path);
 
-      if (local.changed && !detail.diagnostic) {
+      if (local.changed) {
         applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
         return;
       }
 
-      if (ai && stateRef.current.ai.enabled && isSpid3r) {
+      if (ai && stateRef.current.ai.enabled) {
+        toast(`Running Magic Fix compiler/AI repair on ${scopeLabel}…`, 'info');
         const fullText = model.getValue();
         const candidateFull =
           model.getValueInRange(new monaco.Range(1, 1, sLine, 1)) +
@@ -2276,8 +2289,9 @@ export function App() {
           },
           {
             onDone: (res) => {
-              const proposed = res.proposal?.proposed;
-              if (proposed && proposed.trim() && proposed !== fnText) {
+              const rawProposed = res.proposal?.proposed || res.text;
+              const proposed = rawProposed ? stripCodeFence(rawProposed).trim() : '';
+              if (proposed && proposed !== fnText) {
                 if (res.proposal && res.proposal.regionStart >= 0 && res.proposal.regionEnd >= res.proposal.regionStart) {
                   const startPos = model.getPositionAt(res.proposal.regionStart);
                   const endPos = model.getPositionAt(res.proposal.regionEnd);
@@ -2290,26 +2304,38 @@ export function App() {
                   const editors = monaco.editor.getEditors();
                   const targetEditor = editors.find((ed) => ed.getModel() === model) ?? editors[0];
                   if (targetEditor) {
+                    targetEditor.pushUndoStop();
                     targetEditor.executeEdits('spid3r-magic-fix', [
                       { range: propRange, text: proposed, forceMoveMarkers: true },
                     ]);
+                    targetEditor.pushUndoStop();
                   } else {
+                    model.pushStackElement();
                     model.applyEdits([{ range: propRange, text: proposed, forceMoveMarkers: true }]);
+                    model.pushStackElement();
                   }
                   toast(`Magic Fix updated ${detail.fnName || detail.path} inline (AI repair)`, 'success');
+                  setMagicFixReview({ path: detail.path, uri: model.uri.toString(), fnName: detail.fnName || detail.path, summary: 'AI repair' });
                   return;
                 }
+                applyInlineEdit(proposed, 'AI repair');
+                return;
               }
               applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
             },
-            onError: () => {
-              applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+            onError: (msg) => {
+              const cleanMsg = String(msg || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+              toast(cleanMsg.slice(0, 140) || `No automatic fixes available for ${detail.fnName || 'this block'}.`, 'warning');
             },
           }
         );
         return;
       }
 
+      if (detail.diagnostic) {
+        toast('No automatic local fix matched this diagnostic — connect an AI model to auto-fix it.', 'info');
+        return;
+      }
       applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
     };
     window.addEventListener('spid3r:magic-fix-function', onMagicFixFn);
@@ -3234,7 +3260,7 @@ export function App() {
     closeAllModals();
     setInputModal({
       title: 'Open Folder',
-      subtitle: 'Enter an absolute local folder path to open as a Spid3r Studio workspace.',
+      subtitle: 'Enter an absolute local folder path to open as an ANSNEW IDE workspace.',
       placeholder: stateRef.current.rootPath || 'C:\\path\\to\\project',
       initialValue: stateRef.current.rootPath || '',
       confirmLabel: 'Open Folder',
@@ -4068,7 +4094,7 @@ export function App() {
       },
       {
         id: 'help.about',
-        title: 'Help: About Spid3r Studio',
+        title: 'Help: About ANSNEW IDE',
         group: 'Help',
         run: openAbout,
       },
@@ -4340,8 +4366,8 @@ export function App() {
   useEffect(() => {
     const projectLabel = state.ecosystem.projectName || folderName;
     document.title = activeFileName
-      ? `${activeFileName} — ${projectLabel} — Spid3r Studio`
-      : `${projectLabel} — Spid3r Studio`;
+      ? `${activeFileName} — ${projectLabel} — ANSNEW IDE`
+      : `${projectLabel} — ANSNEW IDE`;
   }, [activeFileName, state.ecosystem.projectName, folderName]);
 
   // ------------------------------------------------------------ render
@@ -4353,7 +4379,7 @@ export function App() {
       <div className="shell">
         <div className="titlebar">
           <div className="titlebar__left">
-            <img src="/company_logo.png" alt="Spid3r" className="titlebar__logo-img" />
+            <img src="/company_logo.png" alt="ANSNEW IDE" className="titlebar__logo-img" />
             <MenuBar menus={menus} />
           </div>
 
@@ -5045,10 +5071,45 @@ export function App() {
                 </button>
               </div>
             )}
+            {magicFixReview && magicFixReview.path === state.activePath && (
+              <div className="magicfix-bar" role="status" data-testid="editor-magicfix-bar">
+                <Codicon name="wand" size={13} />
+                <span className="magicfix-bar__text">
+                  Magic Fix updated <strong>{magicFixReview.fnName}</strong> inline ({magicFixReview.summary})
+                </span>
+                <button
+                  type="button"
+                  className="mini mini--primary"
+                  data-testid="editor-magicfix-keep"
+                  onClick={() => setMagicFixReview(null)}
+                >
+                  Keep
+                </button>
+                <button
+                  type="button"
+                  className="mini"
+                  data-testid="editor-magicfix-undo"
+                  onClick={() => {
+                    const model = monaco.editor.getModels().find((m) => m.uri.toString() === magicFixReview.uri);
+                    const ed = model ? monaco.editor.getEditors().find((e) => e.getModel() === model) : null;
+                    if (ed) {
+                      ed.focus();
+                      ed.trigger('magic-fix', 'undo', null);
+                    } else {
+                      editorAction('undo');
+                    }
+                    setMagicFixReview(null);
+                  }}
+                >
+                  Undo
+                </button>
+              </div>
+            )}
             <Editor
               onCursorChange={(line, column, selected) => setCursor({ line, column, selected })}
               onSave={(p) => void saveActive(p)}
               onFormat={(p) => void formatActive(p)}
+              onOpenFile={openFile}
               onOpenPalette={() => openPalette('commands')}
               onQuickOpen={() => openPalette('files')}
               onOpenWizard={() => setWizardOpen(true)}
@@ -5158,7 +5219,7 @@ export function App() {
                 <div className="modal__title">Notifications</div>
                 <div className="modal__sub">Recent workbench alerts and status updates ({notificationHistory.length}).</div>
               </div>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div className="modal__head-actions">
                 {notificationHistory.length > 0 && (
                   <button className="mini" onClick={() => setNotificationHistory([])}>
                     Clear All
@@ -5207,16 +5268,19 @@ export function App() {
           className="scrim"
           role="dialog"
           aria-modal="true"
-          aria-label="About Spid3r Studio"
+          aria-label="About ANSNEW IDE"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setAboutOpen(false);
           }}
         >
           <div className="modal" onMouseDown={(e) => e.stopPropagation()} data-testid="about-modal">
             <div className="modal__head">
-              <div>
-                <div className="modal__title">About Spid3r Studio</div>
-                <div className="modal__sub">Unified IDE for Spid3r, AppStudio, and Spid3rWeb</div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <img src="/company_logo.png" alt="ANSNEW IDE Logo" className="about__logo" />
+                <div>
+                  <div className="modal__title">About ANSNEW IDE</div>
+                  <div className="modal__sub">Unified IDE for Spid3r, AppStudio, and Spid3rWeb</div>
+                </div>
               </div>
               <button className="mini" onClick={() => setAboutOpen(false)}>
                 Close
@@ -5224,6 +5288,7 @@ export function App() {
             </div>
             <div className="modal__body" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
               <div><strong>IDE Version:</strong> 0.1.0</div>
+              <div><strong>Publisher:</strong> ANSNEW TECH.</div>
               <div>
                 <strong>Spid3r Compiler:</strong>{' '}
                 {state.spid3rAvailable ? `v${state.spid3rVersion || 'installed'}` : 'Not installed / not linked'}
@@ -5302,7 +5367,7 @@ export function App() {
 
       {!booted && !showSplash && (
         <div className="scrim" style={{ alignItems: 'center', paddingTop: 0 }}>
-          <div style={{ color: 'var(--fg-secondary)', fontSize: 13 }}>Starting Spid3r Studio…</div>
+          <div style={{ color: 'var(--fg-secondary)', fontSize: 13 }}>Starting ANSNEW IDE…</div>
         </div>
       )}
 

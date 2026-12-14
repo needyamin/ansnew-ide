@@ -284,13 +284,13 @@ select option:disabled {
 }
 
 .titlebar__logo-img {
-  width: 18px;
-  height: 18px;
-  border-radius: 3px;
-  border: 1px solid var(--border-contrast);
+  width: 20px;
+  height: 20px;
+  border-radius: 0;
+  border: none;
   object-fit: contain;
-  background: #ffffff;
-  padding: 1px;
+  background: transparent;
+  padding: 0;
   flex-shrink: 0;
 }
 
@@ -791,10 +791,10 @@ select option:disabled {
 .ecoview__logo {
   width: 24px;
   height: 24px;
-  border-radius: 4px;
-  border: 1px solid var(--border-contrast);
-  background: #ffffff;
-  padding: 2px;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
   object-fit: contain;
 }
 .ecoview__meta {
@@ -2161,27 +2161,34 @@ kbd {
 .splash__logo-wrap {
   width: 148px;
   height: 148px;
-  border-radius: 28px;
-  background: #ffffff;
+  border-radius: 0;
+  border: none;
+  background: transparent;
   display: grid;
   place-items: center;
-  box-shadow: 0 0 60px rgba(0, 120, 212, 0.35), 0 12px 36px rgba(0, 0, 0, 0.6);
+  box-shadow: none;
   animation: splash-pop 0.45s ease-out;
 }
 [data-theme='light'] .splash__logo-wrap {
-  box-shadow: 0 0 40px rgba(0, 95, 184, 0.18), 0 8px 24px rgba(0, 0, 0, 0.12);
-  border: 1px solid var(--border);
+  background: transparent;
+  box-shadow: none;
+  border: none;
 }
 .splash__logo {
-  width: 118px;
-  height: 118px;
+  width: 132px;
+  height: 132px;
   object-fit: contain;
+  background: transparent;
+  filter: drop-shadow(0 0 28px rgba(0, 120, 212, 0.35)) drop-shadow(0 8px 20px rgba(0, 0, 0, 0.45));
+}
+[data-theme='light'] .splash__logo {
+  filter: drop-shadow(0 0 18px rgba(0, 95, 184, 0.22)) drop-shadow(0 6px 14px rgba(0, 0, 0, 0.14));
 }
 .splash__title {
   margin-top: 6px;
   font-size: 22px;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.12em;
   color: var(--fg-primary);
 }
 .splash__subtitle {
@@ -2250,6 +2257,9 @@ kbd {
   border-bottom: 1px solid var(--border);
   background: var(--bg-panel);
 }
+.ecowizard__head > .iconbtn {
+  flex-shrink: 0;
+}
 .ecowizard__brand {
   display: flex;
   align-items: center;
@@ -2258,10 +2268,18 @@ kbd {
 .ecowizard__logo {
   width: 42px;
   height: 42px;
-  border-radius: 8px;
-  background: #ffffff;
-  padding: 4px;
+  border-radius: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
   object-fit: contain;
+}
+.about__logo {
+  width: 34px;
+  height: 34px;
+  background: transparent;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 .ecowizard__title {
   margin: 0;
@@ -2437,9 +2455,14 @@ kbd {
 .modal__head {
   display: flex;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 12px;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
+}
+.modal__head > :first-child {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .modal__title {
   font-size: 14px;
@@ -2451,8 +2474,19 @@ kbd {
   font-size: 12px;
   color: var(--fg-secondary);
 }
-.modal__head .mini {
+.modal__head > .mini,
+.modal__head > .iconbtn,
+.modal__head > .modal__head-actions,
+.modal__head > .diff-modal__head-actions {
   margin-left: auto;
+  flex-shrink: 0;
+}
+.modal__head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .modal__body {
   overflow-y: auto;
@@ -4738,12 +4772,20 @@ button.debug-row:hover,
   box-shadow: 0 2px 0 0 var(--accent);
 }
 .aipane__codeblock-issues {
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
   border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, transparent);
   font-size: 10.5px;
   font-weight: 600;
   background: var(--warning-bg);
   color: var(--warning);
+  cursor: pointer;
+}
+.aipane__codeblock-issues:hover {
+  filter: brightness(1.08);
 }
 .aipane__codeblock-fixed {
   padding: 1px 6px;
@@ -4762,4 +4804,226 @@ button.debug-row:hover,
   border-color: var(--accent);
   color: var(--fg-primary);
   background: var(--accent-muted);
+}
+
+/* Exact-line gutter, selection bar, Quick Fix popover & drop targets */
+.aipane__codeblock-body code {
+  display: block;
+}
+.aipane__code-line {
+  display: flex;
+  align-items: baseline;
+  min-height: 1.5em;
+  border-radius: 2px;
+}
+.aipane__code-line.is-selected {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.aipane__code-ln {
+  flex: 0 0 auto;
+  min-width: 28px;
+  padding: 0 8px 0 0;
+  margin: 0 6px 0 0;
+  border: none;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--fg-tertiary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: right;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.aipane__code-ln:hover {
+  color: var(--fg-primary);
+}
+.aipane__code-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.aipane__codeblock-linebar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  background: var(--accent-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.aipane__codeblock-linerange {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--fg-primary);
+  margin-right: auto;
+}
+.aipane__quickfix-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.aipane__quickfix-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--fg-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.aipane__quickfix-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--fg-primary);
+  text-align: left;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.aipane__quickfix-item:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+}
+.aipane__quickfix-loc {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--warning);
+  flex-shrink: 0;
+}
+.aipane__quickfix-msg {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aipane__quickfix-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
+}
+.aipane__composer.is-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--bg-elevated));
+}
+.aipane__chip--snippet {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+}
+.editor-host.is-code-drop-target {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+
+/* VS Code-style codeblock icon buttons & inline Magic Fix bar */
+.aipane__codeblock-actions {
+  gap: 2px;
+  flex-shrink: 0;
+}
+.aipane__code-iconbtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.aipane__code-iconbtn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--fg-primary);
+}
+.aipane__code-iconbtn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.aipane__code-iconbtn.is-recommended {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: var(--accent-muted);
+  color: var(--fg-primary);
+  padding: 0 7px;
+}
+.aipane__code-undo {
+  border-color: var(--border);
+  background: var(--bg-panel);
+  color: var(--fg-primary);
+  padding: 0 6px;
+}
+.magicfix-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--accent-muted);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-primary);
+  flex-shrink: 0;
+}
+.magicfix-bar__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.aipane__ctx-menu {
+  position: fixed;
+  z-index: 950;
+  min-width: 210px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.aipane__ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.aipane__ctx-item:hover {
+  background: var(--bg-hover);
+}
+.aipane__ctx-sep {
+  height: 1px;
+  margin: 2px 4px;
+  background: var(--border);
 }

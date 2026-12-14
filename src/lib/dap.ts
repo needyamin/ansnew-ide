@@ -147,8 +147,8 @@ export class DapClient {
   async initialize(): Promise<any> {
     return this.request('initialize', {
       adapterID: 'spid3r',
-      clientID: 'spid3r-studio',
-      clientName: 'Spid3r Studio',
+      clientID: 'spid3r-ide',
+      clientName: 'ANSNEW IDE',
       linesStartAt1: true,
       columnsStartAt1: true,
       pathFormat: 'path',

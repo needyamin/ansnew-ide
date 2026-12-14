@@ -365,6 +365,27 @@ export function tokenizeCode(code: string, lang?: string): CodeToken[] {
   return tokens;
 }
 
+/** Splits a flat lexical token array by newline boundaries into 1 row per source line. */
+export function splitTokensByLine(tokens: CodeToken[]): CodeToken[][] {
+  const rows: CodeToken[][] = [[]];
+  for (const tok of tokens) {
+    if (!tok.text.includes('\n')) {
+      rows[rows.length - 1].push(tok);
+      continue;
+    }
+    const parts = tok.text.split('\n');
+    for (let i = 0; i < parts.length; i += 1) {
+      if (parts[i].length > 0) {
+        rows[rows.length - 1].push({ kind: tok.kind, text: parts[i] });
+      }
+      if (i < parts.length - 1) {
+        rows.push([]);
+      }
+    }
+  }
+  return rows;
+}
+
 export interface CodeBlockSpan {
   codeIndex: number;
   start: number;

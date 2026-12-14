@@ -289,7 +289,7 @@ export function ModelSetup({ ai, autoStartId, activeModelId, onClose, onToast, o
                 : 'Download a model to enable local AI. Nothing leaves this machine.'}
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div className="modal__head-actions">
             <button
               type="button"
               className={`mini${settingsOpen ? ' mini--primary' : ''}`}

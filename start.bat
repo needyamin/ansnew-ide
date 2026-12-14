@@ -1,10 +1,10 @@
 @echo off
 setlocal
-title Spid3r Studio
+title ANSNEW IDE
 cd /d "%~dp0"
 
 rem ============================================================
-rem  Spid3r Studio launcher - double-click to open the IDE.
+rem  ANSNEW IDE launcher - double-click to open the IDE.
 rem
 rem  What it does:
 rem    1. picks a Node runtime (bundled node\ first, then PATH)
@@ -128,7 +128,7 @@ if not errorlevel 1 (
     exit /b 0
 )
 echo  [!] No healthy bridge is answering %APP_URL%.
-echo      If another Spid3r Studio window or a leftover node process is
+echo      If another ANSNEW IDE window or a leftover node process is
 echo      holding the port, close it first - otherwise the start below
 echo      will fail with "port in use".
 echo.

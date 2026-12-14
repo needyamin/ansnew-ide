@@ -16,10 +16,20 @@ import {
   parseMarkdownBlocks,
   reorderCodeBlocksInMarkdown,
   replaceCodeBlockInMarkdown,
+  splitTokensByLine,
   tokenizeCode,
+  type CodeToken,
   type InlineRun,
 } from '../lib/chat-format';
-import { applyLocalMagicFixes, detectCodeIssues } from '../lib/magic-fix';
+import { formatLineRef, matchRecentEditorCopy, normalizeCodeText, sliceExactLines } from '../lib/editor-clipboard';
+import {
+  applyLocalMagicFixes,
+  applyMagicFixToLineRange,
+  applySingleIssueFix,
+  detectCodeIssues,
+  stripCodeFence,
+  type MagicFixIssue,
+} from '../lib/magic-fix';
 import { isInlineCompletionEnabled, setInlineCompletionEnabled } from '../lib/completion';
 import type { ChangeRecord } from '../lib/change-journal';
 import { ConversationStore, deriveTitle, type Conversation } from '../lib/conversations';
@@ -498,7 +508,13 @@ export function AIPane({
    * read; the contents are fetched at send time (not at attach time) so a file
    * edited in between is attached in its current state.
    */
+  /** Attached workspace file paths resolved into context when sending. */
   const [attached, setAttached] = useState<string[]>([]);
+  /** Exact-line code snippets copied/sent from the editor or quoted from chat. */
+  const [attachedSnippets, setAttachedSnippets] = useState<
+    Array<{ id: string; path: string; startLine: number; endLine: number; language: string; code: string }>
+  >([]);
+  const [composerDropActive, setComposerDropActive] = useState(false);
   /** Text after a trailing `@`, or null when the picker is closed. */
   const [atQuery, setAtQuery] = useState<string | null>(null);
   /** Highlighted row in the picker, driven by the arrow keys. */
@@ -659,7 +675,7 @@ export function AIPane({
           phase: 'error',
           modelId: null,
           errorKind: 'bridge',
-          hint: 'start Spid3r Studio (start.bat) — this panel reconnects by itself',
+          hint: 'start ANSNEW IDE (start.bat) — this panel reconnects by itself',
           lastError: (err as Error)?.message || 'AI bridge unreachable',
         });
       });
@@ -724,9 +740,44 @@ export function AIPane({
       });
     const offChange = store.onChange(() => setConvos(store.list()));
     const offWarn = store.onWarning((w) => onToast(w.message, 'warning'));
+    const onAttachSnippet = (e: Event) => {
+      const detail = (e as CustomEvent<{
+        path: string;
+        startLine: number;
+        endLine: number;
+        language?: string;
+        code: string;
+      }>).detail;
+      if (!detail?.code) return;
+      const cleanCode = normalizeCodeText(detail.code);
+      const startLine = Math.max(1, detail.startLine || 1);
+      const endLine = Math.max(startLine, detail.endLine || startLine);
+      const lang = (detail.language || 'spid3r').trim();
+      const snippetPath = detail.path || 'editor';
+      setAttachedSnippets((cur) => {
+        const dup = cur.some(
+          (s) => s.path === snippetPath && s.startLine === startLine && s.endLine === endLine && s.code === cleanCode
+        );
+        if (dup) return cur;
+        return [
+          ...cur,
+          {
+            id: `${snippetPath}:${startLine}-${endLine}:${Date.now()}`,
+            path: snippetPath,
+            startLine,
+            endLine,
+            language: lang,
+            code: cleanCode,
+          },
+        ];
+      });
+      requestAnimationFrame(() => taRef.current?.focus());
+    };
+    window.addEventListener('spid3r:chat-attach-snippet', onAttachSnippet);
     return () => {
       offChange();
       offWarn();
+      window.removeEventListener('spid3r:chat-attach-snippet', onAttachSnippet);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -985,7 +1036,7 @@ export function AIPane({
           phase: 'error',
           modelId: null,
           errorKind: 'bridge',
-          hint: 'start Spid3r Studio (start.bat) — this panel reconnects by itself',
+          hint: 'start ANSNEW IDE (start.bat) — this panel reconnects by itself',
           lastError: (err as Error)?.message || 'AI bridge unreachable',
         })
       );
@@ -1264,7 +1315,9 @@ export function AIPane({
     const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
     if (!inPlace) setInput('');
     const files = (attachOverride ?? (inPlace ? [] : attached)).slice();
+    const snippets = inPlace ? [] : attachedSnippets.slice();
     if (files.length && !inPlace) setAttached([]);
+    if (snippets.length && !inPlace) setAttachedSnippets([]);
 
     const base =
       baseOverride ??
@@ -1318,12 +1371,16 @@ export function AIPane({
           .join('')
           .slice(-4000)
       : '';
-    const attachmentBlock = await buildAttachmentBlock(files, {
+    const rawAttachmentBlock = await buildAttachmentBlock(files, {
       budgets,
       diagnosticsText,
       selectionText: selection,
       terminalText,
     });
+    const snippetBlock = snippets
+      .map((s) => `Lines from \`${formatLineRef(s.path, s.startLine, s.endLine)}\`:\n\`\`\`${s.language}\n${s.code}\n\`\`\``)
+      .join('\n\n');
+    const attachmentBlock = [rawAttachmentBlock, snippetBlock].filter(Boolean).join('\n\n');
     const message = attachmentBlock ? `${text}\n\n${attachmentBlock}` : text;
     cancelRef.current = ai.chat(
       {
@@ -2033,20 +2090,49 @@ export function AIPane({
     replayTurnAt(index, replay);
   };
 
+  /** Inserts text into the composer at the current caret/selection cleanly. */
+  const insertTextIntoComposer = useCallback((rawInserted: string) => {
+    const clean = normalizeCodeText(rawInserted);
+    const ta = taRef.current;
+    const curVal = latestRef.current.input;
+    const start = ta?.selectionStart ?? curVal.length;
+    const end = ta?.selectionEnd ?? start;
+    const nextVal = curVal.slice(0, start) + clean + curVal.slice(end);
+    const nextCaret = start + clean.length;
+    setInput(nextVal);
+    requestAnimationFrame(() => {
+      if (!taRef.current) return;
+      taRef.current.focus();
+      taRef.current.setSelectionRange(nextCaret, nextCaret);
+    });
+  }, []);
+
+  /** Strips accidental HTML error pages or verbose tags before showing a toast. */
+  const sanitizeToastError = (raw: string): string => {
+    const plain = String(raw || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return plain.slice(0, 140) || 'Magic Fix could not repair this block.';
+  };
+
   /**
-   * Inline Magic Fix for any code block inside an assistant message: fixes issues
-   * directly inside the existing code block instead of opening a new turn.
+   * Inline Magic Fix / Quick Fix for any code block inside an assistant message:
+   * updates the existing code block in place instead of opening a new turn.
    */
-  const magicFixCodeBlock = (msgIdx: number, codeIdx: number, seg: { lang: string; code: string; path?: string }) => {
+  const magicFixCodeBlock = (
+    msgIdx: number,
+    codeIdx: number,
+    seg: { lang: string; code: string; path?: string },
+    singleIssue?: MagicFixIssue,
+    forceAi = false
+  ) => {
     const msg = messages[msgIdx];
     if (!msg) return;
     const key = `${msg.id}:${codeIdx}`;
     if (fixingBlocks[key]) return;
 
-    const local = applyLocalMagicFixes(seg.code, seg.lang);
     const applyCodeToBlock = (finalCode: string, summary: string) => {
-      if (finalCode === seg.code) {
-        onToast('No issues detected in this code block.', 'info');
+      const stripped = stripCodeFence(finalCode);
+      if (stripped === seg.code) {
+        onToast('No automatic fix changes needed for this block.', 'info');
         return;
       }
       setMessages((prev) =>
@@ -2054,7 +2140,7 @@ export function AIPane({
           idx === msgIdx
             ? {
                 ...m,
-                content: replaceCodeBlockInMarkdown(m.content, codeIdx, finalCode),
+                content: replaceCodeBlockInMarkdown(m.content, codeIdx, stripped),
               }
             : m
         )
@@ -2063,26 +2149,45 @@ export function AIPane({
         ...prev,
         [key]: { prevCode: seg.code, summary },
       }));
-      onToast(`Magic Fix applied inline (${summary})`, 'success');
+      onToast(`Quick Fix applied inline (${summary})`, 'success');
     };
 
-    const normLang = (seg.lang || '').trim().toLowerCase();
-    const isSpid3rLike = !normLang || normLang === 'spid3r' || normLang === 'matrix' || normLang === 'mt' || normLang === 'code';
+    if (singleIssue && !forceAi) {
+      const single = applySingleIssueFix(seg.code, seg.lang, singleIssue);
+      if (single.changed) {
+        applyCodeToBlock(single.fixedCode, single.summary);
+        return;
+      }
+    }
 
-    if (!ai || !state.ai.enabled || !isSpid3rLike) {
+    const local = applyLocalMagicFixes(seg.code, seg.lang);
+
+    if (!forceAi && local.changed) {
       applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'formatted');
+      return;
+    }
+
+    if (!ai || !state.ai.enabled) {
+      if (local.changed) {
+        applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'formatted');
+      } else {
+        onToast('No local fix found — connect an AI model for AI Quick Fix.', 'info');
+      }
       return;
     }
 
     setFixingBlocks((prev) => ({ ...prev, [key]: true }));
     const targetPath = seg.path || activePath || 'magic.matrix';
+    const seedCode = singleIssue ? seg.code : local.fixedCode;
     ai.repair(
       {
-        text: local.fixedCode,
+        text: seedCode,
         path: targetPath,
-        code: local.fixedCode,
-        candidate: local.fixedCode,
-        instruction: 'Fix any syntax or Spid3r language issues inline and keep behavior intact.',
+        code: seedCode,
+        candidate: seedCode,
+        instruction: singleIssue
+          ? `Fix L${singleIssue.line} (${singleIssue.message}) cleanly inline and keep behavior intact.`
+          : 'Fix any syntax or language issues inline and keep behavior intact.',
       },
       {
         onDone: (res) => {
@@ -2091,24 +2196,60 @@ export function AIPane({
             delete next[key];
             return next;
           });
-          const aiProposed = res.proposal?.proposed?.trim();
+          const rawAi = res.proposal?.proposed || res.text;
+          const aiProposed = rawAi ? stripCodeFence(rawAi).trim() : '';
           const finalCode = aiProposed || local.fixedCode;
           const summary =
-            aiProposed && aiProposed !== local.fixedCode
-              ? 'AI + local Magic Fix'
+            aiProposed && aiProposed !== seedCode
+              ? 'AI Quick Fix'
               : local.appliedFixes.join(', ') || 'compiler repair';
           applyCodeToBlock(finalCode, summary);
         },
-        onError: () => {
+        onError: (errMsg) => {
           setFixingBlocks((prev) => {
             const next = { ...prev };
             delete next[key];
             return next;
           });
-          applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'local Magic Fix');
+          if (local.changed) {
+            applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'local Magic Fix');
+          } else {
+            onToast(sanitizeToastError(errMsg), 'warning');
+          }
         },
       }
     );
+  };
+
+  /** Fixes ONLY `startLine..endLine` (1-indexed inclusive) inside a chat code block in place. */
+  const magicFixCodeBlockLines = (
+    msgIdx: number,
+    codeIdx: number,
+    seg: { lang: string; code: string; path?: string },
+    startLine: number,
+    endLine: number
+  ) => {
+    const msg = messages[msgIdx];
+    if (!msg) return;
+    const key = `${msg.id}:${codeIdx}`;
+    if (fixingBlocks[key]) return;
+
+    const rangeRes = applyMagicFixToLineRange(seg.code, seg.lang, startLine, endLine);
+    if (!rangeRes.changed) {
+      onToast(`No automatic fixes needed on L${startLine}${endLine > startLine ? `-L${endLine}` : ''}.`, 'info');
+      return;
+    }
+    const label = rangeRes.appliedFixes.join(', ') || `L${startLine}${endLine > startLine ? `-L${endLine}` : ''}`;
+    setMessages((prev) =>
+      prev.map((m, idx) =>
+        idx === msgIdx ? { ...m, content: replaceCodeBlockInMarkdown(m.content, codeIdx, rangeRes.fixedCode) } : m
+      )
+    );
+    setBlockUndoMap((prev) => ({
+      ...prev,
+      [key]: { prevCode: seg.code, summary: label },
+    }));
+    onToast(`Magic Fix updated L${startLine}${endLine > startLine ? `-L${endLine}` : ''} inline (${label})`, 'success');
   };
 
   const undoFixCodeBlock = (msgIdx: number, codeIdx: number) => {
@@ -2131,17 +2272,29 @@ export function AIPane({
   };
 
   /** Reposition a code block inside the same message, or move across messages in the same thread. */
-  const handleMoveCodeBlock = (fromMsgIdx: number, fromCodeIdx: number, toMsgIdx: number, toCodeIdx?: number) => {
+  const handleMoveCodeBlock = (
+    fromMsgIdx: number,
+    fromCodeIdx: number,
+    toMsgIdx: number,
+    toCodeIdx?: number,
+    edge?: 'before' | 'after'
+  ) => {
     setMessages((prev) => {
       const fromMsg = prev[fromMsgIdx];
       const toMsg = prev[toMsgIdx];
       if (!fromMsg || !toMsg) return prev;
       if (fromMsgIdx === toMsgIdx) {
-        if (typeof toCodeIdx !== 'number' || fromCodeIdx === toCodeIdx) return prev;
-        const nextContent = reorderCodeBlocksInMarkdown(fromMsg.content, fromCodeIdx, toCodeIdx);
+        if (typeof toCodeIdx !== 'number') return prev;
+        let targetIdx = toCodeIdx;
+        if (edge === 'before' && fromCodeIdx < toCodeIdx) targetIdx = toCodeIdx - 1;
+        else if (edge === 'after' && fromCodeIdx > toCodeIdx) targetIdx = toCodeIdx + 1;
+        if (targetIdx === fromCodeIdx) return prev;
+        const nextContent = reorderCodeBlocksInMarkdown(fromMsg.content, fromCodeIdx, targetIdx);
         return prev.map((m, i) => (i === fromMsgIdx ? { ...m, content: nextContent } : m));
       }
-      const { nextFrom, nextTo } = moveCodeBlockBetweenMessages(fromMsg.content, fromCodeIdx, toMsg.content, toCodeIdx);
+      const insertAt =
+        typeof toCodeIdx === 'number' && edge === 'after' ? toCodeIdx + 1 : toCodeIdx;
+      const { nextFrom, nextTo } = moveCodeBlockBetweenMessages(fromMsg.content, fromCodeIdx, toMsg.content, insertAt);
       return prev.map((m, i) => {
         if (i === fromMsgIdx) return { ...m, content: nextFrom };
         if (i === toMsgIdx) return { ...m, content: nextTo };
@@ -2926,7 +3079,7 @@ export function AIPane({
                           dragBlockRef.current = null;
                           setDraggingBlockKey(null);
                         }}
-                        onDropBlock={(toMsgIdx, toCodeIdx, rawPayload) => {
+                        onDropBlock={(toMsgIdx, toCodeIdx, rawPayload, edge) => {
                           let src = dragBlockRef.current;
                           if (!src && rawPayload) {
                             try {
@@ -2938,14 +3091,21 @@ export function AIPane({
                           dragBlockRef.current = null;
                           setDraggingBlockKey(null);
                           if (!src) return;
-                          handleMoveCodeBlock(src.msgIdx, src.codeIdx, toMsgIdx, toCodeIdx);
+                          handleMoveCodeBlock(src.msgIdx, src.codeIdx, toMsgIdx, toCodeIdx, edge);
                         }}
                         onMoveBlock={(fromCodeIdx, toCodeIdx) =>
                           handleMoveCodeBlock(i, fromCodeIdx, i, toCodeIdx)
                         }
-                        onMagicFixBlock={(codeIdx, seg) => magicFixCodeBlock(i, codeIdx, seg)}
+                        onMagicFixBlock={(codeIdx, seg, issue, forceAi) =>
+                          magicFixCodeBlock(i, codeIdx, seg, issue, forceAi)
+                        }
+                        onMagicFixLines={(codeIdx, seg, startLine, endLine) =>
+                          magicFixCodeBlockLines(i, codeIdx, seg, startLine, endLine)
+                        }
                         onUndoFixBlock={(codeIdx) => undoFixCodeBlock(i, codeIdx)}
+                        onQuoteCode={(text) => insertTextIntoComposer(text)}
                         onInsertCode={onInsertCode}
+                        aiOnline={Boolean(ai && state.ai.enabled)}
                         onToast={onToast}
                       />
                     ) : null}
@@ -3311,7 +3471,57 @@ export function AIPane({
             )}
           </div>
 
-          <div className="aipane__composer">
+          <div
+            className={`aipane__composer${composerDropActive ? ' is-drop-target' : ''}`}
+            data-testid="ai-composer"
+            onDragOver={(e) => {
+              const types = e.dataTransfer?.types ?? [];
+              if (
+                types.includes('application/x-spid3r-file') ||
+                types.includes('application/x-spid3r-codeblock') ||
+                types.includes('text/plain')
+              ) {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                if (!composerDropActive) setComposerDropActive(true);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setComposerDropActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              setComposerDropActive(false);
+              const fileDrop = e.dataTransfer?.getData('application/x-spid3r-file');
+              if (fileDrop) {
+                e.preventDefault();
+                attachFile(fileDrop);
+                requestAnimationFrame(() => taRef.current?.focus());
+                return;
+              }
+              const blockRaw = e.dataTransfer?.getData('application/x-spid3r-codeblock');
+              if (blockRaw) {
+                e.preventDefault();
+                try {
+                  const parsed = JSON.parse(blockRaw) as { lang?: string; code?: string };
+                  const codeBody = normalizeCodeText(parsed.code || '');
+                  if (codeBody) {
+                    const pad = input.trim().length > 0 && !input.endsWith('\n') ? '\n' : '';
+                    insertTextIntoComposer(`${pad}\`\`\`${parsed.lang || 'spid3r'}\n${codeBody}\n\`\`\`\n`);
+                    return;
+                  }
+                } catch {
+                  /* fall through to plain text */
+                }
+              }
+              const plain = e.dataTransfer?.getData('text/plain');
+              if (plain) {
+                e.preventDefault();
+                insertTextIntoComposer(plain);
+              }
+            }}
+          >
             {/* Editing an earlier turn: say so, and make it cancellable. A send
                 here replaces the turn and everything after it. */}
             {editingIndex !== null && (
@@ -3341,7 +3551,7 @@ export function AIPane({
               onPointerDown={onComposerDragStart}
               onDoubleClick={() => setComposerFloor(null)}
             />
-            {attached.length > 0 && (
+            {(attached.length > 0 || attachedSnippets.length > 0) && (
               <div className="aipane__chips" data-testid="ai-chips">
                 {attached.map((file) => (
                   <span key={file} className="aipane__chip" title={file}>
@@ -3356,6 +3566,27 @@ export function AIPane({
                     </button>
                   </span>
                 ))}
+                {attachedSnippets.map((snip) => {
+                  const refLabel = formatLineRef(snip.path, snip.startLine, snip.endLine);
+                  return (
+                    <span
+                      key={snip.id}
+                      className="aipane__chip aipane__chip--snippet"
+                      data-testid="ai-snippet-chip"
+                      title={`${snip.path} (L${snip.startLine}-L${snip.endLine})\n${snip.code}`}
+                    >
+                      <span className="aipane__chip-label">{refLabel}</span>
+                      <button
+                        className="aipane__chip-x"
+                        onClick={() => setAttachedSnippets((cur) => cur.filter((s) => s.id !== snip.id))}
+                        title={`Remove ${refLabel}`}
+                        aria-label={`Remove ${refLabel}`}
+                      >
+                        ×
+                      </button>
+                    </span>
+                  );
+                })}
               </div>
             )}
             {/*
@@ -3409,9 +3640,41 @@ export function AIPane({
             <div className="aipane__input">
               <textarea
                 ref={taRef}
+                data-testid="ai-chat-input"
                 value={input}
                 placeholder={busy ? 'Generating… (you can draft the next message)' : 'Ask about Spid3r, use @context or /fix…'}
-                title="Enter to send · Shift+Enter for a new line · @ to attach files/context · / for commands"
+                title="Enter to send · Shift+Enter for a new line · Paste/drop code or @files"
+                onPaste={(e) => {
+                  const rawText = e.clipboardData?.getData('text/plain');
+                  if (!rawText) return;
+                  const clean = normalizeCodeText(rawText);
+                  const matched = matchRecentEditorCopy(clean);
+                  e.preventDefault();
+                  insertTextIntoComposer(clean);
+                  if (matched) {
+                    setAttachedSnippets((cur) => {
+                      const dup = cur.some(
+                        (s) =>
+                          s.path === matched.path &&
+                          s.startLine === matched.startLine &&
+                          s.endLine === matched.endLine &&
+                          s.code === matched.text
+                      );
+                      if (dup) return cur;
+                      return [
+                        ...cur,
+                        {
+                          id: `${matched.path}:${matched.startLine}-${matched.endLine}:${Date.now()}`,
+                          path: matched.path,
+                          startLine: matched.startLine,
+                          endLine: matched.endLine,
+                          language: matched.language || 'spid3r',
+                          code: matched.text,
+                        },
+                      ];
+                    });
+                  }
+                }}
                 onChange={(e) => {
                   const value = e.target.value;
                   const caret = e.target.selectionStart ?? value.length;
@@ -3785,6 +4048,46 @@ function renderInlineRuns(runs: InlineRun[]) {
   });
 }
 
+/** Extract exact selected code lines from `.aipane__code-text` nodes (never line-number gutters). */
+function extractSelectedCodeText(preEl: HTMLElement): string {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return '';
+  const selRange = sel.getRangeAt(0);
+  const lineEls = [...preEl.querySelectorAll<HTMLElement>('.aipane__code-line')];
+  if (lineEls.length === 0) return normalizeCodeText(sel.toString());
+
+  const collected: string[] = [];
+  for (const lineEl of lineEls) {
+    const textEl = lineEl.querySelector<HTMLElement>('.aipane__code-text');
+    if (!textEl || !selRange.intersectsNode(textEl)) continue;
+    const lineRange = document.createRange();
+    lineRange.selectNodeContents(textEl);
+    try {
+      if (selRange.comparePoint(textEl, 0) === -1) {
+        lineRange.setStart(selRange.startContainer, selRange.startOffset);
+      }
+      const endOffset = textEl.childNodes.length;
+      if (selRange.comparePoint(textEl, endOffset) === 1) {
+        lineRange.setEnd(selRange.endContainer, selRange.endOffset);
+      }
+      const rawLine = lineRange.toString().replace(/\u200b/g, '');
+      // Skip trailing boundary phantom line when browser selection stops at offset 0 of next row
+      if (
+        rawLine.length === 0 &&
+        textEl.textContent &&
+        textEl.textContent !== '\u200B' &&
+        lineRange.collapsed
+      ) {
+        continue;
+      }
+      collected.push(rawLine);
+    } catch {
+      collected.push((textEl.textContent ?? '').replace(/\u200b/g, ''));
+    }
+  }
+  return normalizeCodeText(collected.join('\n'));
+}
+
 const FormattedReply = memo(function FormattedReply({
   msgIdx,
   msgId,
@@ -3799,8 +4102,11 @@ const FormattedReply = memo(function FormattedReply({
   onDropBlock,
   onMoveBlock,
   onMagicFixBlock,
+  onMagicFixLines,
   onUndoFixBlock,
+  onQuoteCode,
   onInsertCode,
+  aiOnline,
   onToast,
 }: {
   msgIdx: number;
@@ -3813,15 +4119,59 @@ const FormattedReply = memo(function FormattedReply({
   draggingBlockKey: string | null;
   onDragStartBlock: (src: { msgIdx: number; codeIdx: number }) => void;
   onDragEndBlock: () => void;
-  onDropBlock: (toMsgIdx: number, toCodeIdx: number, rawPayload: string) => void;
+  onDropBlock: (toMsgIdx: number, toCodeIdx: number, rawPayload: string, edge?: 'before' | 'after') => void;
   onMoveBlock: (fromCodeIdx: number, toCodeIdx: number) => void;
-  onMagicFixBlock: (codeIdx: number, seg: { lang: string; code: string; path?: string }) => void;
+  onMagicFixBlock: (
+    codeIdx: number,
+    seg: { lang: string; code: string; path?: string },
+    singleIssue?: MagicFixIssue,
+    forceAi?: boolean
+  ) => void;
+  onMagicFixLines: (
+    codeIdx: number,
+    seg: { lang: string; code: string; path?: string },
+    startLine: number,
+    endLine: number
+  ) => void;
   onUndoFixBlock: (codeIdx: number) => void;
+  onQuoteCode: (text: string) => void;
   onInsertCode: (text: string) => void;
+  aiOnline: boolean;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }) {
   const [copiedBlock, setCopiedBlock] = useState<number | null>(null);
   const [dropPos, setDropPos] = useState<{ codeIdx: number; edge: 'before' | 'after' } | null>(null);
+  const [lineSel, setLineSel] = useState<{ codeIdx: number; anchor: number; start: number; end: number } | null>(null);
+  const [quickFixOpenIdx, setQuickFixOpenIdx] = useState<number | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ codeIdx: number; line: number; x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    if (quickFixOpenIdx === null && ctxMenu === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setQuickFixOpenIdx(null);
+        setCtxMenu(null);
+      }
+    };
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        !target?.closest('.aipane__quickfix-menu') &&
+        !target?.closest('.aipane__codeblock-issues')
+      ) {
+        setQuickFixOpenIdx(null);
+      }
+      if (!target?.closest('.aipane__ctx-menu')) {
+        setCtxMenu(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('mousedown', onDown);
+    };
+  }, [quickFixOpenIdx, ctxMenu]);
   const segments = parseChatSegments(content);
 
   if (segments.length === 0) return <>{content}</>;
@@ -3907,6 +4257,9 @@ const FormattedReply = memo(function FormattedReply({
         const isDragging = draggingBlockKey === `${msgIdx}:${codeIdx}`;
         const dropEdge = dropPos?.codeIdx === codeIdx ? dropPos.edge : null;
         const tokens = tokenizeCode(seg.code, seg.lang);
+        const lineRows = splitTokensByLine(tokens);
+        const activeLineRange = lineSel?.codeIdx === codeIdx ? lineSel : null;
+        const quickFixOpen = quickFixOpenIdx === codeIdx;
         const canFix = !streaming && !error && seg.code.trim().length > 0 && seg.lang !== 'terminal' && seg.lang !== 'bash' && seg.lang !== 'sh';
 
         return (
@@ -3918,47 +4271,66 @@ const FormattedReply = memo(function FormattedReply({
             data-lang={seg.lang || 'code'}
             data-codeblock-idx={codeIdx}
             data-testid={`chat-codeblock-${msgIdx}-${codeIdx}`}
-            draggable={!streaming}
-            onDragStart={(e) => {
-              if (streaming) {
-                e.preventDefault();
-                return;
-              }
-              const payload = JSON.stringify({ msgIdx, codeIdx });
-              e.dataTransfer.effectAllowed = 'move';
-              e.dataTransfer.setData('application/x-spid3r-codeblock', payload);
-              e.dataTransfer.setData('text/plain', seg.code);
-              onDragStartBlock({ msgIdx, codeIdx });
-            }}
-            onDragEnd={() => {
-              setDropPos(null);
-              onDragEndBlock();
-            }}
             onDragOver={(e) => {
               if (streaming) return;
+              if (!e.dataTransfer?.types?.includes('application/x-spid3r-codeblock') && !draggingBlockKey) return;
               e.preventDefault();
               e.dataTransfer.dropEffect = 'move';
               const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
               const edge = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
               setDropPos({ codeIdx, edge });
             }}
-            onDragLeave={() => {
-              setDropPos((cur) => (cur?.codeIdx === codeIdx ? null : cur));
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setDropPos((cur) => (cur?.codeIdx === codeIdx ? null : cur));
+              }
             }}
             onDrop={(e) => {
+              const rawPayload = e.dataTransfer?.getData('application/x-spid3r-codeblock') || '';
+              if (!rawPayload && !draggingBlockKey) return;
               e.preventDefault();
+              const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+              const edge: 'before' | 'after' = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
               setDropPos(null);
-              const rawPayload = e.dataTransfer.getData('application/x-spid3r-codeblock');
-              onDropBlock(msgIdx, codeIdx, rawPayload);
+              onDropBlock(msgIdx, codeIdx, rawPayload, edge);
             }}
           >
-            <div className="aipane__codeblock-head">
+            <div
+              className="aipane__codeblock-head"
+              data-testid={`codeblock-head-${msgIdx}-${codeIdx}`}
+              draggable={!streaming}
+              onDragStart={(e) => {
+                if (streaming) {
+                  e.preventDefault();
+                  return;
+                }
+                const payload = JSON.stringify({
+                  msgIdx,
+                  codeIdx,
+                  lang: seg.lang || 'spid3r',
+                  code: seg.code,
+                  path: seg.path || '',
+                });
+                e.dataTransfer.effectAllowed = 'copyMove';
+                e.dataTransfer.setData('application/x-spid3r-codeblock', payload);
+                e.dataTransfer.setData('text/plain', seg.code);
+                const cardEl = (e.currentTarget as HTMLDivElement).closest('.aipane__codeblock');
+                if (cardEl && e.dataTransfer.setDragImage) {
+                  e.dataTransfer.setDragImage(cardEl, 24, 18);
+                }
+                onDragStartBlock({ msgIdx, codeIdx });
+              }}
+              onDragEnd={() => {
+                setDropPos(null);
+                onDragEndBlock();
+              }}
+            >
               <div className="aipane__codeblock-meta">
                 {!streaming && (
                   <span
                     className="aipane__codeblock-drag"
                     data-testid={`codeblock-drag-${msgIdx}-${codeIdx}`}
-                    title="Drag to reorder or move this code block"
+                    title="Drag header to reorder inside chat or drop into editor/prompt box"
                     aria-label="Drag code block"
                   >
                     <Codicon name="gripper" size={13} />
@@ -3966,13 +4338,20 @@ const FormattedReply = memo(function FormattedReply({
                 )}
                 <span className="aipane__codeblock-lang">{seg.lang || 'spid3r'}</span>
                 {issues.length > 0 && (
-                  <span
+                  <button
+                    type="button"
                     className="aipane__codeblock-issues"
                     data-testid={`codeblock-issues-${msgIdx}-${codeIdx}`}
-                    title={issues.map((iss) => `L${iss.line}: ${iss.message}`).join('\n')}
+                    aria-expanded={quickFixOpen}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setQuickFixOpenIdx((cur) => (cur === codeIdx ? null : codeIdx));
+                    }}
+                    title={issues.map((iss) => `L${iss.line}: ${iss.message}`).join('\n') + '\nClick to open Quick Fix menu'}
                   >
-                    {issues.length} issue{issues.length === 1 ? '' : 's'}
-                  </span>
+                    <Codicon name="lightbulb" size={11} />
+                    <span>{issues.length} issue{issues.length === 1 ? '' : 's'}</span>
+                  </button>
                 )}
                 {undoSnap && (
                   <span className="aipane__codeblock-fixed" title={`Applied inline: ${undoSnap.summary}`}>
@@ -3985,55 +4364,67 @@ const FormattedReply = memo(function FormattedReply({
                   <>
                     <button
                       type="button"
-                      className="mini"
+                      className="aipane__code-iconbtn"
                       data-testid={`codeblock-move-up-${msgIdx}-${codeIdx}`}
                       disabled={codeIdx === 0}
                       onClick={() => onMoveBlock(codeIdx, codeIdx - 1)}
                       title="Move code block up"
+                      aria-label="Move code block up"
                     >
-                      ↑
+                      <Codicon name="arrow-up" size={13} />
                     </button>
                     <button
                       type="button"
-                      className="mini"
+                      className="aipane__code-iconbtn"
                       data-testid={`codeblock-move-down-${msgIdx}-${codeIdx}`}
                       disabled={codeIdx === totalCodeBlocks - 1}
                       onClick={() => onMoveBlock(codeIdx, codeIdx + 1)}
                       title="Move code block down"
+                      aria-label="Move code block down"
                     >
-                      ↓
+                      <Codicon name="arrow-down" size={13} />
                     </button>
                   </>
                 )}
                 {canFix && (
                   <button
                     type="button"
-                    className={`mini aipane__magic-btn${issues.length > 0 ? ' is-recommended' : ''}`}
+                    className={`aipane__code-iconbtn aipane__magic-btn${issues.length > 0 ? ' is-recommended' : ''}`}
                     data-testid={`codeblock-magic-fix-${msgIdx}-${codeIdx}`}
                     disabled={isFixing}
-                    onClick={() => onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path })}
-                    title="Auto-fix syntax/type issues inline in this code block"
+                    onClick={() => {
+                      setQuickFixOpenIdx(null);
+                      onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path });
+                    }}
+                    title="Magic Fix inline (VS Code Quick Fix)"
+                    aria-label="Magic Fix inline"
                   >
-                    <Codicon name="wand" size={12} />
-                    <span>{isFixing ? 'Fixing…' : 'Magic Fix'}</span>
+                    <Codicon name={isFixing ? 'loading' : 'wand'} size={13} className={isFixing ? 'codicon-modifier-spin' : ''} />
+                    {(issues.length > 0 || isFixing) && <span>{isFixing ? 'Fixing…' : 'Magic Fix'}</span>}
                   </button>
                 )}
                 {undoSnap && !isFixing && (
                   <button
                     type="button"
-                    className="mini"
+                    className="aipane__code-iconbtn aipane__code-undo"
                     data-testid={`codeblock-undo-fix-${msgIdx}-${codeIdx}`}
                     onClick={() => onUndoFixBlock(codeIdx)}
                     title="Undo inline Magic Fix"
+                    aria-label="Undo inline Magic Fix"
                   >
-                    Undo
+                    <Codicon name="discard" size={13} />
+                    <span>Undo</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  className="mini"
+                  className="aipane__code-iconbtn"
+                  data-testid={`codeblock-copy-${msgIdx}-${codeIdx}`}
                   onClick={() => {
-                    void copyText(seg.code).then((ok) => {
+                    const textToCopy = activeLineRange
+                      ? sliceExactLines(seg.code, activeLineRange.start, activeLineRange.end)
+                      : normalizeCodeText(seg.code);
+                    void copyText(textToCopy).then((ok) => {
                       if (!ok) {
                         onToast('Clipboard access was denied.', 'warning');
                         return;
@@ -4042,28 +4433,328 @@ const FormattedReply = memo(function FormattedReply({
                       setTimeout(() => setCopiedBlock((cur) => (cur === idx ? null : cur)), 1500);
                     });
                   }}
+                  title={
+                    copiedBlock === idx
+                      ? 'Copied'
+                      : activeLineRange
+                        ? `Copy lines ${activeLineRange.start}-${activeLineRange.end}`
+                        : 'Copy code'
+                  }
+                  aria-label="Copy code"
                 >
-                  {copiedBlock === idx ? 'Copied' : 'Copy'}
+                  <Codicon name={copiedBlock === idx ? 'check' : 'copy'} size={13} />
                 </button>
                 {!streaming && !error && seg.code.trim().length > 0 && (
                   <button
                     type="button"
-                    className="mini"
-                    onClick={() => onInsertCode(seg.code)}
-                    title="Insert this code block at the cursor"
+                    className="aipane__code-iconbtn"
+                    data-testid={`codeblock-insert-${msgIdx}-${codeIdx}`}
+                    onClick={() =>
+                      onInsertCode(
+                        activeLineRange
+                          ? sliceExactLines(seg.code, activeLineRange.start, activeLineRange.end)
+                          : seg.code
+                      )
+                    }
+                    title={
+                      activeLineRange
+                        ? `Insert lines ${activeLineRange.start}-${activeLineRange.end} at cursor`
+                        : 'Insert at cursor'
+                    }
+                    aria-label="Insert at cursor"
                   >
-                    Insert
+                    <Codicon name="insert" size={13} />
                   </button>
                 )}
               </div>
             </div>
-            <pre className="aipane__codeblock-body">
+            {quickFixOpen && (
+              <div className="aipane__quickfix-menu" data-testid={`codeblock-quickfix-menu-${msgIdx}-${codeIdx}`} role="menu">
+                <div className="aipane__quickfix-head">
+                  <span>Quick Fix actions</span>
+                  <button type="button" className="mini" onClick={() => setQuickFixOpenIdx(null)} title="Close (Esc)">
+                    ×
+                  </button>
+                </div>
+                {issues.map((iss, k) => (
+                  <button
+                    key={`${iss.line}:${iss.code}:${k}`}
+                    type="button"
+                    className="aipane__quickfix-item"
+                    data-testid={`codeblock-quickfix-item-${msgIdx}-${codeIdx}-${k}`}
+                    onClick={() => {
+                      setQuickFixOpenIdx(null);
+                      onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path }, iss);
+                    }}
+                  >
+                    <Codicon name="lightbulb-autofix" size={12} />
+                    <span className="aipane__quickfix-loc">L{iss.line}</span>
+                    <span className="aipane__quickfix-msg">{iss.message}</span>
+                  </button>
+                ))}
+                <div className="aipane__quickfix-footer">
+                  <button
+                    type="button"
+                    className="mini mini--primary"
+                    data-testid={`codeblock-quickfix-all-${msgIdx}-${codeIdx}`}
+                    onClick={() => {
+                      setQuickFixOpenIdx(null);
+                      onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path });
+                    }}
+                  >
+                    <Codicon name="wand" size={12} />
+                    <span>Fix All Inline</span>
+                  </button>
+                  {aiOnline && (
+                    <button
+                      type="button"
+                      className="mini"
+                      data-testid={`codeblock-quickfix-ai-${msgIdx}-${codeIdx}`}
+                      onClick={() => {
+                        setQuickFixOpenIdx(null);
+                        onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path }, undefined, true);
+                      }}
+                    >
+                      AI Repair Inline
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="mini"
+                    onClick={() => {
+                      setQuickFixOpenIdx(null);
+                      onInsertCode(seg.code);
+                    }}
+                  >
+                    Insert into Editor
+                  </button>
+                </div>
+              </div>
+            )}
+            {activeLineRange && (
+              <div className="aipane__codeblock-linebar" data-testid={`codeblock-linebar-${msgIdx}-${codeIdx}`}>
+                <span className="aipane__codeblock-linerange">
+                  {activeLineRange.start === activeLineRange.end
+                    ? `Selected L${activeLineRange.start}`
+                    : `Selected L${activeLineRange.start}–L${activeLineRange.end}`}
+                </span>
+                <button
+                  type="button"
+                  className="mini mini--primary"
+                  data-testid={`codeblock-fix-lines-${msgIdx}-${codeIdx}`}
+                  onClick={() =>
+                    onMagicFixLines(
+                      codeIdx,
+                      { lang: seg.lang, code: seg.code, path: seg.path },
+                      activeLineRange.start,
+                      activeLineRange.end
+                    )
+                  }
+                >
+                  <Codicon name="wand" size={11} />
+                  <span>
+                    {activeLineRange.start === activeLineRange.end ? 'Magic Fix Line' : 'Magic Fix Lines'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="mini"
+                  data-testid={`codeblock-copy-lines-${msgIdx}-${codeIdx}`}
+                  onClick={() => {
+                    const text = sliceExactLines(seg.code, activeLineRange.start, activeLineRange.end);
+                    void copyText(text).then((ok) => {
+                      if (ok) onToast(`Copied exact lines L${activeLineRange.start}-L${activeLineRange.end}`, 'success');
+                    });
+                  }}
+                >
+                  Copy Lines
+                </button>
+                <button
+                  type="button"
+                  className="mini"
+                  data-testid={`codeblock-quote-lines-${msgIdx}-${codeIdx}`}
+                  onClick={() => {
+                    const text = sliceExactLines(seg.code, activeLineRange.start, activeLineRange.end);
+                    onQuoteCode(`\`\`\`${seg.lang || 'spid3r'}\n${text}\n\`\`\`\n`);
+                  }}
+                >
+                  Quote in Chat
+                </button>
+                <button
+                  type="button"
+                  className="mini"
+                  data-testid={`codeblock-insert-lines-${msgIdx}-${codeIdx}`}
+                  onClick={() => {
+                    const text = sliceExactLines(seg.code, activeLineRange.start, activeLineRange.end);
+                    onInsertCode(text);
+                  }}
+                >
+                  Insert Lines
+                </button>
+                <button type="button" className="mini" onClick={() => setLineSel(null)} title="Clear line selection">
+                  ×
+                </button>
+              </div>
+            )}
+            <pre
+              className="aipane__codeblock-body"
+              onCopy={(e) => {
+                const selected = extractSelectedCodeText(e.currentTarget);
+                const text =
+                  selected ||
+                  (activeLineRange ? sliceExactLines(seg.code, activeLineRange.start, activeLineRange.end) : '');
+                if (!text || !e.clipboardData) return;
+                e.preventDefault();
+                e.clipboardData.setData('text/plain', text);
+              }}
+            >
               <code>
-                {tokens.map((tok, ti) =>
-                  tok.kind === 'plain' ? tok.text : <span key={ti} className={`tok-${tok.kind}`}>{tok.text}</span>
-                )}
+                {lineRows.map((rowToks, rowIdx) => {
+                  const ln = rowIdx + 1;
+                  const isLineSelected =
+                    Boolean(activeLineRange) &&
+                    ln >= (activeLineRange?.start ?? 0) &&
+                    ln <= (activeLineRange?.end ?? 0);
+                  return (
+                    <div
+                      key={ln}
+                      className={`aipane__code-line${isLineSelected ? ' is-selected' : ''}`}
+                      data-line={ln}
+                      onContextMenu={(e) => {
+                        if (streaming || error) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setQuickFixOpenIdx(null);
+                        setCtxMenu({ codeIdx, line: ln, x: e.clientX, y: e.clientY });
+                      }}
+                    >
+                      <button
+                        type="button"
+                        className="aipane__code-ln"
+                        data-testid={`codeblock-ln-${msgIdx}-${codeIdx}-${ln}`}
+                        title={`Select line ${ln} (Shift+Click for range)`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setLineSel((cur) => {
+                            if (e.shiftKey && cur && cur.codeIdx === codeIdx) {
+                              const lo = Math.min(cur.anchor, ln);
+                              const hi = Math.max(cur.anchor, ln);
+                              return { codeIdx, anchor: cur.anchor, start: lo, end: hi };
+                            }
+                            if (cur && cur.codeIdx === codeIdx && cur.start === ln && cur.end === ln) {
+                              return null;
+                            }
+                            return { codeIdx, anchor: ln, start: ln, end: ln };
+                          });
+                        }}
+                      >
+                        {ln}
+                      </button>
+                      <span className="aipane__code-text">
+                        {rowToks.length > 0
+                          ? rowToks.map((tok: CodeToken, ti: number) =>
+                              tok.kind === 'plain' ? (
+                                tok.text
+                              ) : (
+                                <span key={ti} className={`tok-${tok.kind}`}>
+                                  {tok.text}
+                                </span>
+                              )
+                            )
+                          : '\u200B'}
+                      </span>
+                    </div>
+                  );
+                })}
               </code>
             </pre>
+            {ctxMenu?.codeIdx === codeIdx && (
+              <div
+                className="aipane__ctx-menu"
+                data-testid="codeblock-context-menu"
+                role="menu"
+                style={{
+                  left: Math.max(8, Math.min(ctxMenu.x, window.innerWidth - 236)),
+                  top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 200)),
+                }}
+              >
+                <button
+                  type="button"
+                  className="aipane__ctx-item"
+                  data-testid="codeblock-ctx-fix-line"
+                  onClick={() => {
+                    const targetLine = ctxMenu.line;
+                    setCtxMenu(null);
+                    onMagicFixLines(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path }, targetLine, targetLine);
+                  }}
+                >
+                  <Codicon name="wand" size={12} />
+                  <span>Magic Fix Line {ctxMenu.line}</span>
+                </button>
+                {activeLineRange && activeLineRange.end > activeLineRange.start && (
+                  <button
+                    type="button"
+                    className="aipane__ctx-item"
+                    data-testid="codeblock-ctx-fix-range"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      onMagicFixLines(
+                        codeIdx,
+                        { lang: seg.lang, code: seg.code, path: seg.path },
+                        activeLineRange.start,
+                        activeLineRange.end
+                      );
+                    }}
+                  >
+                    <Codicon name="wand" size={12} />
+                    <span>
+                      Magic Fix L{activeLineRange.start}–L{activeLineRange.end}
+                    </span>
+                  </button>
+                )}
+                {canFix && (
+                  <button
+                    type="button"
+                    className="aipane__ctx-item"
+                    data-testid="codeblock-ctx-fix-block"
+                    onClick={() => {
+                      setCtxMenu(null);
+                      onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path });
+                    }}
+                  >
+                    <Codicon name="sparkle" size={12} />
+                    <span>Magic Fix Entire Block</span>
+                  </button>
+                )}
+                <div className="aipane__ctx-sep" />
+                <button
+                  type="button"
+                  className="aipane__ctx-item"
+                  onClick={() => {
+                    const lineText = sliceExactLines(seg.code, ctxMenu.line, ctxMenu.line);
+                    setCtxMenu(null);
+                    void copyText(lineText).then((ok) => {
+                      if (ok) onToast(`Copied line ${ctxMenu.line}`, 'success');
+                    });
+                  }}
+                >
+                  <Codicon name="copy" size={12} />
+                  <span>Copy Line {ctxMenu.line}</span>
+                </button>
+                <button
+                  type="button"
+                  className="aipane__ctx-item"
+                  onClick={() => {
+                    const lineText = sliceExactLines(seg.code, ctxMenu.line, ctxMenu.line);
+                    setCtxMenu(null);
+                    onInsertCode(lineText);
+                  }}
+                >
+                  <Codicon name="insert" size={12} />
+                  <span>Insert Line {ctxMenu.line} at Cursor</span>
+                </button>
+              </div>
+            )}
           </div>
         );
       })}

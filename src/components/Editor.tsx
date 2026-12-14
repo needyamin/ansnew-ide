@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
 import * as monaco from 'monaco-editor';
 import { SPID3R_LANGUAGE } from '../lib/monaco-setup';
 import { recordSuggestionAccepted } from '../lib/completion';
+import { normalizeCodeText, recordEditorCopy } from '../lib/editor-clipboard';
 import { pathToUri } from '../lib/uri';
 import { detectCodeIssues, findFunctionsInSource } from '../lib/magic-fix';
 import { type IdeSettings } from '../lib/settings';
@@ -45,7 +46,8 @@ function ensureQuickFixProvider() {
             (m) => m.startLineNumber >= fn.startLine && m.startLineNumber <= fn.endLine
           );
           const totalIssues = markerIssues.length + localIssues.length;
-          const title = totalIssues > 0 ? `✨ Magic Fix (${totalIssues})` : '✨ Magic Fix';
+          if (totalIssues === 0) continue;
+          const title = `✨ Magic Fix (${totalIssues})`;
           lenses.push({
             range: new monaco.Range(fn.startLine, 1, fn.startLine, 1),
             id: `magic-fix-${fn.name}-${fn.startLine}`,
@@ -59,6 +61,8 @@ function ensureQuickFixProvider() {
               arguments: [
                 {
                   path: relPath,
+                  uri: model.uri.toString(),
+                  scope: 'function',
                   fnName: fn.name,
                   startLine: fn.startLine,
                   endLine: fn.endLine,
@@ -110,6 +114,8 @@ function ensureQuickFixProvider() {
                 arguments: [
                   {
                     path: relPath,
+                    uri: model.uri.toString(),
+                    scope: enclosing ? 'function' : 'file',
                     fnName: enclosing?.name || relPath,
                     startLine,
                     endLine,
@@ -148,6 +154,8 @@ function ensureQuickFixProvider() {
             arguments: [
               {
                 path: relPath,
+                uri: model.uri.toString(),
+                scope: enclosing ? 'function' : 'selection',
                 fnName: enclosing?.name || 'selection',
                 startLine,
                 endLine,
@@ -265,6 +273,7 @@ interface Props {
   onCursorChange: (line: number, column: number, selected: number) => void;
   onSave: (targetPath?: string) => void;
   onFormat: (targetPath?: string) => void;
+  onOpenFile?: (path: string, name: string) => void;
   onOpenPalette: () => void;
   onQuickOpen: () => void;
   onOpenWizard?: () => void;
@@ -279,6 +288,31 @@ interface Props {
   onToast?: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
+/** Capture active Monaco selection (or full current line) into exact-line clipboard tracker. */
+function captureEditorSelectionCopy(ed: monaco.editor.IStandaloneCodeEditor, activePath: string | null | undefined) {
+  const model = ed.getModel();
+  if (!model || !activePath) return;
+  const sel = ed.getSelection();
+  if (!sel) return;
+  let startLine = sel.startLineNumber;
+  let endLine = sel.endLineNumber;
+  let text = sel.isEmpty() ? '' : model.getValueInRange(sel);
+  if (!text) {
+    startLine = sel.positionLineNumber;
+    endLine = sel.positionLineNumber;
+    text = model.getLineContent(startLine);
+  } else if (sel.endColumn === 1 && endLine > startLine) {
+    endLine -= 1;
+  }
+  recordEditorCopy({
+    path: activePath,
+    startLine,
+    endLine,
+    language: model.getLanguageId(),
+    text: normalizeCodeText(text),
+  });
+}
+
 /**
  * One Monaco instance is reused across tabs; documents live as separate models
  * so undo history, scroll position and cursor survive tab switches.
@@ -287,6 +321,7 @@ export function Editor({
   onCursorChange,
   onSave,
   onFormat,
+  onOpenFile,
   onOpenPalette,
   onQuickOpen,
   onOpenWizard,
@@ -299,6 +334,7 @@ export function Editor({
   onSwitchPreviewTarget,
   onToast,
 }: Props) {
+  const [dropTargetPane, setDropTargetPane] = useState<'primary' | 'split' | null>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const splitHostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -344,8 +380,28 @@ export function Editor({
 
   // Callbacks are read through refs so the editor is created exactly once and
   // never needs to be torn down when a handler identity changes.
-  const cbRef = useRef({ onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange, onToggleBreakpoint });
-  cbRef.current = { onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange, onToggleBreakpoint };
+  const cbRef = useRef({
+    onCursorChange,
+    onSave,
+    onFormat,
+    onOpenFile,
+    onOpenPalette,
+    onQuickOpen,
+    onContentChange,
+    onToggleBreakpoint,
+    onToast,
+  });
+  cbRef.current = {
+    onCursorChange,
+    onSave,
+    onFormat,
+    onOpenFile,
+    onOpenPalette,
+    onQuickOpen,
+    onContentChange,
+    onToggleBreakpoint,
+    onToast,
+  };
 
   /** Attaches cursor tracking, global IDE shortcuts, and inline AI accept to either editor pane. */
   const attachEditorBindings = useCallback(
@@ -391,6 +447,164 @@ export function Editor({
         cbRef.current.onOpenPalette()
       );
       ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => cbRef.current.onQuickOpen());
+
+      disposables.push(
+        ed.addAction({
+          id: 'spid3r.magicFixLine',
+          label: '✨ Magic Fix: Current Line',
+          keybindings: [monaco.KeyMod.Alt | monaco.KeyMod.Shift | monaco.KeyCode.Period],
+          contextMenuGroupId: '1_modification',
+          contextMenuOrder: 1.1,
+          run: (activeEd) => {
+            const model = activeEd.getModel();
+            const pos = activeEd.getPosition();
+            const relPath = panePath() || model?.uri.path.replace(/^\/+/, '');
+            if (!model || !pos || !relPath) return;
+            window.dispatchEvent(
+              new CustomEvent('spid3r:magic-fix-function', {
+                detail: {
+                  path: relPath,
+                  uri: model.uri.toString(),
+                  scope: 'line',
+                  fnName: `line ${pos.lineNumber}`,
+                  startLine: pos.lineNumber,
+                  endLine: pos.lineNumber,
+                  language: model.getLanguageId(),
+                },
+              })
+            );
+          },
+        }),
+        ed.addAction({
+          id: 'spid3r.magicFixSelection',
+          label: '✨ Magic Fix: Selected Lines',
+          precondition: 'editorHasSelection',
+          contextMenuGroupId: '1_modification',
+          contextMenuOrder: 1.2,
+          run: (activeEd) => {
+            const model = activeEd.getModel();
+            const sel = activeEd.getSelection();
+            const relPath = panePath() || model?.uri.path.replace(/^\/+/, '');
+            if (!model || !sel || sel.isEmpty() || !relPath) return;
+            const startLine = sel.startLineNumber;
+            const endLine = sel.endColumn === 1 && sel.endLineNumber > startLine ? sel.endLineNumber - 1 : sel.endLineNumber;
+            window.dispatchEvent(
+              new CustomEvent('spid3r:magic-fix-function', {
+                detail: {
+                  path: relPath,
+                  uri: model.uri.toString(),
+                  scope: 'selection',
+                  fnName: startLine === endLine ? `line ${startLine}` : `L${startLine}-L${endLine}`,
+                  startLine,
+                  endLine,
+                  language: model.getLanguageId(),
+                },
+              })
+            );
+          },
+        }),
+        ed.addAction({
+          id: 'spid3r.magicFixCurrentFunction',
+          label: '✨ Magic Fix: Entire Function',
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Period],
+          contextMenuGroupId: '1_modification',
+          contextMenuOrder: 1.3,
+          run: (activeEd) => {
+            const model = activeEd.getModel();
+            const pos = activeEd.getPosition();
+            const relPath = panePath() || model?.uri.path.replace(/^\/+/, '');
+            if (!model || !pos || !relPath) return;
+            const langId = model.getLanguageId();
+            const functions = findFunctionsInSource(model.getValue(), langId);
+            const enclosing = functions.find(
+              (fn) => pos.lineNumber >= fn.startLine && pos.lineNumber <= fn.endLine
+            );
+            const markers = monaco.editor.getModelMarkers({ resource: model.uri });
+            const relevantMarker = enclosing
+              ? markers.find((m) => m.startLineNumber >= enclosing.startLine && m.startLineNumber <= enclosing.endLine)
+              : markers.find((m) => m.startLineNumber === pos.lineNumber) ?? markers[0];
+            window.dispatchEvent(
+              new CustomEvent('spid3r:magic-fix-function', {
+                detail: {
+                  path: relPath,
+                  uri: model.uri.toString(),
+                  scope: enclosing ? 'function' : 'file',
+                  fnName: enclosing?.name || relPath,
+                  startLine: enclosing ? enclosing.startLine : 1,
+                  endLine: enclosing ? enclosing.endLine : model.getLineCount(),
+                  language: langId,
+                  diagnostic: relevantMarker
+                    ? {
+                        code: String(relevantMarker.code || ''),
+                        message: relevantMarker.message,
+                        line: relevantMarker.startLineNumber,
+                      }
+                    : null,
+                },
+              })
+            );
+          },
+        })
+      );
+
+      disposables.push(
+        ed.addAction({
+          id: 'spid3r.addSelectionToChat',
+          label: 'AI: Add Selection / Exact Lines to Chat',
+          keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyL],
+          contextMenuGroupId: 'ai',
+          contextMenuOrder: 2,
+          run: (activeEd) => {
+            const model = activeEd.getModel();
+            const relPath = panePath();
+            if (!model || !relPath) return;
+            const sel = activeEd.getSelection();
+            if (!sel) return;
+            let startLine = sel.startLineNumber;
+            let endLine = sel.endLineNumber;
+            let code = sel.isEmpty() ? '' : model.getValueInRange(sel);
+            if (!code) {
+              startLine = sel.positionLineNumber;
+              endLine = sel.positionLineNumber;
+              code = model.getLineContent(startLine);
+            } else if (sel.endColumn === 1 && endLine > startLine) {
+              endLine -= 1;
+            }
+            window.dispatchEvent(
+              new CustomEvent('spid3r:chat-attach-snippet', {
+                detail: {
+                  path: relPath,
+                  startLine,
+                  endLine,
+                  language: model.getLanguageId(),
+                  code: normalizeCodeText(code),
+                },
+              })
+            );
+          },
+        })
+      );
+
+      const domNode = ed.getDomNode();
+      if (domNode) {
+        const onCopyCapture = () => captureEditorSelectionCopy(ed, panePath());
+        domNode.addEventListener('copy', onCopyCapture, true);
+        domNode.addEventListener('cut', onCopyCapture, true);
+        disposables.push({
+          dispose: () => {
+            domNode.removeEventListener('copy', onCopyCapture, true);
+            domNode.removeEventListener('cut', onCopyCapture, true);
+          },
+        });
+      }
+      // Monaco may write directly via navigator.clipboard without firing a DOM copy event.
+      disposables.push(
+        ed.onKeyDown((ev) => {
+          if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (ev.keyCode === monaco.KeyCode.KeyC || ev.keyCode === monaco.KeyCode.KeyX)) {
+            captureEditorSelectionCopy(ed, panePath());
+          }
+        })
+      );
       return disposables;
     },
     []
@@ -745,9 +959,13 @@ export function Editor({
           : editorRef.current;
       if (!id || !editor) return;
       editor.focus();
+      if (id === 'editor.action.clipboardCopyAction') {
+        const p = focusedPaneRef.current === 'split' ? stateRef.current.splitPath : stateRef.current.activePath;
+        captureEditorSelectionCopy(editor, p);
+      }
       if (id === 'editor.action.clipboardPasteAction') {
         try {
-          const text = await navigator.clipboard.readText();
+          const text = normalizeCodeText(await navigator.clipboard.readText());
           const sel = editor.getSelection();
           if (sel) {
             editor.executeEdits('menu-paste', [{ range: sel, text, forceMoveMarkers: true }]);
@@ -772,6 +990,57 @@ export function Editor({
     return () => window.removeEventListener('spid3r:editor-action', onAction as EventListener);
   }, []);
 
+  const handleEditorDragOver = (e: ReactDragEvent<HTMLDivElement>, pane: 'primary' | 'split') => {
+    const types = e.dataTransfer?.types ?? [];
+    if (
+      types.includes('application/x-spid3r-codeblock') ||
+      types.includes('application/x-spid3r-file') ||
+      types.includes('text/plain')
+    ) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (dropTargetPane !== pane) setDropTargetPane(pane);
+    }
+  };
+
+  const handleEditorDrop = (e: ReactDragEvent<HTMLDivElement>, pane: 'primary' | 'split') => {
+    setDropTargetPane(null);
+    const fileDrop = e.dataTransfer?.getData('application/x-spid3r-file');
+    if (fileDrop) {
+      e.preventDefault();
+      cbRef.current.onOpenFile?.(fileDrop, fileDrop.split('/').pop() || fileDrop);
+      return;
+    }
+
+    const rawBlock = e.dataTransfer?.getData('application/x-spid3r-codeblock');
+    let textToInsert = '';
+    if (rawBlock) {
+      try {
+        const parsed = JSON.parse(rawBlock) as { code?: string };
+        textToInsert = normalizeCodeText(parsed.code || '');
+      } catch {
+        textToInsert = '';
+      }
+    }
+    if (!textToInsert) {
+      textToInsert = normalizeCodeText(e.dataTransfer?.getData('text/plain') || '');
+    }
+    if (!textToInsert) return;
+
+    const ed = pane === 'split' ? splitEditorRef.current : editorRef.current;
+    const model = ed?.getModel();
+    if (!ed || !model) return;
+    e.preventDefault();
+
+    const target = ed.getTargetAtClientPoint(e.clientX, e.clientY);
+    const pos = target?.position ?? ed.getPosition() ?? new monaco.Position(model.getLineCount(), model.getLineMaxColumn(model.getLineCount()));
+    const range = new monaco.Range(pos.lineNumber, pos.column, pos.lineNumber, pos.column);
+    ed.executeEdits('spid3r-chat-drop', [{ range, text: textToInsert, forceMoveMarkers: true }]);
+    ed.focus();
+    ed.revealPositionInCenterIfOutsideViewport(pos);
+    cbRef.current.onToast?.('Dropped code into editor.', 'success');
+  };
+
   const activeTab = state.tabs.find((t) => t.path === state.activePath);
   const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
   const activeIsPreview = Boolean(activeTab && isPreviewTab(activeTab));
@@ -785,7 +1054,16 @@ export function Editor({
         style={{ display: activeTab ? 'flex' : 'none' }}
       >
         <div className="editor-split__primary">
-          <div ref={hostRef} className="editor-host" style={{ display: activeIsPreview ? 'none' : undefined }} />
+          <div
+            ref={hostRef}
+            className={`editor-host${dropTargetPane === 'primary' ? ' is-code-drop-target' : ''}`}
+            style={{ display: activeIsPreview ? 'none' : undefined }}
+            onDragOver={(e) => handleEditorDragOver(e, 'primary')}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTargetPane(null);
+            }}
+            onDrop={(e) => handleEditorDrop(e, 'primary')}
+          />
           {activeTab && activeIsPreview && (
             <PreviewTabView
               target={activeTab.previewTarget || (activeTab.path.endsWith('mobile-preview') ? 'mobile-preview' : 'web')}
@@ -841,7 +1119,15 @@ export function Editor({
                 onToast={onToast}
               />
             ) : (
-              <div ref={splitHostRef} className="editor-host editor-host--split" />
+              <div
+                ref={splitHostRef}
+                className={`editor-host editor-host--split${dropTargetPane === 'split' ? ' is-code-drop-target' : ''}`}
+                onDragOver={(e) => handleEditorDragOver(e, 'split')}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTargetPane(null);
+                }}
+                onDrop={(e) => handleEditorDrop(e, 'split')}
+              />
             )}
           </div>
         )}

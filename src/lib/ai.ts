@@ -1018,7 +1018,7 @@ export class AiClient {
         );
       } else {
         handlers.onError?.(
-          'AI request timed out — the bridge is not running. Start Spid3r Studio (start.bat), then press Retry.'
+          'AI request timed out — the bridge is not running. Start ANSNEW IDE (start.bat), then press Retry.'
         );
       }
     })();
@@ -1086,7 +1086,7 @@ export class AiClient {
       }
       throw new Error(
         `AI status unavailable after ${rounds} attempts — the bridge is not running. ` +
-          `Start Spid3r Studio (start.bat); the IDE reconnects by itself once it is up. (${String(lastError).slice(0, 80)})`
+          `Start ANSNEW IDE (start.bat); the IDE reconnects by itself once it is up. (${String(lastError).slice(0, 80)})`
       );
     })();
   }

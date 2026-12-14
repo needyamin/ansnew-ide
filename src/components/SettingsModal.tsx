@@ -71,7 +71,7 @@ export function SettingsModal({ settings, themeMode, onChange, onThemeChange, on
               Editor preferences, auto-save behavior, and workspace UI theme (Ctrl+,).
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className="modal__head-actions">
             <button
               type="button"
               className={`mini${tab === 'ui' ? ' is-active' : ''}`}

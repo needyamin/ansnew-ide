@@ -836,7 +836,7 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
           modeRef.current = msg.pty ? 'pty' : 'line';
           setMode(msg.pty ? 'pty' : 'line');
           setConnState('connected');
-          term.writeln(`\x1b[90mSpid3r Studio terminal — ${msg.cwd}\x1b[0m`);
+          term.writeln(`\x1b[90mANSNEW IDE terminal — ${msg.cwd}\x1b[0m`);
           if (!msg.pty) {
             term.writeln('\x1b[33m(line mode: node-pty unavailable)\x1b[0m');
             term.writeln('');

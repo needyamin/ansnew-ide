@@ -1,9 +1,9 @@
 /**
- * Build Windows release deliverables for Spid3r IDE:
- *   - Native Windows launcher (`Spid3rIDE.exe`) with embedded multi-res icon
- *   - NSIS installer (`deliverables/Spid3r-IDE-<ver>-win-x64-setup.exe`)
- *   - Signed MSIX package (`deliverables/Spid3r-IDE-<ver>-win-x64.msix`)
- *   - Portable ZIP archive (`deliverables/Spid3r-IDE-<ver>-win-x64-portable.zip`)
+ * Build Windows release deliverables for ANSNEW IDE:
+ *   - Native Windows launcher (`ANSNEWIDE.exe`) with embedded multi-res icon
+ *   - NSIS installer (`deliverables/ANSNEW-IDE-<ver>-win-x64-setup.exe`)
+ *   - Signed MSIX package (`deliverables/ANSNEW-IDE-<ver>-win-x64.msix`)
+ *   - Portable ZIP archive (`deliverables/ANSNEW-IDE-<ver>-win-x64-portable.zip`)
  *   - SHA-256 checksums (`deliverables/SHA256SUMS.txt`)
  *
  * Usage:
@@ -24,6 +24,26 @@ const MSIX_ASSETS_DIR = path.join(ASSETS_DIR, 'msix');
 const LAUNCHER_CS = path.join(ROOT, 'installer', 'launcher', 'Spid3rIDE.cs');
 const NSI_SCRIPT = path.join(ROOT, 'installer', 'nsis', 'spid3r-ide.nsi');
 const MANIFEST_TMPL = path.join(ROOT, 'installer', 'msix', 'AppxManifest.template.xml');
+const STORE_CONFIG_PATH = path.join(ROOT, 'installer', 'msix', 'store-config.json');
+
+function readStoreConfig() {
+  try {
+    if (fs.existsSync(STORE_CONFIG_PATH)) {
+      return JSON.parse(fs.readFileSync(STORE_CONFIG_PATH, 'utf8'));
+    }
+  } catch {
+    /* ignore */
+  }
+  return {
+    displayName: 'ANSNEW IDE',
+    identityName: 'ANSNEWTECH.ANSNEWIDE',
+    publisher: 'CN=087A9974-75CB-44FC-B893-8D3999E5E5E5',
+    publisherDisplayName: 'ANSNEW TECH.',
+    packageFamilyName: 'ANSNEWTECH.ANSNEWIDE_7gnedkmjvvvj0',
+    packageSid: 'S-1-15-2-3530444820-1289321807-3685337911-1260474331-1462988451-2768739580-3567702998',
+    storeId: '9N4QWP2205LJ',
+  };
+}
 
 const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
@@ -204,11 +224,11 @@ function compileLauncher(cscExe, versions, outExePath, iconPath) {
       asmInfoPath,
       [
         'using System.Reflection;',
-        '[assembly: AssemblyTitle("Spid3r IDE")]',
+        '[assembly: AssemblyTitle("ANSNEW IDE")]',
         '[assembly: AssemblyDescription("All-in-one IDE for Spid3r Language, AppStudio, and Spid3rWeb")]',
-        '[assembly: AssemblyCompany("Ansnew")]',
-        '[assembly: AssemblyProduct("Spid3r IDE")]',
-        '[assembly: AssemblyCopyright("Copyright (C) Ansnew")]',
+        '[assembly: AssemblyCompany("ANSNEW TECH.")]',
+        '[assembly: AssemblyProduct("ANSNEW IDE")]',
+        '[assembly: AssemblyCopyright("Copyright (C) ANSNEW TECH.")]',
         `[assembly: AssemblyVersion("${versions.fourPart}")]`,
         `[assembly: AssemblyFileVersion("${versions.fourPart}")]`,
         `[assembly: AssemblyInformationalVersion("${versions.semver}")]`,
@@ -239,7 +259,7 @@ function stagePayload(stageDir, launcherExePath) {
   fs.rmSync(stageDir, { recursive: true, force: true });
   fs.mkdirSync(stageDir, { recursive: true });
 
-  fs.copyFileSync(launcherExePath, path.join(stageDir, 'Spid3rIDE.exe'));
+  fs.copyFileSync(launcherExePath, path.join(stageDir, 'ANSNEWIDE.exe'));
   fs.copyFileSync(path.join(ASSETS_DIR, 'spid3r-ide.ico'), path.join(stageDir, 'spid3r-ide.ico'));
 
   copyDirFiltered(path.join(ROOT, 'dist'), path.join(stageDir, 'dist'));
@@ -309,12 +329,12 @@ function stagePayload(stageDir, launcherExePath) {
   fs.writeFileSync(
     path.join(stageDir, 'README.txt'),
     [
-      'Spid3r IDE — Windows x64',
+      'ANSNEW IDE — Windows x64',
       '',
       'LAUNCH',
-      '  Double-click Spid3rIDE.exe (or use the Start Menu / Desktop shortcut).',
+      '  Double-click ANSNEWIDE.exe (or use the Start Menu / Desktop shortcut).',
       '  All user data, models, SDKs, projects, and workspaces live cleanly under',
-      '  %LOCALAPPDATA%\\Spid3rIDE\\ so the application directory stays read-only safe.',
+      '  %LOCALAPPDATA%\\ANSNEWIDE\\ so the application directory stays read-only safe.',
       '',
       'REQUIREMENTS',
       '  Node.js 22 runtime is bundled in node\\node.exe.',
@@ -327,7 +347,7 @@ function stagePayload(stageDir, launcherExePath) {
   fs.writeFileSync(
     path.join(stageDir, 'THIRD-PARTY-NOTICES.txt'),
     [
-      'Spid3r IDE — Third-Party Notices',
+      'ANSNEW IDE — Third-Party Notices',
       '',
       'Node.js — MIT (https://nodejs.org)',
       'Monaco Editor — MIT (https://microsoft.github.io/monaco-editor/)',
@@ -339,19 +359,20 @@ function stagePayload(stageDir, launcherExePath) {
   );
 }
 
-function getSigningMaterial(tmpDir) {
+function getSigningMaterial(tmpDir, storeConfig) {
   const b64 = String(process.env.WINDOWS_CERT_BASE64 || '').trim();
   const password = String(process.env.WINDOWS_CERT_PASSWORD || '').trim();
+  const defaultPublisher = storeConfig.publisher || 'CN=087A9974-75CB-44FC-B893-8D3999E5E5E5';
   if (b64) {
     const pfxPath = path.join(tmpDir, 'release-signing.pfx');
     fs.writeFileSync(pfxPath, Buffer.from(b64, 'base64'));
-    const publisher = String(process.env.WINDOWS_CERT_SUBJECT || 'CN=Ansnew').trim();
+    const publisher = String(process.env.WINDOWS_CERT_SUBJECT || defaultPublisher).trim();
     return { pfxPath, password, publisher, thumbprint: null, isSelfSigned: false, cerPath: null };
   }
 
-  const publisher = String(process.env.WINDOWS_CERT_SUBJECT || 'CN=Ansnew').trim();
+  const publisher = String(process.env.WINDOWS_CERT_SUBJECT || defaultPublisher).trim();
   const pfxPath = path.join(tmpDir, 'selfsigned-signing.pfx');
-  const cerPath = path.join(OUT_ROOT, 'Spid3r-IDE-SelfSigned.cer');
+  const cerPath = path.join(OUT_ROOT, 'ANSNEW-IDE-SelfSigned.cer');
   const genPass = crypto.randomBytes(16).toString('hex');
   const psPath = path.join(tmpDir, 'make-selfsigned.ps1');
   const esc = (s) => s.replace(/'/g, "''");
@@ -399,7 +420,7 @@ function cleanupTempCert(thumbprint) {
 function signBinary(signtoolExe, filePath, signing) {
   const args = ['sign', '/fd', 'SHA256', '/f', signing.pfxPath];
   if (signing.password) args.push('/p', signing.password);
-  args.push('/d', 'Spid3r IDE', '/du', 'https://github.com/needyamin/ansnew-ide');
+  args.push('/d', 'ANSNEW IDE', '/du', 'https://github.com/needyamin/ansnew-ide');
   if (!signing.isSelfSigned) {
     args.push('/tr', 'http://timestamp.digicert.com', '/td', 'SHA256');
   }
@@ -442,6 +463,7 @@ function main() {
 
   const opts = parseArgs(process.argv.slice(2));
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const storeConfig = readStoreConfig();
   const versions = normalizeVersions(opts.version || pkg.version);
 
   const cscExe = findCsc();
@@ -484,10 +506,10 @@ function main() {
   try {
     if (!opts.noSign && signtoolExe) {
       console.log('· preparing code signing certificate');
-      signing = getSigningMaterial(tmpSignDir);
+      signing = getSigningMaterial(tmpSignDir, storeConfig);
     }
 
-    const compiledExe = path.join(tmpSignDir, 'Spid3rIDE.exe');
+    const compiledExe = path.join(tmpSignDir, 'ANSNEWIDE.exe');
     console.log(`· compiling native Windows launcher (v${versions.fourPart})`);
     compileLauncher(cscExe, versions, compiledExe, path.join(ASSETS_DIR, 'spid3r-ide.ico'));
     if (signing && signtoolExe) {
@@ -497,8 +519,8 @@ function main() {
     stagePayload(stageDir, compiledExe);
 
     // Smoke-check staged launcher CLI health gate
-    run(path.join(stageDir, 'Spid3rIDE.exe'), ['--check'], { cwd: stageDir });
-    console.log('  ✓ Spid3rIDE.exe --check passed');
+    run(path.join(stageDir, 'ANSNEWIDE.exe'), ['--check'], { cwd: stageDir });
+    console.log('  ✓ ANSNEWIDE.exe --check passed');
 
     const releaseFiles = [];
     if (signing?.cerPath && fs.existsSync(signing.cerPath)) {
@@ -506,7 +528,7 @@ function main() {
     }
 
     if (needNsis) {
-      const nsisOut = path.join(OUT_ROOT, `Spid3r-IDE-${versions.semver}-win-x64-setup.exe`);
+      const nsisOut = path.join(OUT_ROOT, `ANSNEW-IDE-${versions.semver}-win-x64-setup.exe`);
       fs.rmSync(nsisOut, { force: true });
       console.log(`· building NSIS installer -> ${path.relative(ROOT, nsisOut)}`);
       run(makensisExe, [
@@ -525,13 +547,13 @@ function main() {
     }
 
     if (needMsix) {
-      const msixOut = path.join(OUT_ROOT, `Spid3r-IDE-${versions.semver}-win-x64.msix`);
+      const msixOut = path.join(OUT_ROOT, `ANSNEW-IDE-${versions.semver}-win-x64.msix`);
       fs.rmSync(msixOut, { force: true });
       fs.rmSync(msixStageDir, { recursive: true, force: true });
       copyDirFiltered(stageDir, msixStageDir);
       copyDirFiltered(MSIX_ASSETS_DIR, path.join(msixStageDir, 'Assets'));
 
-      const publisher = signing?.publisher || 'CN=Ansnew';
+      const publisher = signing?.publisher || storeConfig.publisher || 'CN=087A9974-75CB-44FC-B893-8D3999E5E5E5';
       const tmpl = fs.readFileSync(MANIFEST_TMPL, 'utf8');
       const manifestXml = tmpl
         .replaceAll('{{VERSION_4}}', versions.fourPart)
@@ -550,7 +572,7 @@ function main() {
     }
 
     if (!opts.noZip) {
-      const zipOut = path.join(OUT_ROOT, `Spid3r-IDE-${versions.semver}-win-x64-portable.zip`);
+      const zipOut = path.join(OUT_ROOT, `ANSNEW-IDE-${versions.semver}-win-x64-portable.zip`);
       fs.rmSync(zipOut, { force: true });
       console.log(`· compressing portable ZIP -> ${path.relative(ROOT, zipOut)}`);
       run('powershell', [

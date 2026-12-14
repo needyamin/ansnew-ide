@@ -90,9 +90,9 @@ jobs:
         run: |
           $ver = "${{ steps.meta.outputs.version }}"
           $expected = @(
-            "deliverables/Spid3r-IDE-$ver-win-x64-setup.exe",
-            "deliverables/Spid3r-IDE-$ver-win-x64.msix",
-            "deliverables/Spid3r-IDE-$ver-win-x64-portable.zip",
+            "deliverables/ANSNEW-IDE-$ver-win-x64-setup.exe",
+            "deliverables/ANSNEW-IDE-$ver-win-x64.msix",
+            "deliverables/ANSNEW-IDE-$ver-win-x64-portable.zip",
             "deliverables/SHA256SUMS.txt"
           )
           foreach ($f in $expected) {
@@ -104,12 +104,12 @@ jobs:
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: spid3r-ide-win-x64-${{ steps.meta.outputs.version }}
+          name: ansnew-ide-win-x64-${{ steps.meta.outputs.version }}
           path: |
-            deliverables/Spid3r-IDE-*-win-x64-setup.exe
-            deliverables/Spid3r-IDE-*-win-x64.msix
-            deliverables/Spid3r-IDE-*-win-x64-portable.zip
-            deliverables/Spid3r-IDE-SelfSigned.cer
+            deliverables/ANSNEW-IDE-*-win-x64-setup.exe
+            deliverables/ANSNEW-IDE-*-win-x64.msix
+            deliverables/ANSNEW-IDE-*-win-x64-portable.zip
+            deliverables/ANSNEW-IDE-SelfSigned.cer
             deliverables/SHA256SUMS.txt
           if-no-files-found: error
 
@@ -120,24 +120,24 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Spid3r IDE ${{ steps.meta.outputs.tag }}
+          name: ANSNEW IDE ${{ steps.meta.outputs.tag }}
           draft: false
           prerelease: false
           generate_release_notes: true
           body: |
-            ## Spid3r IDE ${{ steps.meta.outputs.tag }} (Windows x64)
+            ## ANSNEW IDE ${{ steps.meta.outputs.tag }} (Windows x64)
 
             ### Downloads
-            - **`Spid3r-IDE-${{ steps.meta.outputs.version }}-win-x64-setup.exe`** — Standard Windows NSIS installer with Start Menu & Desktop shortcuts, app logo, and uninstaller.
-            - **`Spid3r-IDE-${{ steps.meta.outputs.version }}-win-x64.msix`** — Windows App Package (MSIX) with Start/Tile/Splash visual assets and isolated per-user storage.
-            - **`Spid3r-IDE-${{ steps.meta.outputs.version }}-win-x64-portable.zip`** — Standalone portable Windows x64 bundle (no installation required).
+            - **`ANSNEW-IDE-${{ steps.meta.outputs.version }}-win-x64-setup.exe`** — Standard Windows NSIS installer with Start Menu & Desktop shortcuts, app logo, and uninstaller.
+            - **`ANSNEW-IDE-${{ steps.meta.outputs.version }}-win-x64.msix`** — Windows App Package (MSIX) with Microsoft Store identity (`ANSNEWTECH.ANSNEWIDE`), Start/Tile/Splash visual assets, and isolated per-user storage.
+            - **`ANSNEW-IDE-${{ steps.meta.outputs.version }}-win-x64-portable.zip`** — Standalone portable Windows x64 bundle (no installation required).
             - **`SHA256SUMS.txt`** — SHA-256 verification digests for all release assets.
 
             ### Installing the MSIX Package
-            If this release was signed with the included self-signed certificate (`Spid3r-IDE-SelfSigned.cer`), install `Spid3r-IDE-SelfSigned.cer` into **Local Machine -> Trusted People** (or **Trusted Root Certification Authorities**) before opening the `.msix` installer.
+            If this release was signed with the included self-signed certificate (`ANSNEW-IDE-SelfSigned.cer`), install `ANSNEW-IDE-SelfSigned.cer` into **Local Machine -> Trusted People** (or **Trusted Root Certification Authorities**) before opening the `.msix` installer.
           files: |
-            deliverables/Spid3r-IDE-*-win-x64-setup.exe
-            deliverables/Spid3r-IDE-*-win-x64.msix
-            deliverables/Spid3r-IDE-*-win-x64-portable.zip
-            deliverables/Spid3r-IDE-SelfSigned.cer
+            deliverables/ANSNEW-IDE-*-win-x64-setup.exe
+            deliverables/ANSNEW-IDE-*-win-x64.msix
+            deliverables/ANSNEW-IDE-*-win-x64-portable.zip
+            deliverables/ANSNEW-IDE-SelfSigned.cer
             deliverables/SHA256SUMS.txt

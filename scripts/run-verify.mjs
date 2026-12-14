@@ -18,6 +18,7 @@
  * Usage: node scripts/run-verify.mjs [verifyScript]
  */
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import path from 'node:path';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -32,6 +33,11 @@ const LOG = path.join(ROOT, 'shots', 'bridge-verify.log');
 
 /** Identifies the bridge this run started — echoed by /api/info. */
 const RUN_TOKEN = randomUUID();
+/** Isolated AI config when caller didn't supply SPID3R_AI_CONFIG so E2E never pollutes config.local.json. */
+const TEMP_AI_CONFIG = process.env.SPID3R_AI_CONFIG
+  ? null
+  : path.join(os.tmpdir(), `spid3r-verify-ai-${RUN_TOKEN}.json`);
+const EFFECTIVE_AI_CONFIG = process.env.SPID3R_AI_CONFIG || TEMP_AI_CONFIG;
 /** True once our own bridge has answered; gates the teardown `stop`. */
 let ownsBridge = false;
 
@@ -73,7 +79,13 @@ const bridge = spawn(process.execPath, ['server/bridge.js'], {
   // SPID3R_NO_WARM: the product warms the chat engine on the first /ai socket;
   // suites assert exact process counts and chip state transitions, so they
   // must see engines only where they spawn them themselves.
-  env: { ...process.env, PORT: String(PORT), SPID3R_NO_WARM: '1', SPID3R_RUN_TOKEN: RUN_TOKEN },
+  env: {
+    ...process.env,
+    PORT: String(PORT),
+    SPID3R_NO_WARM: '1',
+    SPID3R_RUN_TOKEN: RUN_TOKEN,
+    SPID3R_AI_CONFIG: EFFECTIVE_AI_CONFIG,
+  },
 });
 bridge.stdout.pipe(logStream);
 bridge.stderr.pipe(logStream);
@@ -122,7 +134,7 @@ function runVerify() {
     const child = spawn(process.execPath, [TARGET], {
       cwd: ROOT,
       stdio: 'inherit',
-      env: { ...process.env, PORT: String(PORT) },
+      env: { ...process.env, PORT: String(PORT), SPID3R_AI_CONFIG: EFFECTIVE_AI_CONFIG },
     });
     child.on('exit', (code) => resolve(code ?? 1));
   });
@@ -169,6 +181,9 @@ try {
   }
   bridge.kill();
   logStream.end();
+  if (TEMP_AI_CONFIG) {
+    fs.rmSync(TEMP_AI_CONFIG, { force: true });
+  }
   await sleep(400);
   if (bridgeExit && bridgeExit.code !== 0 && bridgeExit.code !== null) {
     console.error(`note: bridge exited with code ${bridgeExit.code}; see ${LOG}`);

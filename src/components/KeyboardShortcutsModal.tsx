@@ -94,7 +94,7 @@ export function KeyboardShortcutsModal({ onClose }: Props) {
         <div className="modal__head">
           <div>
             <div className="modal__title">Keyboard Shortcuts</div>
-            <div className="modal__sub">Spid3r Studio keybindings across Editor, Navigation, AI, and Ecosystem.</div>
+            <div className="modal__sub">ANSNEW IDE keybindings across Editor, Navigation, AI, and Ecosystem.</div>
           </div>
           <button className="mini" onClick={onClose}>
             Close

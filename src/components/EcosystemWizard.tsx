@@ -126,11 +126,11 @@ export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect
       <div ref={dialogRef} className="ecowizard" onMouseDown={(e) => e.stopPropagation()}>
         <div className="ecowizard__head">
           <div className="ecowizard__brand">
-            <img src="/company_logo.png" alt="Spid3r Logo" className="ecowizard__logo" />
+            <img src="/company_logo.png" alt="ANSNEW IDE Logo" className="ecowizard__logo" />
             <div>
-              <h2 className="ecowizard__title">Welcome to Spid3r Studio</h2>
+              <h2 className="ecowizard__title">Welcome to ANSNEW IDE</h2>
               <p className="ecowizard__sub">
-                Choose what you want to build — demo code or a blank workspace opens immediately in Spid3r Studio.
+                Choose what you want to build — demo code or a blank workspace opens immediately in ANSNEW IDE.
               </p>
             </div>
           </div>

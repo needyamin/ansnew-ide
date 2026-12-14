@@ -529,6 +529,16 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed, onTabsDeleted, onR
             .filter(Boolean)
             .join(' ')}
           style={{ paddingLeft: 8 + depth * 12 }}
+          draggable={!node.isDir && !isRenaming}
+          onDragStart={(e) => {
+            if (node.isDir || isRenaming) {
+              e.preventDefault();
+              return;
+            }
+            e.dataTransfer.effectAllowed = 'copy';
+            e.dataTransfer.setData('application/x-spid3r-file', node.path);
+            e.dataTransfer.setData('text/plain', node.path);
+          }}
           onClick={() => {
             setFocusedPath(node.path);
             if (node.isDir) void toggleDir(node);
