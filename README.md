@@ -12,6 +12,7 @@
   <a href="https://github.com/needyamin/spid3r"><img src="https://img.shields.io/badge/Spid3r-v1.7.1-0078D4?style=flat-square" alt="Spid3r Language"></a>
   <a href="https://github.com/needyamin/spid3r-studio"><img src="https://img.shields.io/badge/AppStudio-v1.5.0-2EA043?style=flat-square" alt="AppStudio"></a>
   <a href="https://github.com/needyamin/spid3r_web"><img src="https://img.shields.io/badge/Spid3rWeb-v2.0.0-8957E5?style=flat-square" alt="Spid3rWeb"></a>
+  <a href="https://github.com/needyamin/spid3r_web"><img src="https://img.shields.io/badge/ANSNEW_IDE-v0.1.0-8957E5?style=flat-square" alt="ANSNEW IDE"></a>
 </p>
 
 ---
