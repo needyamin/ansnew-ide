@@ -6,6 +6,7 @@
  * document sync, and the registration of every Monaco provider.
  */
 import * as monaco from 'monaco-editor';
+import { isCodeSuggestionEnabled, isMagicFixEnabled } from './settings';
 import { pathToUri } from './uri';
 
 type Json = any;
@@ -515,6 +516,7 @@ export class LspClient {
       monaco.languages.registerCompletionItemProvider(lang, {
         triggerCharacters: ['.'],
         provideCompletionItems: async (model, position) => {
+          if (!isCodeSuggestionEnabled()) return { suggestions: [] };
           try {
             const uri = model.uri.toString();
             this.flushChange(uri);
@@ -577,6 +579,7 @@ export class LspClient {
     this.disposables.push(
       monaco.languages.registerCodeActionProvider(lang, {
         provideCodeActions: async (model, range, context) => {
+          if (!isMagicFixEnabled()) return { actions: [], dispose: () => {} };
           try {
             const uri = model.uri.toString();
             this.flushChange(uri);

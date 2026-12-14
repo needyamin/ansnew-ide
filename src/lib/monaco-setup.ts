@@ -13,6 +13,7 @@ import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker'
 import grammarJson from '../grammar/spid3r.tmLanguage.json';
 import languageConfig from '../grammar/language-configuration.json';
 import snippets from '../grammar/snippets.json';
+import { isCodeSuggestionEnabled } from './settings';
 import { registerTextMateLanguage, fallbackMonarch } from './textmate';
 
 (self as any).MonacoEnvironment = {
@@ -213,6 +214,7 @@ export async function setupMonaco(): Promise<void> {
 
   monaco.languages.registerCompletionItemProvider(SPID3R_LANGUAGE, {
     provideCompletionItems: (model, position) => {
+      if (!isCodeSuggestionEnabled()) return { suggestions: [] };
       const word = model.getWordUntilPosition(position);
       const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, word.endColumn);
       return { suggestions: snippetItems.map((s) => ({ ...s, range })) };

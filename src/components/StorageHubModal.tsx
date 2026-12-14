@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiClient, type AiModelInfo, type DownloadProgress, type ProviderInfo } from '../lib/ai';
 import { api, type SdkEntryStatus, type SdkManagerState, type StorageOverviewResponse } from '../lib/api';
 import { useFocusTrap } from '../lib/useFocusTrap';
+import { DiscoveredModelsPanel } from './DiscoveredModelsPanel';
 import { Codicon } from './icons';
 
 export type StorageHubTab = 'storage' | 'sdks' | 'models';
@@ -789,6 +790,8 @@ export function StorageHubModal({
                   </button>
                 </div>
               </div>
+
+              <DiscoveredModelsPanel onAdopted={refreshAll} onToast={onToast} />
 
               {models
                 .filter((m) => m.backend !== 'remote' && !m.id.startsWith('custom:'))

@@ -18,6 +18,8 @@ import { spawn } from 'node:child_process';
 import { createSdkManager } from './sdk-manager.js';
 import { buildManagedPathEnv, resolveSpid3rBin, runSpid3rBuffered } from './spid3r-bin.js';
 import { createStorageManager } from './storage-manager.js';
+import { adoptDiscoveredModel, discoverExternalModels } from './ai/model-discovery.js';
+import { getModelsDir, loadManifest } from './ai/models.js';
 
 export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   const projectsOverride = String(process.env.SPID3R_PROJECTS_DIR || '').trim();
@@ -1118,6 +1120,27 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     relocateStorage: (opts) => storageManager.relocateStorage(opts),
     resetStorageInsideIde: (opts) => storageManager.resetToInsideIde(opts),
     migrateLegacyModels: (opts) => storageManager.migrateLegacyModels(opts),
+    discoverExternalModels: async ({ customDir = '' } = {}) => {
+      const manifest = await loadManifest().catch(() => ({ models: [] }));
+      return discoverExternalModels({
+        projectRoot,
+        activeModelsDir: getModelsDir(),
+        manifestModels: manifest.models ?? [],
+        extraDirs: customDir ? [customDir] : [],
+      });
+    },
+    adoptDiscoveredModel: async ({ sourcePath, modelId = null, mode, overwrite = false }) => {
+      const manifest = await loadManifest().catch(() => ({ models: [] }));
+      return adoptDiscoveredModel({
+        sourcePath,
+        modelId,
+        mode,
+        overwrite,
+        activeModelsDir: getModelsDir(),
+        manifestModels: manifest.models ?? [],
+        relocateModelsDir: (dir) => storageManager.relocateStorage({ targetRoot: dir, target: 'models', moveFiles: false }),
+      });
+    },
     purgeAllIdeData: (opts) => storageManager.purgeAllIdeData(opts),
   };
 }

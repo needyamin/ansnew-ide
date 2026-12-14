@@ -68,7 +68,7 @@ export function SettingsModal({ settings, themeMode, onChange, onThemeChange, on
           <div>
             <div className="modal__title">Settings</div>
             <div className="modal__sub">
-              Editor preferences, auto-save behavior, and workspace UI theme (Ctrl+,).
+              Editor preferences, Magic Fix, code suggestions, auto-save, and UI theme (Ctrl+,).
             </div>
           </div>
           <div className="modal__head-actions">
@@ -281,6 +281,36 @@ export function SettingsModal({ settings, themeMode, onChange, onThemeChange, on
                   data-testid="setting-formatOnSave"
                   checked={settings.formatOnSave}
                   onChange={(e) => onChange({ ...settings, formatOnSave: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row">
+                <div>
+                  <div className="settings-row__label">Editor &amp; AI: Magic Fix</div>
+                  <div className="settings-row__desc">
+                    Show Magic Fix CodeLens, Quick Fix lightbulbs, and right-click auto-fix actions in Editor and AI Chat.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  data-testid="setting-magicFixEnabled"
+                  checked={settings.magicFixEnabled}
+                  onChange={(e) => onChange({ ...settings, magicFixEnabled: e.target.checked })}
+                />
+              </label>
+
+              <label className="settings-row">
+                <div>
+                  <div className="settings-row__label">Editor &amp; AI: Code Suggestions</div>
+                  <div className="settings-row__desc">
+                    Enable autocomplete popups, LSP/snippet suggestions, and inline AI ghost-text completions.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  data-testid="setting-codeSuggestionEnabled"
+                  checked={settings.codeSuggestionEnabled}
+                  onChange={(e) => onChange({ ...settings, codeSuggestionEnabled: e.target.checked })}
                 />
               </label>
             </div>

@@ -51,13 +51,13 @@ import { StorageHubModal, type StorageHubTab } from './components/StorageHubModa
 import { ToolchainSetupModal } from './components/ToolchainSetupModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { SettingsModal } from './components/SettingsModal';
-import { loadIdeSettings, saveIdeSettings, type IdeSettings } from './lib/settings';
+import { loadIdeSettings, saveIdeSettings, setCodeSuggestionEnabled, setMagicFixEnabled, type IdeSettings } from './lib/settings';
 import { applyLocalMagicFixes, stripCodeFence } from './lib/magic-fix';
 import { SourceControlView } from './components/SourceControlView';
 import { useFocusTrap } from './lib/useFocusTrap';
 import { MonacoDiffModal, type DiffModalRequest } from './components/MonacoDiffModal';
 import { ConfirmDialog, type ConfirmDialogProps } from './components/ConfirmDialog';
-import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, isInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
+import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
 import {
   api,
   streamExec,
@@ -391,6 +391,9 @@ export function App() {
 
   useEffect(() => {
     saveIdeSettings(settings);
+    setMagicFixEnabled(settings.magicFixEnabled);
+    setCodeSuggestionEnabled(settings.codeSuggestionEnabled);
+    if (!settings.magicFixEnabled) setMagicFixReview(null);
   }, [settings]);
 
   useEffect(() => {
@@ -759,9 +762,9 @@ export function App() {
   // IDE keeps working; the next request lazily restarts the server. The ghost
   // text provider listens to the same switch.
   useEffect(() => {
-    setInlineCompletionEnabled(state.ai.enabled && isInlineCompletionEnabled());
+    setInlineCompletionEnabled(state.ai.enabled && settings.codeSuggestionEnabled, true);
     if (!state.ai.enabled) aiRef.current?.stop();
-  }, [state.ai.enabled]);
+  }, [state.ai.enabled, settings.codeSuggestionEnabled]);
 
   useEffect(() => {
     const onToolchainChanged = async () => {
@@ -2217,6 +2220,10 @@ export function App() {
   // VS Code-style inline Magic Fix for functions / code blocks inside Monaco without creating chat noise.
   useEffect(() => {
     const onMagicFixFn = (e: Event) => {
+      if (!settingsRef.current.magicFixEnabled) {
+        toast('Magic Fix is disabled in Preferences (Settings -> Editor & AI: Magic Fix).', 'info');
+        return;
+      }
       const detail = (e as CustomEvent<{
         path: string;
         uri?: string;
@@ -4001,6 +4008,19 @@ export function App() {
         run: () => dispatch({ type: 'setAiChatVisible', visible: !stateRef.current.aiChatVisible }),
       },
       {
+        id: 'view.toggleFullscreen',
+        title: 'View: Toggle Full Screen',
+        group: 'View',
+        detail: 'F11',
+        run: () => {
+          if (document.fullscreenElement) {
+            void document.exitFullscreen?.().catch(() => {});
+          } else {
+            void document.documentElement.requestFullscreen?.().catch(() => {});
+          }
+        },
+      },
+      {
         id: 'lsp.restart',
         title: 'Language Server: Restart',
         group: 'Language',
@@ -4238,6 +4258,7 @@ export function App() {
           item('view.togglePanel', 'Panel', { checked: state.panelVisible }),
           item('view.toggleChat', 'Secondary Side Bar (Chat)', { checked: state.aiChatVisible }),
           item('view.toggleWordWrap', 'Word Wrap', { checked: settings.wordWrap === 'on' }),
+          item('view.toggleFullscreen', 'Toggle Full Screen'),
           'separator',
           item('theme.toggle', 'Toggle Light / Dark Theme'),
         ],
@@ -5169,6 +5190,9 @@ export function App() {
                 onRunCommand={runSpid3rCommand}
                 onOpenSetup={openSetup}
                 onOpenProviders={openProviders}
+                magicFixEnabled={settings.magicFixEnabled}
+                codeSuggestionEnabled={settings.codeSuggestionEnabled}
+                onToggleCodeSuggestion={(next) => setSettings((prev) => ({ ...prev, codeSuggestionEnabled: next }))}
                 onToast={toast}
               />
             </aside>

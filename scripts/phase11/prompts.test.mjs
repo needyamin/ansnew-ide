@@ -9,9 +9,11 @@ import { test, ok, eq, includes, notIncludes } from './harness.mjs';
 import {
   EDIT_PROTOCOL,
   buildAgentMessages,
+  buildFimChatMessages,
   buildGenerateMessages,
   buildRepairMessages,
   chatSystemPreamble,
+  cleanCompletion,
   codeSystemPreamble,
   extractCodeBlock,
   extractEditText,
@@ -190,5 +192,29 @@ export function runPromptTests() {
     });
     includes(messages[1].content, 'LINES THAT LOOK RELEVANT TO THE TASK');
     includes(messages[1].content, 'fib sum');
+  });
+
+  test('repair and remote FIM chat prompts carry Spid3r grounding and strip fenced completions', () => {
+    const repair = buildRepairMessages({
+      path: 'app.mt',
+      rejected: 'class A { protected let x; }',
+      diagnostic: { code: 'E1027', message: 'unexpected protected', line: 1, col: 11 },
+      primer: 'CORE_PRIMER',
+      ecosystem: 'OOP_GUIDE',
+    });
+    includes(repair[0].content, 'CORE_PRIMER');
+    includes(repair[0].content, 'OOP_GUIDE');
+
+    const fim = buildFimChatMessages({
+      path: 'views/HomeView.mt',
+      prefix: 'public fn HomeView() -> map {\n    return ',
+      suffix: '\n}',
+      ecosystem: 'APPSTUDIO v1.5.0',
+    });
+    includes(fim[0].content, 'APPSTUDIO v1.5.0');
+    includes(fim[1].content, '<PREFIX>');
+    includes(fim[1].content, '<SUFFIX>');
+
+    eq(cleanCompletion('```matrix\nui.page([])\n```', null), 'ui.page([])');
   });
 }

@@ -526,7 +526,7 @@ export function ProvidersSetup({ ai, activeId, onClose, onToast, onOpenModels }:
                   checked={form.supportsCode}
                   onChange={(e) => set({ supportsCode: e.target.checked })}
                 />
-                <span>Also allow this API for Generate, Refactor, and Multi-file edits</span>
+                <span>Also allow this API for Generate, Refactor, Multi-file edits, and fallback code suggestions</span>
               </label>
               {!form.providerId && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>

@@ -15,6 +15,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  ensureLlamaEngine,
+  getBundledLlamaDir,
+  isLlamaDirValid,
+  shouldKeepLlamaEntry,
+} from '../server/ai/llama-installer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -52,12 +58,14 @@ function parseArgs(argv) {
     version: null,
     target: 'all',
     skipBuild: false,
+    skipLlamaDownload: false,
     noZip: false,
     noSign: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--skip-build') opts.skipBuild = true;
+    else if (a === '--skip-llama-download') opts.skipLlamaDownload = true;
     else if (a === '--no-zip') opts.noZip = true;
     else if (a === '--no-sign') opts.noSign = true;
     else if (a === '--target' && argv[i + 1]) {
@@ -272,9 +280,20 @@ function stagePayload(stageDir, launcherExePath) {
   if (fs.existsSync(path.join(ROOT, 'vendor', 'ecosystem'))) {
     copyDirFiltered(path.join(ROOT, 'vendor', 'ecosystem'), path.join(stageDir, 'vendor', 'ecosystem'));
   }
-  if (fs.existsSync(path.join(ROOT, 'vendor', 'llama'))) {
-    copyDirFiltered(path.join(ROOT, 'vendor', 'llama'), path.join(stageDir, 'vendor', 'llama'));
+  const llamaSrc = getBundledLlamaDir(ROOT);
+  const llamaDst = path.join(stageDir, 'vendor', 'llama');
+  if (fs.existsSync(llamaSrc)) {
+    copyDirFiltered(llamaSrc, llamaDst, (_srcPath, entry) => {
+      if (entry.isDirectory()) return false;
+      return shouldKeepLlamaEntry(entry.name, true);
+    });
   }
+  if (!isLlamaDirValid(llamaDst)) {
+    throw new Error(
+      `Staged payload is missing required llama.cpp runtime files in ${llamaDst} — run "npm run llama:ensure" first.`
+    );
+  }
+  console.log(`· staged bundled llama.cpp server runtime (${fs.readdirSync(llamaDst).length} files)`);
   if (fs.existsSync(path.join(ROOT, 'ecosystem-index.json'))) {
     fs.copyFileSync(path.join(ROOT, 'ecosystem-index.json'), path.join(stageDir, 'ecosystem-index.json'));
   }
@@ -465,7 +484,7 @@ function sha256File(filePath) {
   return hash.digest('hex').toLowerCase();
 }
 
-function main() {
+async function main() {
   if (process.platform !== 'win32') {
     throw new Error('scripts/build-installers.mjs must run on Windows');
   }
@@ -497,6 +516,22 @@ function main() {
   }
 
   ensureIconsReady();
+
+  const bundledLlamaDir = getBundledLlamaDir(ROOT);
+  if (!isLlamaDirValid(bundledLlamaDir)) {
+    if (opts.skipLlamaDownload) {
+      throw new Error(
+        `vendor/llama is missing required llama.cpp server files (${bundledLlamaDir}) and --skip-llama-download was set.`
+      );
+    }
+    console.log('· provisioning bundled llama.cpp inference engine into vendor/llama');
+    await ensureLlamaEngine({
+      projectRoot: ROOT,
+      targetDir: bundledLlamaDir,
+      serverOnly: true,
+      onLog: (line) => console.log(`  ${line}`),
+    });
+  }
 
   if (!opts.skipBuild) {
     console.log('· building production Vite bundle');
@@ -614,4 +649,4 @@ function main() {
   }
 }
 
-main();
+await main();

@@ -19,7 +19,7 @@ import {
   moduleShape,
   resolveModulePath,
 } from '../../server/ai/language.js';
-import { languagePrimer, moduleContext, projectContext, resetGroundingCache } from '../../server/ai/grounding.js';
+import { ecosystemPrimer, languagePrimer, moduleContext, projectContext, resetGroundingCache } from '../../server/ai/grounding.js';
 
 export async function runLanguageTests() {
   console.log('\nlanguage contract');
@@ -217,5 +217,31 @@ export async function runLanguageTests() {
       fs.rmSync(lib, { force: true });
       fs.rmSync(main, { force: true });
     }
+  });
+
+  await testAsync('ecosystemPrimer adapts to AppStudio, Spid3rWeb, and remote full mode', async () => {
+    resetGroundingCache();
+    const full = await ecosystemPrimer('workspace', { includeAll: true });
+    includes(full, 'APPSTUDIO v1.5.0');
+    includes(full, 'SPID3RWEB v2.0');
+    includes(full, 'SPID3R DATA TYPES, OOP & COMPILER PRECISION');
+
+    const studioOnly = await ecosystemPrimer('workspace', {
+      includeAll: false,
+      code: 'import "studio/App" as appkit;\nimport "studio/Components" as ui;',
+      instruction: 'build a screen',
+      maxChars: 5000,
+    });
+    includes(studioOnly, 'APPSTUDIO v1.5.0');
+    ok(!studioOnly.includes('SPID3RWEB v2.0'), 'Spid3rWeb should not bloat an AppStudio-only compact request');
+
+    const webOnly = await ecosystemPrimer('workspace', {
+      includeAll: false,
+      code: 'import "framework/Web";\nlet app = web();',
+      instruction: 'add validation',
+      maxChars: 5000,
+    });
+    includes(webOnly, 'SPID3RWEB v2.0');
+    ok(!webOnly.includes('APPSTUDIO v1.5.0'), 'AppStudio should not bloat a Spid3rWeb-only compact request');
   });
 }

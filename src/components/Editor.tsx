@@ -5,7 +5,7 @@ import { recordSuggestionAccepted } from '../lib/completion';
 import { normalizeCodeText, recordEditorCopy } from '../lib/editor-clipboard';
 import { pathToUri } from '../lib/uri';
 import { detectCodeIssues, findFunctionsInSource } from '../lib/magic-fix';
-import { type IdeSettings } from '../lib/settings';
+import { isMagicFixEnabled, type IdeSettings } from '../lib/settings';
 import { isPreviewTab, useIde, type OpenTab } from '../state/ide';
 import { PreviewTabView } from './PreviewTabView';
 import { Codicon, IconBigLogo } from './icons';
@@ -31,6 +31,7 @@ function ensureQuickFixProvider() {
   for (const langId of [SPID3R_LANGUAGE, 'typescript', 'javascript']) {
     monaco.languages.registerCodeLensProvider(langId, {
       provideCodeLenses(model) {
+        if (!isMagicFixEnabled()) return { lenses: [], dispose: () => {} };
         const relPath = model.uri.path.replace(/^\/+/, '');
         const text = model.getValue();
         const functions = findFunctionsInSource(text, langId);
@@ -88,6 +89,7 @@ function ensureQuickFixProvider() {
   for (const extraLang of ['typescript', 'javascript', 'json']) {
     monaco.languages.registerCodeActionProvider(extraLang, {
       provideCodeActions(model, range, context) {
+        if (!isMagicFixEnabled()) return { actions: [], dispose: () => {} };
         const relPath = model.uri.path.replace(/^\/+/, '');
         const text = model.getValue();
         const functions = findFunctionsInSource(text, extraLang);
@@ -351,6 +353,7 @@ export function Editor({
   stateRef.current = state;
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
+  const magicFixCtxKeysRef = useRef<Set<monaco.editor.IContextKey<boolean>>>(new Set());
   const languageOverridesRef = useRef(languageOverrides);
   languageOverridesRef.current = languageOverrides;
   const paneWidthRef = useRef(800);
@@ -448,14 +451,24 @@ export function Editor({
       );
       ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => cbRef.current.onQuickOpen());
 
+      const magicFixCtxKey = ed.createContextKey('spid3rMagicFixEnabled', settingsRef.current.magicFixEnabled);
+      magicFixCtxKeysRef.current.add(magicFixCtxKey);
+      disposables.push({
+        dispose: () => {
+          magicFixCtxKeysRef.current.delete(magicFixCtxKey);
+        },
+      });
+
       disposables.push(
         ed.addAction({
           id: 'spid3r.magicFixLine',
           label: '✨ Magic Fix: Current Line',
+          precondition: 'spid3rMagicFixEnabled',
           keybindings: [monaco.KeyMod.Alt | monaco.KeyMod.Shift | monaco.KeyCode.Period],
           contextMenuGroupId: '1_modification',
           contextMenuOrder: 1.1,
           run: (activeEd) => {
+            if (!settingsRef.current.magicFixEnabled) return;
             const model = activeEd.getModel();
             const pos = activeEd.getPosition();
             const relPath = panePath() || model?.uri.path.replace(/^\/+/, '');
@@ -478,10 +491,11 @@ export function Editor({
         ed.addAction({
           id: 'spid3r.magicFixSelection',
           label: '✨ Magic Fix: Selected Lines',
-          precondition: 'editorHasSelection',
+          precondition: 'spid3rMagicFixEnabled && editorHasSelection',
           contextMenuGroupId: '1_modification',
           contextMenuOrder: 1.2,
           run: (activeEd) => {
+            if (!settingsRef.current.magicFixEnabled) return;
             const model = activeEd.getModel();
             const sel = activeEd.getSelection();
             const relPath = panePath() || model?.uri.path.replace(/^\/+/, '');
@@ -506,10 +520,12 @@ export function Editor({
         ed.addAction({
           id: 'spid3r.magicFixCurrentFunction',
           label: '✨ Magic Fix: Entire Function',
+          precondition: 'spid3rMagicFixEnabled',
           keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Period],
           contextMenuGroupId: '1_modification',
           contextMenuOrder: 1.3,
           run: (activeEd) => {
+            if (!settingsRef.current.magicFixEnabled) return;
             const model = activeEd.getModel();
             const pos = activeEd.getPosition();
             const relPath = panePath() || model?.uri.path.replace(/^\/+/, '');
@@ -641,9 +657,14 @@ export function Editor({
       detectIndentation: false,
       wordWrap: initSettings.wordWrap,
       // Word-based suggestions pollute LSP completions for Spid3r; toggled per active file.
-      suggest: { showWords: false, showSnippets: true, preview: true },
+      suggest: { showWords: false, showSnippets: initSettings.codeSuggestionEnabled, preview: true },
+      quickSuggestions: initSettings.codeSuggestionEnabled
+        ? { other: 'on', comments: 'off', strings: 'off' }
+        : false,
+      suggestOnTriggerCharacters: initSettings.codeSuggestionEnabled,
+      parameterHints: { enabled: initSettings.codeSuggestionEnabled },
       // Ghost-text inline AI completion (Phase 5). Tab accepts, Esc dismisses.
-      inlineSuggest: { enabled: true },
+      inlineSuggest: { enabled: initSettings.codeSuggestionEnabled },
       fixedOverflowWidgets: true,
       padding: { top: 8, bottom: 8 },
       scrollbar: { verticalScrollbarSize: 14, horizontalScrollbarSize: 12, useShadows: true },
@@ -652,7 +673,12 @@ export function Editor({
       selectionHighlight: true,
       links: true,
       colorDecorators: true,
-      codeLens: true,
+      codeLens: initSettings.magicFixEnabled,
+      lightbulb: {
+        enabled: initSettings.magicFixEnabled
+          ? monaco.editor.ShowLightbulbIconMode.On
+          : monaco.editor.ShowLightbulbIconMode.Off,
+      },
       inlayHints: { enabled: 'on' },
       formatOnPaste: false,
     });
@@ -818,8 +844,23 @@ export function Editor({
         insertSpaces: curSettings.insertSpaces,
         detectIndentation: false,
         wordWrap: curSettings.wordWrap,
-        suggest: { showWords: !isSpid3rSource(splitTab.path), showSnippets: true, preview: true },
-        inlineSuggest: { enabled: true },
+        suggest: {
+          showWords: !isSpid3rSource(splitTab.path),
+          showSnippets: curSettings.codeSuggestionEnabled,
+          preview: true,
+        },
+        quickSuggestions: curSettings.codeSuggestionEnabled
+          ? { other: 'on', comments: 'off', strings: 'off' }
+          : false,
+        suggestOnTriggerCharacters: curSettings.codeSuggestionEnabled,
+        parameterHints: { enabled: curSettings.codeSuggestionEnabled },
+        inlineSuggest: { enabled: curSettings.codeSuggestionEnabled },
+        codeLens: curSettings.magicFixEnabled,
+        lightbulb: {
+          enabled: curSettings.magicFixEnabled
+            ? monaco.editor.ShowLightbulbIconMode.On
+            : monaco.editor.ShowLightbulbIconMode.Off,
+        },
         fixedOverflowWidgets: true,
         padding: { top: 8, bottom: 8 },
         overviewRulerBorder: false,
@@ -848,7 +889,16 @@ export function Editor({
   // Apply live Settings changes (Ctrl+, / Alt+Z / StatusBar indent) to Monaco instances & models.
   useEffect(() => {
     const lineHeight = Math.round(settings.fontSize * 1.36);
+    const lightbulbMode = settings.magicFixEnabled
+      ? monaco.editor.ShowLightbulbIconMode.On
+      : monaco.editor.ShowLightbulbIconMode.Off;
+    const quickSug = settings.codeSuggestionEnabled
+      ? ({ other: 'on', comments: 'off', strings: 'off' } as const)
+      : false;
+    magicFixCtxKeysRef.current.forEach((k) => k.set(settings.magicFixEnabled));
     if (editorRef.current) {
+      const m = editorRef.current.getModel();
+      const spid3rDoc = m ? isSpid3rSource(m.uri.path) : true;
       editorRef.current.updateOptions({
         fontSize: settings.fontSize,
         lineHeight,
@@ -858,9 +908,18 @@ export function Editor({
         minimap: { enabled: settings.minimap && paneWidthRef.current >= 640 },
         tabSize: settings.tabSize,
         insertSpaces: settings.insertSpaces,
+        inlineSuggest: { enabled: settings.codeSuggestionEnabled },
+        quickSuggestions: quickSug,
+        suggestOnTriggerCharacters: settings.codeSuggestionEnabled,
+        parameterHints: { enabled: settings.codeSuggestionEnabled },
+        suggest: { showWords: !spid3rDoc, showSnippets: settings.codeSuggestionEnabled, preview: true },
+        codeLens: settings.magicFixEnabled,
+        lightbulb: { enabled: lightbulbMode },
       });
     }
     if (splitEditorRef.current) {
+      const m = splitEditorRef.current.getModel();
+      const spid3rDoc = m ? isSpid3rSource(m.uri.path) : true;
       splitEditorRef.current.updateOptions({
         fontSize: Math.max(10, settings.fontSize - 0.5),
         lineHeight,
@@ -869,6 +928,13 @@ export function Editor({
         stickyScroll: { enabled: settings.stickyScroll },
         tabSize: settings.tabSize,
         insertSpaces: settings.insertSpaces,
+        inlineSuggest: { enabled: settings.codeSuggestionEnabled },
+        quickSuggestions: quickSug,
+        suggestOnTriggerCharacters: settings.codeSuggestionEnabled,
+        parameterHints: { enabled: settings.codeSuggestionEnabled },
+        suggest: { showWords: !spid3rDoc, showSnippets: settings.codeSuggestionEnabled, preview: true },
+        codeLens: settings.magicFixEnabled,
+        lightbulb: { enabled: lightbulbMode },
       });
     }
     modelsRef.current.forEach((model) => {

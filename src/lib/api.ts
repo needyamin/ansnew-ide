@@ -145,6 +145,38 @@ export interface StorageMigrateResponse {
   overview: StorageOverviewResponse;
 }
 
+export interface DiscoveredModelCandidate {
+  path: string;
+  dir: string;
+  fileName: string;
+  bytes: number;
+  category: string;
+  matchedModelId: string | null;
+  matchedModelFile: string | null;
+  exactNameMatch: boolean;
+  exactSizeMatch: boolean;
+  alreadyInActive: boolean;
+}
+
+export interface DiscoverModelsResponse {
+  ok: boolean;
+  platform: string;
+  activeModelsDir: string;
+  scannedDirs: Array<{ dir: string; category: string }>;
+  candidates: DiscoveredModelCandidate[];
+}
+
+export interface AdoptModelResponse {
+  ok: boolean;
+  mode: 'move' | 'link' | 'use-in-place';
+  transferMethod: 'hardlink' | 'copy' | 'rename' | 'copy-delete' | 'in-place' | 'already-in-place';
+  sourcePath: string;
+  targetPath: string;
+  targetDir: string;
+  bytes: number;
+  storage: StorageOverviewResponse;
+}
+
 export interface StoragePurgeResponse {
   ok: boolean;
   freedBytes: number;
@@ -420,6 +452,18 @@ export const api = {
 
   storageMigrateLegacy: (deleteSource = false) =>
     post<StorageMigrateResponse>('/api/storage/migrate-legacy', { deleteSource }),
+
+  storageDiscoverModels: (dir?: string) =>
+    get<DiscoverModelsResponse>(
+      dir && dir.trim() ? `/api/storage/discover-models?dir=${encodeURIComponent(dir.trim())}` : '/api/storage/discover-models'
+    ),
+
+  storageAdoptModel: (body: {
+    sourcePath: string;
+    modelId?: string | null;
+    mode: 'move' | 'link' | 'use-in-place';
+    overwrite?: boolean;
+  }) => post<AdoptModelResponse>('/api/storage/adopt-model', body),
 
   storagePurge: (body: {
     includeModels?: boolean;

@@ -19,8 +19,9 @@
  * 512–1024 token completion budget).
  */
 const SYSTEM_PREAMBLE =
-  '// Spid3r language (.matrix). Complete the Spid3r code at the fill marker.\n' +
-  '// Reply with the missing code only — no prose, no markdown.\n';
+  '// Spid3r (.matrix/.mt): complete code at fill marker, code only (no prose/markdown).\n' +
+  '// Types: int float bool string any null list<T> vec<T> map<K,V> T? (never i32/str/void).\n' +
+  '// Syntax: "..." or r#"..."# strings, ==/!=, +=1 (no ++/--), let (no let mut), explicit return, private default (no protected), positional method args.\n';
 
 export const CONTEXT_BUDGET = { preamble: 400, header: 1200, prefix: 800, suffix: 250 };
 
@@ -80,16 +81,17 @@ function headTruncate(text, max) {
  * @param {number} cursor  character offset of the cursor in `text`
  * @returns {{ context: string, prefix: string, suffix: string, headerEnd: number, cursorInHeader: boolean }}
  */
-export function buildContext(text, cursor) {
+export function buildContext(text, cursor, { extraComment = '' } = {}) {
   const safeCursor = Math.max(0, Math.min(cursor ?? 0, text.length));
   const { header, headerEnd } = extractHeader(text);
   const cursorInHeader = safeCursor < headerEnd;
+  const normalizedExtra = extraComment ? `${String(extraComment).trimEnd()}\n` : '';
 
   if (cursorInHeader) {
     // The header is being edited, so it is not stable this time. Fall back to
     // preamble-only context and plain cursor slicing — correctness beats cache.
     return {
-      context: SYSTEM_PREAMBLE,
+      context: SYSTEM_PREAMBLE + normalizedExtra,
       prefix: tailTruncate(text.slice(0, safeCursor), CONTEXT_BUDGET.prefix),
       suffix: headTruncate(text.slice(safeCursor), CONTEXT_BUDGET.suffix),
       headerEnd: 0,
@@ -98,7 +100,7 @@ export function buildContext(text, cursor) {
   }
 
   return {
-    context: SYSTEM_PREAMBLE + header,
+    context: SYSTEM_PREAMBLE + normalizedExtra + header,
     prefix: tailTruncate(text.slice(headerEnd, safeCursor), CONTEXT_BUDGET.prefix),
     suffix: headTruncate(text.slice(safeCursor), CONTEXT_BUDGET.suffix),
     headerEnd,

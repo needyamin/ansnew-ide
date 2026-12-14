@@ -32,6 +32,11 @@ import {
   moduleShape,
   resolveModulePath,
 } from './language.js';
+import {
+  detectEcosystemSignals,
+  resetEcosystemSignalsCache,
+  selectEcosystemSections,
+} from './ecosystem-knowledge.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -376,8 +381,30 @@ export async function moduleSources(root, filePath, { maxFiles = 2, perFile = 40
   return `IMPORTED MODULE SOURCE (real, from disk — you may edit these files too):\n${parts.join('\n\n')}`;
 }
 
+/**
+ * Targeted AppStudio, Spid3rWeb, and deep Spid3r OOP/type grounding.
+ *
+ * Local GGUF models with tight KV budgets receive only the guides matching the
+ * workspace/file/query (within `maxChars`), whereas 3rd-party Custom APIs or
+ * high-context models (`includeAll: true`) receive the entire Spid3r + OOP +
+ * AppStudio + Spid3rWeb reference.
+ */
+export async function ecosystemPrimer(
+  workspaceRoot,
+  { openPath = '', code = '', instruction = '', includeAll = false, includeOop = true, maxChars } = {}
+) {
+  const signals = await detectEcosystemSignals(
+    workspaceRoot,
+    { openPath, code, instruction },
+    fs
+  );
+  const effectiveMax = maxChars ?? (includeAll ? 9500 : 5400);
+  return selectEcosystemSections(signals, { includeAll, includeOop, maxChars: effectiveMax });
+}
+
 /** Test hook — the index is cached for 10 s. */
 export function resetGroundingCache() {
   primerCache = null;
   indexCache = { root: null, at: 0, value: null };
+  resetEcosystemSignalsCache();
 }

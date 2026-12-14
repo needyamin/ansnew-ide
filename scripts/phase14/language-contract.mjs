@@ -100,6 +100,16 @@ const CASES = [
   { name: 'implicit last-expression return is rejected', expect: 'fail', src: 'fn add(a: int, b: int) -> int {\n    a + b\n}\nfn main() { println(add(2, 3)); return 0; }\n' },
   { name: 'Rust integer type i32 is rejected', expect: 'fail', src: 'fn add(a: i32, b: i32) -> i32 {\n    return a + b;\n}\nfn main() { println(add(2, 3)); return 0; }\n' },
   { name: 'Rust string type str is rejected', expect: 'fail', src: 'fn greet(name: str) -> str {\n    return "hi " + name;\n}\nfn main() { println(greet("x")); return 0; }\n' },
+  // ---- expanded OOP & data-type contracts (from official docs/LANGUAGE_SPEC.md)
+  { name: 'abstract class + subclass implementation', expect: 'ok', src: 'abstract class BaseShape {\n    public abstract fn area(self) -> float;\n    public fn kind(self) -> string { return "shape"; }\n}\nclass UnitBox extends BaseShape {\n    public fn area(self) -> float { return 1.0; }\n}\nfn main() { println(new UnitBox().area()); return 0; }\n' },
+  { name: 'instantiating an abstract class directly is rejected', expect: 'fail', src: 'abstract class BaseShape { public fn kind(self) -> string { return "s"; } }\nfn main() { let x = new BaseShape(); return 0; }\n' },
+  { name: 'protected keyword is rejected', expect: 'fail', src: 'class Secret { protected let v; fn new() { self.v = 1; } }\nfn main() { return 0; }\n' },
+  { name: 'named arguments on class method calls are rejected', expect: 'fail', src: 'class Calc { public fn add(self, a: int, b: int) -> int { return a + b; } }\nfn main() { println(new Calc().add(a: 1, b: 2)); return 0; }\n' },
+  { name: 'raw string literal r#""# avoids brace interpolation', expect: 'ok', src: 'fn main() { let s = r#"hello {world}"#; println(s); return 0; }\n' },
+  { name: 'vec / set / bytes / tuple builtins', expect: 'ok', src: 'fn main() { let v = vec(1, 2); let s = set(); s.add(1); let b = bytes("hi"); let t = tuple(1, "a"); println(len(v) + len(s) + len(b) + len(t)); return 0; }\n' },
+  { name: 'flow null-narrowing on T? after != null', expect: 'ok', src: 'fn size_of(x: string?) -> int { if x != null { return len(x); } return 0; }\nfn main() { println(size_of("hi")); return 0; }\n' },
+  { name: 'void return type is rejected', expect: 'fail', src: 'fn noop() -> void { return; }\nfn main() { return 0; }\n' },
+  { name: 'let mut is rejected', expect: 'fail', src: 'fn main() { let mut i = 0; return 0; }\n' },
 ];
 
 const PRIV = 'fn hidden() -> string {\n    return "no";\n}\n';

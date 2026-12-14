@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { languagePrimer } from './grounding.js';
+import { ecosystemPrimer, languagePrimer } from './grounding.js';
 import { diagnosticTargets, exportDecl } from './language.js';
 import { collectDeclarationSpans } from './outline.js';
 import { unifiedDiff } from './diff.js';
@@ -252,7 +252,16 @@ export class AutonomousOrchestrator {
 
     // State 1: INTAKE_AND_GROUND
     await this.symbolGraph.build();
-    const primer = await languagePrimer();
+    const [basePrimer, ecoPrimer] = await Promise.all([
+      languagePrimer(),
+      ecosystemPrimer(this.workspaceRoot, {
+        openPath: openPath || '',
+        code: openText || '',
+        instruction: goal || '',
+        maxChars: 3400,
+      }),
+    ]);
+    const primer = [basePrimer, ecoPrimer].filter(Boolean).join('\n\n');
     const run = resumeRunId
       ? (await this.memoryStore.loadRun(resumeRunId)) ??
         (await this.memoryStore.createRun({ goal, taskType: playbook, profile }))

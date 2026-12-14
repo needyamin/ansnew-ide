@@ -52,11 +52,10 @@ export const LANGUAGE_CONTRACT = [
 
   'SHAPE',
   '- Files: .matrix / .mt. Runnable entry: `fn main() { … return 0; }` (bare top-level statements are invalid).',
-  '- Braces `{}` wrap blocks; statements end with `;`. Comments: `// line`, `/* block */`.',
-  '- Type annotations on params/`let` are optional: `fn add(a, b)` and `let x = 1;`.',
-  '- Typed `let`: put `: Type` BEFORE `=`: `let x: int = 1;` (`let x = 1: int;` is E1027). Cast via `x as int`. Destructuring takes no annotation: `let (a, b) = (1, 2);`.',
+  '- Braces `{}` wrap blocks; statements end with `;`. Variables use mutable `let` or immutable `const` (there is no `let mut`).',
+  '- Typed `let`: put `: Type` BEFORE `=`: `let x: int = 1;` (`let x = 1: int;` is E1027). Annotations on params/`let` are optional; destructuring `let (a, b) = (1, 2);` takes no annotation.',
   '- Explicit `return expr;` is required — no implicit trailing-expression return (E1027).',
-  '- Types: `int`, `float`, `bool`, `string`, `any`, `null`, `list<T>`, `map<K, V>`, `T?`, unions `int | string`. Avoid `i32`, `i64`, `u32`, `f64`, `str`, `void` (E1304).',
+  '- Types: `int`, `float`, `bool`, `string`, `any`, `null`, `list<T>`, `vec<T>`, `map<K, V>`, `T?`, `A | B`, `set`, `bytes`, `tuple`. Avoid `i32`, `i64`, `u32`, `f64`, `str`, `void` (E1304).',
 
   'MODULES',
   '- `import { add, Box } from "lib";` or `import "lib" as lib;` (`"lib"`, `"lib.matrix"`, `"./lib.matrix"` all resolve).',
@@ -65,22 +64,23 @@ export const LANGUAGE_CONTRACT = [
 
   'FUNCTIONS AND TYPES',
   '- `fn name(a, b) -> int { … }`. Methods take `self` first: `public fn show(self) -> string`. Constructors: `fn new(...)`; invoke `new Name(args)`.',
-  '- Do NOT use function types (`fn(int) -> int`) in annotations (parse error).',
+  '- Top-level `fn` calls accept positional or named args (`f(b: 2, a: 1)`) and trailing defaults; class method calls are positional-only (E1300).',
+  '- Flow narrowing refines `T?` after `if x != null`. Do NOT use function types (`fn(int) -> int`) in annotations (parse error).',
 
   'CONTROL FLOW',
-  '- `if cond { … } elif cond { … } else { … }`, `while cond { … }`, `break;`, `continue;`.',
+  '- `if cond { … } elif cond { … } else { … }`, `while cond { … }`, `break;`, `continue;`. Use `==`/`!=` (no `===`) and `+= 1` (no `++`/`--`); logic uses `and`/`or`/`not`.',
   '- `for x in xs { … }`, `for (k, v) in m { … }`, `for let i = 0; i < 3; i += 1 { … }`.',
   '- `match(x) { 1 => "one", _ => "other" }` (parentheses around subject required). `try { … } catch (e) { … } finally { … }`; `throw value;`.',
 
   'VALUES AND OPERATORS',
   '- Option/Result: `some(v)`/`none`, `ok(v)`/`err(e)`, `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(d)`.',
   '- `??` coalesces `null` only (`none ?? x` stays `none`). `?.` is null-safe field read. Casts: `as int`/`float`/`string`/`bool`.',
-  '- Double-quoted strings `"…"` may span lines (multi-line HTML ok); single quotes `\'x\'` are lexer errors. Interpolation: `"hi {name}"`, `"n={self.n}"`.',
-  '- Lists `[1, 2]`, tuples `(1, 2)`. Falsy: `false`, `null`, `0`, `0.0`, `""`, `none`; empty lists/maps are truthy. `/0` or `%0` throws.',
+  '- Double-quoted strings `"…"` (multi-line ok, `"hi {name}"` interpolates identifiers without spaces) or raw `r#"…"#`; single quotes `\'x\'` are lexer errors.',
+  '- Values: `[1, 2]`, `{"k": v}` (`m["k"]`), `vec(1, 2)`, `(1, 2)`, lambdas `x => x + 1` or `fn(x) { return x + 1; }`. Falsy: `false`, `null`, `0`, `0.0`, `""`, `none`. `/0` or `%0` throws.',
 
   'CLASSES AND ENUMS',
-  '- `class Name extends Base implements Iface { public let f; fn new(v) { self.f = v; } public fn m(self) { … } }`. Members are private unless `public` (even overrides).',
-  '- `super(args)` / `super.m(args)`. `interface I { fn a(self) -> float; }`. `enum Color { Red, Green }` (`Color.Red` or `Shape.Circle(2.0)`). No `@decorators` (E1301).',
+  '- `abstract class Base { public abstract fn m(self) -> int; }`, `class Name extends Base implements Iface { public let f; fn new(v) { self.f = v; } public fn m(self) -> int { … } }`. Members default `private` (no `protected` keyword).',
+  '- `super(args)` / `super.m(args)`. `interface I { fn a(self) -> float; }`. `enum Color { Red, Green }` / `Shape.Circle(2.0)` with exhaustive `match`. No `@decorators` (E1301).',
 
   'CONCURRENCY',
   '- `spawn f;` + `await t;` (`await` only inside `async fn`, not plain `main`). `channel()` / `channel(n)`, `.send(v)`, `.recv()`, `.close()`.',
@@ -108,8 +108,9 @@ export const LANGUAGE_CONTRACT = [
   '}',
   '```',
 
-  'STDLIB (globals only — do not invent others)',
-  '`print`, `println`, `eprint`, `len`, `int`, `float`, `string`, `bool`, `abs`, `sqrt`, `pow`, `min`, `max`, `read_file`, `write_file`, `file_exists`, `json_parse`, `json_write`, `sleep_ms`, `now`, `env`, `args`, `random_int`. Verbs: `len`, `is_empty`, `clear`, `push`, `pop`, `peek`, `get`, `remove`, `contains`.',
+  'STDLIB & ECOSYSTEM (globals only — do not invent others)',
+  '`print`, `println`, `eprint`, `len`, `int`, `float`, `string`, `bool`, `abs`, `sqrt`, `pow`, `min`, `max`, `read_file`, `write_file`, `file_exists`, `json_parse`, `json_write`, `sleep_ms`, `now`, `env`, `args`, `random_int`, `list`, `vec`, `vector`, `map`, `set`, `bytes`, `tuple`, `ref`, `mutex`.',
+  'Frameworks: AppStudio (`import "studio/App"`, `studio.json`, `spid3r run studio.mt`) & Spid3rWeb (`import "framework/Web"`, `web()`, `model()`, `spid3r magic`).',
 ];
 
 /** The contract as one string, for a system message. */

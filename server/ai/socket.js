@@ -75,6 +75,7 @@ import {
   buildAgentMessages,
   buildDiagnoseMessages,
   buildExplainMessages,
+  buildFimChatMessages,
   buildFimPrompt,
   buildGenerateMessages,
   buildRefactorMessages,
@@ -93,7 +94,15 @@ import { unifiedDiff } from './diff.js';
 import { applyPatch, duplicatesIntroduced, minimalSpan, trustRegion } from './patch.js';
 import { diagnosticTargets, exportDecl, exportedDecls } from './language.js';
 import { returnTypeFixes, semicolonFixes, letTypeFixes } from './repairs.js';
-import { languagePrimer, moduleContext, moduleSources, projectContext, projectIndex } from './grounding.js';
+import {
+  ecosystemPrimer,
+  languagePrimer,
+  moduleContext,
+  moduleSources,
+  projectContext,
+  projectIndex,
+} from './grounding.js';
+import { detectEcosystemSignals } from './ecosystem-knowledge.js';
 
 /**
  * A model asked to rewrite more than this will not return it intact on CPU at
@@ -541,9 +550,42 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
    * from the broken candidate still matches, and the final proposal is the
    * combined baseline→fixed span — one diff, not two.
    */
+  function backendAcceptsFullEcosystem() {
+    const st = runtime.status();
+    if (st.backend === 'remote') return true;
+    return Number(st.model?.contextTokens ?? 0) >= 16384;
+  }
+
+  async function resolveEcosystem({ openPath = '', code = '', instruction = '', maxChars } = {}) {
+    const includeAll = backendAcceptsFullEcosystem();
+    return ecosystemPrimer(workspaceRoot, {
+      openPath,
+      code,
+      instruction,
+      includeAll,
+      ...(maxChars ? { maxChars } : {}),
+    });
+  }
+
   async function repairCandidate({ requestId, label, baseline, candidate, diagnostic, instruction }) {
     const cfg = getConfig();
-    const messages = buildRepairMessages({ path: label, rejected: candidate, diagnostic, instruction });
+    const [primer, ecosystem] = await Promise.all([
+      languagePrimer(),
+      resolveEcosystem({
+        openPath: label || '',
+        code: candidate,
+        instruction: `${instruction || ''} ${diagnostic?.message || ''}`,
+        maxChars: backendAcceptsFullEcosystem() ? 6500 : 2400,
+      }),
+    ]);
+    const messages = buildRepairMessages({
+      path: label,
+      rejected: candidate,
+      diagnostic,
+      instruction,
+      primer,
+      ecosystem,
+    });
     const result = await generateOwned({
       requestId: `${requestId}-repair`,
       messages,
@@ -888,34 +930,74 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           //  c) { text, cursorOffset, fileKey } — the LIVE editor buffer,
           //     which is ahead of disk while the user types (Phase 5 path)
           let prompt;
+          let fimMessages = null;
           let fileKey = msg.fileKey;
           let parts = null;
           let headerEnd = 0;
           let originalText = null;
+          const activePath = String(msg.file ?? msg.fileKey ?? '');
+          const isRemote = runtime.status().backend === 'remote';
           if (msg.text != null) {
             originalText = String(msg.text);
-            parts = buildContext(originalText, Number(msg.cursorOffset ?? 0));
-            headerEnd = parts.headerEnd;
-            prompt = buildFimPrompt(runtime.modelEntry, parts);
-            fileKey = fileKey ?? `buffer:${msg.fileKey ?? 'default'}`;
           } else if (msg.file != null) {
             const abs = resolveWorkspaceFile(msg.file);
             originalText = fs.readFileSync(abs, 'utf8');
-            parts = buildContext(originalText, Number(msg.cursorOffset ?? 0));
-            headerEnd = parts.headerEnd;
-            prompt = buildFimPrompt(runtime.modelEntry, parts);
             fileKey = fileKey ?? abs;
+          }
+
+          const ecoSignals = await detectEcosystemSignals(
+            workspaceRoot,
+            {
+              openPath: activePath,
+              code: originalText ?? String(msg.prefix ?? ''),
+            },
+            fs.promises
+          );
+          const extraLines = [];
+          if (ecoSignals.appStudio) {
+            extraLines.push(
+              '// AppStudio v1.5 (.mt): import "studio/App|Components|State|Storage|Store"; ui.page/row/column; state.get_or/set; string keys {"k": v}; root-relative imports only (no ../).'
+            );
+          }
+          if (ecoSignals.spid3rWeb) {
+            extraLines.push(
+              '// Spid3rWeb v2.0 (.mt): import "framework/Web|Api|Mvc|Microservice"; web()/api_app()/service(); req.validate_or_fail; model(); schema(); send_json/send_html.'
+            );
+          }
+          const extraComment = extraLines.join('\n');
+
+          if (originalText != null) {
+            parts = buildContext(originalText, Number(msg.cursorOffset ?? 0), { extraComment });
+            headerEnd = parts.headerEnd;
+            fileKey = fileKey ?? `buffer:${msg.fileKey ?? 'default'}`;
+          }
+
+          if (isRemote) {
+            const eco = await resolveEcosystem({
+              openPath: activePath,
+              code: originalText ?? String(msg.prefix ?? ''),
+              maxChars: 5500,
+            });
+            fimMessages = buildFimChatMessages({
+              context: parts ? parts.context : msg.context || extraComment,
+              prefix: parts ? parts.prefix : String(msg.prefix ?? ''),
+              suffix: parts ? parts.suffix : String(msg.suffix ?? ''),
+              path: activePath,
+              ecosystem: eco,
+            });
+          } else if (parts) {
+            prompt = buildFimPrompt(runtime.modelEntry, parts);
           } else {
             prompt = buildFimPrompt(runtime.modelEntry, {
               prefix: String(msg.prefix ?? ''),
               suffix: String(msg.suffix ?? ''),
-              context: msg.context,
+              context: msg.context ?? (extraComment || undefined),
             });
           }
 
           const result = await generateOwned({
             requestId: id,
-            prompt,
+            ...(fimMessages ? { messages: fimMessages } : { prompt }),
             fileKey,
             maxTokens: Number(msg.maxTokens ?? cfg.maxTokensCompletion),
             temperature: Number(msg.temperature ?? cfg.temperatureCompletion),
@@ -1010,8 +1092,19 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
            * tokens: ~10 ms at the measured 118 t/s prefill, which is noise next
            * to 12.7 t/s generation.
            */
-          const primer = await languagePrimer();
-          const system = [chatSystemPreamble(), primer].filter(Boolean).join('\n\n');
+          const lastUserText =
+            supplied.length > 0
+              ? String([...supplied].reverse().find((m) => m.role === 'user')?.content ?? '')
+              : String(msg.message ?? '');
+          const [primer, ecosystem] = await Promise.all([
+            languagePrimer(),
+            resolveEcosystem({
+              openPath: typeof msg.path === 'string' ? msg.path : '',
+              code: [msg.selection, msg.text].filter(Boolean).join('\n'),
+              instruction: lastUserText,
+            }),
+          ]);
+          const system = [chatSystemPreamble(ecosystem), primer].filter(Boolean).join('\n\n');
           const contextPrefix = context && chatml ? `${context}\n\n` : '';
           const systemWithGrounding = !chatml && context ? `${system}\n\n${context}` : system;
           const withContext = (content) => (contextPrefix ? `${contextPrefix}${content}` : content);
@@ -1217,7 +1310,14 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           const instruction = String(msg.instruction ?? '').trim();
           if (!instruction) throw new Error('describe the change you want across the project');
           await ensureTaskStarted('code');
-          const primer = await languagePrimer();
+          const [primer, ecosystem] = await Promise.all([
+            languagePrimer(),
+            resolveEcosystem({
+              openPath: typeof msg.path === 'string' ? msg.path : '',
+              code: typeof msg.text === 'string' ? msg.text : '',
+              instruction,
+            }),
+          ]);
           const project = await projectContext(workspaceRoot, { budget: 900 });
           const shapes = msg.path ? await moduleContext(workspaceRoot, msg.path) : '';
           const sources = msg.path ? await moduleSources(workspaceRoot, msg.path) : '';
@@ -1229,6 +1329,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             project,
             modules,
             primer,
+            ecosystem,
           });
           const result = await generateOwned({
             requestId: id,
@@ -1604,7 +1705,14 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           }
 
           await ensureTaskStarted('code');
-          const primer = await languagePrimer();
+          const [primer, ecosystem] = await Promise.all([
+            languagePrimer(),
+            resolveEcosystem({
+              openPath: typeof msg.path === 'string' ? msg.path : '',
+              code: codeForPrompt,
+              instruction,
+            }),
+          ]);
           const project = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
           const modules = msg.path ? await moduleContext(workspaceRoot, msg.path) : '';
           const messages =
@@ -1615,6 +1723,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
                   code: codeForPrompt,
                   project: [project, modules].filter(Boolean).join('\n\n'),
                   primer,
+                  ecosystem,
                   protocol: 'edits',
                 })
               : buildRefactorMessages({
@@ -1623,6 +1732,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
                   code: codeForPrompt,
                   project: [project, modules].filter(Boolean).join('\n\n'),
                   primer,
+                  ecosystem,
                   protocol: 'edits',
                 });
 
@@ -1789,7 +1899,23 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
               /* optional fallback when file is not open in a tab */
             }
           }
-          const primer = await languagePrimer();
+          if (msg.type === 'explain') {
+            if (!(String(msg.selection ?? '') || text).trim()) {
+              throw new Error('nothing to explain — select code or open a file');
+            }
+          } else {
+            const diagnostics = Array.isArray(msg.diagnostics) ? msg.diagnostics : [];
+            if (!diagnostics.length) throw new Error('no diagnostics supplied');
+          }
+          await ensureTaskStarted('chat');
+          const [primer, ecosystem] = await Promise.all([
+            languagePrimer(),
+            resolveEcosystem({
+              openPath: typeof msg.path === 'string' ? msg.path : '',
+              code: text,
+              instruction: String(msg.question ?? msg.output ?? ''),
+            }),
+          ]);
           const projectFiles = msg.project ? await projectContext(workspaceRoot, { budget: 700 }) : '';
           // An explanation of a file that imports things is wrong without the
           // imports' shape — "add is undefined" is answered by seeing whether
@@ -1801,7 +1927,6 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           let maxTokens;
           if (msg.type === 'explain') {
             const raw = String(msg.selection ?? '') || text;
-            if (!raw.trim()) throw new Error('nothing to explain — select code or open a file');
             const truncated = raw.length > EXPLAIN_SOURCE_CHARS;
             const outline = truncated ? buildOutline(raw) : null;
             // A file whose declarations are mostly duplicates is described by
@@ -1815,6 +1940,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
               code,
               project,
               primer,
+              ecosystem,
               truncated,
               totalChars: raw.length,
               // For a file too large to send, the outline is the only way the
@@ -1824,7 +1950,6 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             maxTokens = Number(msg.maxTokens ?? cfg.maxTokensExplain);
           } else {
             const diagnostics = Array.isArray(msg.diagnostics) ? msg.diagnostics : [];
-            if (!diagnostics.length) throw new Error('no diagnostics supplied');
             // Source around the first diagnostic: three lines either side is
             // enough for the model to see the construct that failed.
             const first = diagnostics[0];
@@ -1840,11 +1965,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
               code,
               output: msg.output,
               primer,
+              ecosystem,
             });
             maxTokens = Number(msg.maxTokens ?? cfg.maxTokensExplain);
           }
-
-          await ensureTaskStarted('chat');
           const result = await generateOwned({
             requestId: id,
             messages,

@@ -49,9 +49,9 @@ export function buildFimPrompt(modelEntry, { prefix, suffix, context }) {
  * reproduces it, the identity clause alone does not. Prose first, code only on
  * request.
  */
-export function chatSystemPreamble() {
-  return [
-    'You are the AI assistant in Spid3r Studio, an IDE for the Spid3r programming language (.matrix files).',
+export function chatSystemPreamble(ecosystem = '') {
+  const base = [
+    'You are the AI assistant in ANSNEW IDE (Spid3r Studio), an IDE for the Spid3r programming language (.matrix and .mt files).',
     'You help the user with their code, explain things, and answer ordinary questions.',
     'Answer in prose, briefly and directly. Do not wrap ordinary answers in a code block.',
     'Write code only when the user asks for code.',
@@ -71,23 +71,23 @@ export function chatSystemPreamble() {
     'Do not invent module names or standard-library functions; if you cannot see the declaration, say so.',
     'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.matrix`).',
     'When you do write code, use real Spid3r syntax; console output is println(value);',
-    'String literals use double quotes, open and close on the SAME line — `"Hello, world!"` is valid; `\'Hello\'` (single quotes) and a quote left open across lines are lexer errors.',
+    'String literals use double quotes, open and close on the SAME line — `"Hello, world!"` (or raw `r#"..."#` without interpolation) is valid; `\'Hello\'` (single quotes) and unclosed multi-line quotes are lexer errors.',
     'A runnable Spid3r program is `fn main() { … return 0; }`; a top-level statement on its own is not a program.',
     // Both measured on the bundled 1.5 B model: asked for a function, it wrote
     // Rust. `i32` is E1304 "unknown type" and an implicit last-expression
     // return is E1027 — the two failures the live suite caught.
     'Every function that returns a value must use `return expr;` — Spid3r has no implicit return, so a bare trailing expression is an error.',
-    'Type names are `int`, `float`, `bool`, `string`, `any`, `null`, `list<…>`, `map<…>`, `T?` — never `i32`, `i64`, `u32`, `f64`, `str` or `void`.',
+    'Type names are `int`, `float`, `bool`, `string`, `any`, `null`, `list<…>`, `vec<…>`, `map<…>`, `set`, `bytes`, `tuple`, `T?`, `A | B` — never `i32`, `i64`, `u32`, `f64`, `str`, `void`, or `let mut`.',
+    'OOP uses `class`, `abstract class`, `extends`, `implements`, `interface`, `enum` + `match`; members default `private` (there is no `protected` keyword), and class method calls take positional arguments only.',
     'Never invent standard-library functions.',
     // Measured failure, twice: asked to "make a GUI", the model answered with
     // Python and Tkinter, and asked to "show a list", it suggested installing a
     // package. Neither exists here. The rule is stated as a prohibition because
     // a prohibition is what a small model follows.
     'You write Spid3r only. Never answer with Python, JavaScript, Rust, or any other language — not even as an example or a fallback.',
-    'Never tell the user to install a package or a dependency. Spid3r has no pip and no npm.',
-    // The capability the model did not know it had (contract §GUI).
-    'A Spid3r program can open its own window: call `gui_set_html("<h1>…</h1>")` and run it with `spid3r gui app.matrix`. Never answer a GUI request with Tkinter or with a bare HTML file.',
+    'Never tell the user to install pip or npm packages. For cross-platform UI use AppStudio (`import "studio/App"`, `studio/Components`, `studio.json`, `spid3r run studio.mt`) or native GUI (`gui_set_html("<h1>…</h1>")` + `spid3r gui app.matrix`); for web/API/MVC/microservices use Spid3rWeb (`import "framework/Web"`, `framework/Api`, `framework/Mvc`, `framework/Microservice`, `spid3r magic`).',
   ].join(' ');
+  return ecosystem ? `${base}\n\n${ecosystem}` : base;
 }
 
 /** Head+tail clip — a small model cannot read 500 lines, but it can see the
@@ -183,10 +183,10 @@ export const EDIT_PROTOCOL = [
 ].join('\n');
 
 /** System preamble for code-producing tasks. `primer` is grounding.languagePrimer(). */
-export function codeSystemPreamble(primer, { protocol = 'edits' } = {}) {
+export function codeSystemPreamble(primer, { protocol = 'edits', ecosystem = '' } = {}) {
   const lines = [
-    'You are a Spid3r programming assistant embedded in an IDE.',
-    'Spid3r source files use the .matrix extension.',
+    'You are a Spid3r programming assistant embedded in ANSNEW IDE.',
+    'Spid3r source files use the .matrix or .mt extension (never emit Rust/JS/Python syntax, never use i32/str/void/let mut/protected/===).',
   ];
   if (protocol === 'edits') {
     lines.push(EDIT_PROTOCOL);
@@ -196,24 +196,57 @@ export function codeSystemPreamble(primer, { protocol = 'edits' } = {}) {
     lines.push('No explanation, no diff, no line numbers, no markdown outside the block.');
     lines.push('The replacement must be valid Spid3r on its own and must keep the surrounding code compiling.');
   }
-  lines.push('String literals use double quotes, open and close on the SAME line — single quotes or a quote left open across lines are lexer errors.');
+  lines.push('String literals use double quotes (`"..."`) or raw `r#"..."#` — single quotes or an unclosed quote are lexer errors.');
   if (primer) lines.push(primer);
+  if (ecosystem) lines.push(ecosystem);
   return lines.filter(Boolean).join('\n');
 }
 
 /** System preamble for explanation/diagnosis tasks. */
-export function explainSystemPreamble(primer) {
+export function explainSystemPreamble(primer, { ecosystem = '' } = {}) {
   return [
-    'You are a Spid3r programming assistant embedded in an IDE.',
-    'Spid3r source files use the .matrix extension.',
+    'You are a Spid3r programming assistant embedded in ANSNEW IDE.',
+    'Spid3r source files use the .matrix or .mt extension.',
     'Answer concisely but completely: a one-paragraph overview, then short bullet points for each distinct part.',
     'When an OUTLINE is given, it lists every top-level declaration in the file — trust it for structure, and use the source excerpt only for detail.',
     'Never stop mid-sentence or mid-list — a finished short answer beats a longer unfinished one.',
     'Never invent standard-library functions or syntax you cannot see in the reference.',
     primer ? `\n${primer}` : '',
+    ecosystem ? `\n${ecosystem}` : '',
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/**
+ * Chat-completions FIM adapter for 3rd-party Custom API providers (`supportsCode`)
+ * serving inline ghost-text code suggestions via `/v1/chat/completions`.
+ */
+export function buildFimChatMessages({ prefix = '', suffix = '', context = '', path = '', ecosystem = '' } = {}) {
+  const sys = [
+    'You are an inline code-completion engine for the Spid3r programming language (.matrix / .mt) in ANSNEW IDE.',
+    'Your task is to return ONLY the missing Spid3r code that belongs strictly between <PREFIX> and <SUFFIX>.',
+    'Rules: return raw code only — zero markdown fences, zero prose, zero repetition of the prefix or suffix lines.',
+    'Use valid Spid3r types (`int`, `float`, `bool`, `string`, `list<T>`, `vec<T>`, `map<K, V>`, `T?`), explicit `return`, `==`/`!=`, `+= 1`, mutable `let`, `public`/`private` (no `protected`), and positional class method calls.',
+    ecosystem || '',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const user = [
+    path ? `FILE: ${path}` : '',
+    context ? `CONTEXT:\n${context}` : '',
+    `<PREFIX>\n${prefix}\n</PREFIX>`,
+    `<SUFFIX>\n${suffix}\n</SUFFIX>`,
+    'Complete the exact missing code between </PREFIX> and <SUFFIX>:',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+
+  return [
+    { role: 'system', content: sys },
+    { role: 'user', content: user },
+  ];
 }
 
 /**
@@ -322,20 +355,20 @@ function regionUserMessage({ instruction, path, code, project, extra, protocol =
 }
 
 /** Feature B — natural language to Spid3r. */
-export function buildGenerateMessages({ instruction, path, code, project, primer, protocol = 'edits' }) {
+export function buildGenerateMessages({ instruction, path, code, project, primer, ecosystem = '', protocol = 'edits' }) {
   return [
-    { role: 'system', content: codeSystemPreamble(primer, { protocol }) },
+    { role: 'system', content: codeSystemPreamble(primer, { protocol, ecosystem }) },
     { role: 'user', content: regionUserMessage({ instruction, path, code, project, protocol }) },
   ];
 }
 
 /** Feature E — refactor with the behaviour preserved. */
-export function buildRefactorMessages({ instruction, path, code, project, primer, protocol = 'edits' }) {
+export function buildRefactorMessages({ instruction, path, code, project, primer, ecosystem = '', protocol = 'edits' }) {
   const task = instruction?.trim()
     ? instruction.trim()
     : 'Refactor this region for clarity without changing what it does.';
   return [
-    { role: 'system', content: codeSystemPreamble(primer, { protocol }) },
+    { role: 'system', content: codeSystemPreamble(primer, { protocol, ecosystem }) },
     {
       role: 'user',
       content: regionUserMessage({
@@ -358,7 +391,7 @@ export function buildRefactorMessages({ instruction, path, code, project, primer
  * The instruction is narrow on purpose: a model asked to "fix everything" at
  * this size rewrites the file.
  */
-export function buildRepairMessages({ path, rejected, diagnostic, instruction }) {
+export function buildRepairMessages({ path, rejected, diagnostic, instruction, primer = '', ecosystem = '' }) {
   const parts = [];
   if (path) parts.push(`FILE: ${path}`);
   if (instruction) parts.push(`ORIGINAL TASK: ${instruction}`);
@@ -388,9 +421,13 @@ export function buildRepairMessages({ path, rejected, diagnostic, instruction })
         'You are repairing Spid3r code that a compiler rejected.',
         'Make the smallest change that removes the reported error.',
         'Do not restructure, rename, or add features.',
-        'String literals use double quotes, closed on the same line.',
+        'String literals use double quotes (`"..."`) or raw `r#"..."#`. Use real Spid3r types (`int`, `float`, `bool`, `string`, `list<T>`, `vec<T>`, `map<K,V>`, `T?`) and `public`/`private` visibility (no `protected`, no `-> void`, no `let mut`).',
         EDIT_PROTOCOL,
-      ].join('\n\n'),
+        primer,
+        ecosystem,
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
     },
     { role: 'user', content: parts.join('\n\n') },
   ];
@@ -406,7 +443,7 @@ export function buildRepairMessages({ path, rejected, diagnostic, instruction })
  * patching and the compiling. What makes it agentic is that one instruction
  * can change several files, and every change is verified before it is offered.
  */
-export function buildAgentMessages({ instruction, openPath, openText, project, modules, primer }) {
+export function buildAgentMessages({ instruction, openPath, openText, project, modules, primer, ecosystem = '' }) {
   const parts = [];
   // Context first, task second-last, format last. Same recency finding as the
   // single-region path: a small model follows the instruction that comes after
@@ -453,13 +490,13 @@ export function buildAgentMessages({ instruction, openPath, openText, project, m
     ].join('\n')
   );
   return [
-    { role: 'system', content: codeSystemPreamble(primer, { protocol: 'edits' }) },
+    { role: 'system', content: codeSystemPreamble(primer, { protocol: 'edits', ecosystem }) },
     { role: 'user', content: parts.join('\n\n') },
   ];
 }
 
 /** Feature C — explanation of a selection. */
-export function buildExplainMessages({ question, path, code, project, primer, truncated, totalChars, outline }) {
+export function buildExplainMessages({ question, path, code, project, primer, ecosystem = '', truncated, totalChars, outline }) {
   const parts = [];
   if (path) parts.push(`FILE: ${path}`);
   parts.push(`QUESTION: ${question || 'What does this code do?'}`);
@@ -478,7 +515,7 @@ export function buildExplainMessages({ question, path, code, project, primer, tr
     );
   }
   return [
-    { role: 'system', content: explainSystemPreamble(primer) },
+    { role: 'system', content: explainSystemPreamble(primer, { ecosystem }) },
     { role: 'user', content: parts.join('\n\n') },
   ];
 }
@@ -488,7 +525,7 @@ export function buildExplainMessages({ question, path, code, project, primer, tr
  * model verbatim rather than as flattened text"). The structured fields carry
  * line/col/help that a flattened string would lose.
  */
-export function buildDiagnoseMessages({ path, diagnostics, code, output, primer }) {
+export function buildDiagnoseMessages({ path, diagnostics, code, output, primer, ecosystem = '' }) {
   const parts = [];
   if (path) parts.push(`FILE: ${path}`);
   parts.push(`DIAGNOSTICS (verbatim JSON from the Spid3r compiler):\n${JSON.stringify(diagnostics, null, 2)}`);
@@ -496,7 +533,7 @@ export function buildDiagnoseMessages({ path, diagnostics, code, output, primer 
   if (output) parts.push(`LAST RUN OUTPUT:\n\`\`\`\n${String(output).slice(0, 1200)}\n\`\`\``);
   parts.push('Explain the cause in at most three sentences. If a fix is clear, follow with one fenced code block containing the corrected region.');
   return [
-    { role: 'system', content: explainSystemPreamble(primer) },
+    { role: 'system', content: explainSystemPreamble(primer, { ecosystem }) },
     { role: 'user', content: parts.join('\n\n') },
   ];
 }
@@ -581,12 +618,17 @@ export function parseFileSections(text) {
     .filter((s) => s.path && s.code);
 }
 
-/** Strips FIM end markers and trailing chat template artefacts from a completion. */
+/** Strips FIM end markers, trailing chat artefacts, and accidental fenced wrappers from a completion. */
 export function cleanCompletion(text, modelEntry) {
   let out = text || '';
   for (const marker of ['<|fim_end|>', '<|endoftext|>', '<|end|>', '<|im_end|>', '<end_of_turn>']) {
     const i = out.indexOf(marker);
     if (i !== -1) out = out.slice(0, i);
+  }
+  const trimmed = out.trimStart();
+  if (trimmed.startsWith('```')) {
+    const match = /^```[^\n]*\r?\n([\s\S]*?)```/.exec(trimmed);
+    if (match) out = match[1].replace(/\r?\n$/, '');
   }
   return out;
 }

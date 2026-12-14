@@ -288,6 +288,31 @@ check(
   JSON.stringify({ phase: recovered.phase, backend: recovered.backend })
 );
 
+// When a provider enables `supportsCode: true` and no local weights exist,
+// both `code` and `completion` tasks route cleanly to the remote provider so
+// 3rd-party APIs can serve inline code suggestions + code actions.
+const codeEnabledProvider = saveProvider({
+  label: 'Code-Enabled API',
+  baseUrl: streamProvider.baseUrl,
+  apiKey: KEY,
+  model: 'test-model',
+  contextTokens: 32768,
+  supportsCode: true,
+});
+setConfigOverride({ chatModelId: codeEnabledProvider.id });
+const codeReady = await runtime.ensureStarted('code');
+check('code-enabled custom provider starts for code task', codeReady.backend === 'remote' && codeReady.phase === 'ready');
+const compReady = await runtime.ensureStarted('completion');
+check('code-enabled custom provider falls back cleanly for inline completion', compReady.backend === 'remote' && compReady.phase === 'ready');
+
+const fimDone = await runtime.generate({
+  requestId: 't-fim',
+  messages: [{ role: 'user', content: 'complete code' }],
+  maxTokens: 32,
+  temperature: 0,
+});
+check('code-enabled custom provider generates remote completion via chat messages', fimDone.text === 'Hello from the endpoint', fimDone.text);
+
 // ------------------------------------------------------------- ground truth
 
 console.log('\nleaks');

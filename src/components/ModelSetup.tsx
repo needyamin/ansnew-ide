@@ -10,6 +10,7 @@ import {
 } from '../lib/ai';
 import { api } from '../lib/api';
 import { useFocusTrap } from '../lib/useFocusTrap';
+import { DiscoveredModelsPanel } from './DiscoveredModelsPanel';
 import type { StorageHubTab } from './StorageHubModal';
 
 /**
@@ -371,6 +372,8 @@ export function ModelSetup({ ai, autoStartId, activeModelId, onClose, onToast, o
               </div>
             </div>
           )}
+
+          <DiscoveredModelsPanel onAdopted={refresh} onToast={onToast} />
 
           {models.map((m) => {
             const licence = licenceNote(m);

@@ -287,6 +287,9 @@ interface Props {
   onOpenSetup: (modelId?: string) => void;
   /** Opens the custom-endpoint manager — where a user-supplied API is added. */
   onOpenProviders: () => void;
+  magicFixEnabled?: boolean;
+  codeSuggestionEnabled?: boolean;
+  onToggleCodeSuggestion?: (next: boolean) => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
@@ -496,6 +499,9 @@ export function AIPane({
   onRunCommand,
   onOpenSetup,
   onOpenProviders,
+  magicFixEnabled = true,
+  codeSuggestionEnabled,
+  onToggleCodeSuggestion,
   onToast,
 }: Props) {
   const { state, dispatch } = useIde();
@@ -522,7 +528,10 @@ export function AIPane({
   const [slashIndex, setSlashIndex] = useState(0);
   const [confirmDeleteThread, setConfirmDeleteThread] = useState(false);
   const [journalOpen, setJournalOpen] = useState(false);
-  const [fimEnabled, setFimEnabled] = useState(() => isInlineCompletionEnabled());
+  const [fimEnabled, setFimEnabled] = useState(() =>
+    typeof codeSuggestionEnabled === 'boolean' ? codeSuggestionEnabled : isInlineCompletionEnabled()
+  );
+  const effectiveFim = typeof codeSuggestionEnabled === 'boolean' ? codeSuggestionEnabled : fimEnabled;
   const atSpanRef = useRef<{ start: number; end: number } | null>(null);
   const pathPreviewTimersRef = useRef<Record<string, number>>({});
   /**
@@ -2600,7 +2609,9 @@ export function AIPane({
           : // Name the stage. "starting…" for twenty seconds is indistinguishable
             // from a hang, and the three stages take very different amounts of
             // time (spawn ≈ 50 ms, weights ≈ 1.3 s, verification ≈ 30 ms).
-            state.ai.startupPhase === 'loading'
+            state.ai.startupPhase === 'downloading-engine'
+            ? 'downloading AI engine…'
+            : state.ai.startupPhase === 'loading'
             ? 'loading weights…'
             : state.ai.startupPhase === 'verifying'
               ? 'verifying inference…'
@@ -3106,6 +3117,7 @@ export function AIPane({
                         onQuoteCode={(text) => insertTextIntoComposer(text)}
                         onInsertCode={onInsertCode}
                         aiOnline={Boolean(ai && state.ai.enabled)}
+                        magicFixEnabled={magicFixEnabled}
                         onToast={onToast}
                       />
                     ) : null}
@@ -3779,17 +3791,18 @@ export function AIPane({
               </button>
               <button
                 type="button"
-                className={`mini${fimEnabled ? ' mini--primary' : ''}`}
+                className={`mini${effectiveFim ? ' mini--primary' : ''}`}
                 data-testid="ai-fim-toggle"
                 onClick={() => {
-                  const next = !fimEnabled;
+                  const next = !effectiveFim;
                   setFimEnabled(next);
                   setInlineCompletionEnabled(state.ai.enabled && next, true);
-                  onToast(`Inline ghost-text completions ${next ? 'enabled' : 'disabled'}.`, 'info');
+                  onToggleCodeSuggestion?.(next);
+                  onToast(`Code suggestions ${next ? 'enabled' : 'disabled'}.`, 'info');
                 }}
                 title="Toggle inline ghost-text completions in the editor"
               >
-                {fimEnabled ? 'FIM On' : 'FIM Off'}
+                {effectiveFim ? 'FIM On' : 'FIM Off'}
               </button>
               {chatCandidates.length > 0 ? (
                 <select
@@ -4107,6 +4120,7 @@ const FormattedReply = memo(function FormattedReply({
   onQuoteCode,
   onInsertCode,
   aiOnline,
+  magicFixEnabled = true,
   onToast,
 }: {
   msgIdx: number;
@@ -4137,6 +4151,7 @@ const FormattedReply = memo(function FormattedReply({
   onQuoteCode: (text: string) => void;
   onInsertCode: (text: string) => void;
   aiOnline: boolean;
+  magicFixEnabled?: boolean;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }) {
   const [copiedBlock, setCopiedBlock] = useState<number | null>(null);
@@ -4253,14 +4268,24 @@ const FormattedReply = memo(function FormattedReply({
         const blockKey = `${msgId}:${codeIdx}`;
         const isFixing = Boolean(fixingBlocks[blockKey]);
         const undoSnap = blockUndoMap[blockKey];
-        const issues = !streaming && !error && seg.lang !== 'terminal' ? detectCodeIssues(seg.code, seg.lang) : [];
+        const issues =
+          magicFixEnabled && !streaming && !error && seg.lang !== 'terminal'
+            ? detectCodeIssues(seg.code, seg.lang)
+            : [];
         const isDragging = draggingBlockKey === `${msgIdx}:${codeIdx}`;
         const dropEdge = dropPos?.codeIdx === codeIdx ? dropPos.edge : null;
         const tokens = tokenizeCode(seg.code, seg.lang);
         const lineRows = splitTokensByLine(tokens);
         const activeLineRange = lineSel?.codeIdx === codeIdx ? lineSel : null;
-        const quickFixOpen = quickFixOpenIdx === codeIdx;
-        const canFix = !streaming && !error && seg.code.trim().length > 0 && seg.lang !== 'terminal' && seg.lang !== 'bash' && seg.lang !== 'sh';
+        const quickFixOpen = magicFixEnabled && quickFixOpenIdx === codeIdx;
+        const canFix =
+          magicFixEnabled &&
+          !streaming &&
+          !error &&
+          seg.code.trim().length > 0 &&
+          seg.lang !== 'terminal' &&
+          seg.lang !== 'bash' &&
+          seg.lang !== 'sh';
 
         return (
           <div
@@ -4538,24 +4563,26 @@ const FormattedReply = memo(function FormattedReply({
                     ? `Selected L${activeLineRange.start}`
                     : `Selected L${activeLineRange.start}–L${activeLineRange.end}`}
                 </span>
-                <button
-                  type="button"
-                  className="mini mini--primary"
-                  data-testid={`codeblock-fix-lines-${msgIdx}-${codeIdx}`}
-                  onClick={() =>
-                    onMagicFixLines(
-                      codeIdx,
-                      { lang: seg.lang, code: seg.code, path: seg.path },
-                      activeLineRange.start,
-                      activeLineRange.end
-                    )
-                  }
-                >
-                  <Codicon name="wand" size={11} />
-                  <span>
-                    {activeLineRange.start === activeLineRange.end ? 'Magic Fix Line' : 'Magic Fix Lines'}
-                  </span>
-                </button>
+                {magicFixEnabled && (
+                  <button
+                    type="button"
+                    className="mini mini--primary"
+                    data-testid={`codeblock-fix-lines-${msgIdx}-${codeIdx}`}
+                    onClick={() =>
+                      onMagicFixLines(
+                        codeIdx,
+                        { lang: seg.lang, code: seg.code, path: seg.path },
+                        activeLineRange.start,
+                        activeLineRange.end
+                      )
+                    }
+                  >
+                    <Codicon name="wand" size={11} />
+                    <span>
+                      {activeLineRange.start === activeLineRange.end ? 'Magic Fix Line' : 'Magic Fix Lines'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="mini"
@@ -4678,55 +4705,59 @@ const FormattedReply = memo(function FormattedReply({
                   top: Math.max(8, Math.min(ctxMenu.y, window.innerHeight - 200)),
                 }}
               >
-                <button
-                  type="button"
-                  className="aipane__ctx-item"
-                  data-testid="codeblock-ctx-fix-line"
-                  onClick={() => {
-                    const targetLine = ctxMenu.line;
-                    setCtxMenu(null);
-                    onMagicFixLines(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path }, targetLine, targetLine);
-                  }}
-                >
-                  <Codicon name="wand" size={12} />
-                  <span>Magic Fix Line {ctxMenu.line}</span>
-                </button>
-                {activeLineRange && activeLineRange.end > activeLineRange.start && (
-                  <button
-                    type="button"
-                    className="aipane__ctx-item"
-                    data-testid="codeblock-ctx-fix-range"
-                    onClick={() => {
-                      setCtxMenu(null);
-                      onMagicFixLines(
-                        codeIdx,
-                        { lang: seg.lang, code: seg.code, path: seg.path },
-                        activeLineRange.start,
-                        activeLineRange.end
-                      );
-                    }}
-                  >
-                    <Codicon name="wand" size={12} />
-                    <span>
-                      Magic Fix L{activeLineRange.start}–L{activeLineRange.end}
-                    </span>
-                  </button>
+                {magicFixEnabled && (
+                  <>
+                    <button
+                      type="button"
+                      className="aipane__ctx-item"
+                      data-testid="codeblock-ctx-fix-line"
+                      onClick={() => {
+                        const targetLine = ctxMenu.line;
+                        setCtxMenu(null);
+                        onMagicFixLines(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path }, targetLine, targetLine);
+                      }}
+                    >
+                      <Codicon name="wand" size={12} />
+                      <span>Magic Fix Line {ctxMenu.line}</span>
+                    </button>
+                    {activeLineRange && activeLineRange.end > activeLineRange.start && (
+                      <button
+                        type="button"
+                        className="aipane__ctx-item"
+                        data-testid="codeblock-ctx-fix-range"
+                        onClick={() => {
+                          setCtxMenu(null);
+                          onMagicFixLines(
+                            codeIdx,
+                            { lang: seg.lang, code: seg.code, path: seg.path },
+                            activeLineRange.start,
+                            activeLineRange.end
+                          );
+                        }}
+                      >
+                        <Codicon name="wand" size={12} />
+                        <span>
+                          Magic Fix L{activeLineRange.start}–L{activeLineRange.end}
+                        </span>
+                      </button>
+                    )}
+                    {canFix && (
+                      <button
+                        type="button"
+                        className="aipane__ctx-item"
+                        data-testid="codeblock-ctx-fix-block"
+                        onClick={() => {
+                          setCtxMenu(null);
+                          onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path });
+                        }}
+                      >
+                        <Codicon name="sparkle" size={12} />
+                        <span>Magic Fix Entire Block</span>
+                      </button>
+                    )}
+                    <div className="aipane__ctx-sep" />
+                  </>
                 )}
-                {canFix && (
-                  <button
-                    type="button"
-                    className="aipane__ctx-item"
-                    data-testid="codeblock-ctx-fix-block"
-                    onClick={() => {
-                      setCtxMenu(null);
-                      onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path });
-                    }}
-                  >
-                    <Codicon name="sparkle" size={12} />
-                    <span>Magic Fix Entire Block</span>
-                  </button>
-                )}
-                <div className="aipane__ctx-sep" />
                 <button
                   type="button"
                   className="aipane__ctx-item"

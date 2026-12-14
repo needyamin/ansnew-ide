@@ -96,7 +96,7 @@ export interface IdeState {
   ai: {
     phase: 'stopped' | 'starting' | 'ready' | 'error';
     /** Finer than `phase` while starting: spawning → loading → verifying. */
-    startupPhase: 'idle' | 'spawning' | 'loading' | 'verifying' | 'ready';
+    startupPhase: 'idle' | 'downloading-engine' | 'spawning' | 'loading' | 'verifying' | 'ready';
     modelId: string | null;
     lastError: string | null;
     /** How long the resident engine took to load and verify, in ms. */

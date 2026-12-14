@@ -25,20 +25,24 @@ import { modelForTask, loadManifest, pathForModel, getModelsDir } from './models
 import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf, describeEndpointHttp, sanitizePublicUrl } from './providers.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
+import {
+  LLAMA_BIN_NAME,
+  ensureLlamaEngine,
+  getManagedLlamaDir,
+  resolveLlamaServerPath,
+} from './llama-installer.js';
 import { CONTINUE_INSTRUCTION } from './prompts.js';
 import { CONTINUATION_TAIL_CHARS, OVERLAP_CHARS, tailOf, mergeContinuation, sealFence, cutLoop } from './continuation.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
 /**
- * The bundled engine. Overridable so a packaged build can point at its own
- * copy, and so a test can point at a missing or deliberately broken one — the
- * failure paths (ENOENT, a crash on load) are the ones that used to take the
- * whole bridge down, and they cannot be exercised through the real binary.
+ * Bundled & managed engine resolution lives in `./llama-installer.js`:
+ *   1. `SPID3R_LLAMA_SERVER` env override (honored verbatim for tests/diagnostics)
+ *   2. `<PROJECT_ROOT>/vendor/llama/llama-server[.exe]`
+ *   3. Writable managed runtime `<dataRoot>/runtime/llama/llama-server[.exe]`
+ *      (auto-provisioned on demand when missing, including on read-only MSIX installs)
  */
-const LLAMA_BIN_NAME = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
-const LLAMA_SERVER =
-  process.env.SPID3R_LLAMA_SERVER || path.join(PROJECT_ROOT, 'vendor', 'llama', LLAMA_BIN_NAME);
 
 const HOST = '127.0.0.1';
 const PORT_SCAN_START = 8191;
@@ -308,11 +312,18 @@ export class AiRuntime {
             ? chatPreference
             : localPreference;
 
-    // A custom endpoint serves chat (and code only when explicitly opted in via
-    // `supportsCode`). Branch *before* modelForTask so remote preferences stay coherent.
+    // A custom endpoint serves chat (and code / completion fallback only when
+    // explicitly opted in via `supportsCode`). Branch *before* modelForTask so
+    // remote preferences stay coherent.
     if (isCustomModelId(preferredId)) return this.#ensureRemote(preferredId);
 
     const entry = await modelForTask(task, preferredId);
+    if (!entry && task === 'completion' && customServesCode) {
+      // No local GGUF completion weights exist, and the active custom API
+      // explicitly opted into code capabilities: serve inline suggestions via
+      // remote chat-infilling instead of silently cancelling keystrokes.
+      return this.#ensureRemote(chatPreference);
+    }
     if (!entry) {
       // With chat on a custom API, "no code model" is the expected state of a
       // machine that never downloaded weights — say why, instead of pointing at
@@ -757,14 +768,43 @@ export class AiRuntime {
    * (class, sentence, hint, retryability) and an exception carries only one.
    */
   async #attemptStart(entry, { threads, ctxTokens, timeoutMs }) {
-    // A missing binary is reported before spawn: `spawn`'s own ENOENT arrives
-    // as an event and reads like a crash, and the fix (restore vendor/llama)
-    // is completely different from "the model failed".
-    if (!fs.existsSync(LLAMA_SERVER)) {
+    // A missing binary is resolved before spawn: `spawn`'s own ENOENT arrives
+    // as an event and reads like a crash. When `SPID3R_LLAMA_SERVER` is not
+    // explicitly overriding the binary, auto-provision into writable managed
+    // storage so MSIX/NSIS/start.bat installs self-heal seamlessly.
+    const resolved = resolveLlamaServerPath(PROJECT_ROOT);
+    let llamaServerPath = resolved.path;
+    if (resolved.source === 'env' && !resolved.exists) {
       return fail({
         kind: 'spawn',
-        message: `the inference engine is missing — ${LLAMA_SERVER} does not exist`,
-        hint: 'the bundled llama.cpp build was not extracted; restore the vendor/llama folder or reinstall Spid3r Studio',
+        message: `the inference engine is missing — ${llamaServerPath} does not exist`,
+        hint: 'SPID3R_LLAMA_SERVER points to a missing binary; unset it or restore vendor/llama in ANSNEW IDE',
+      });
+    }
+    if (resolved.source === 'missing') {
+      this.startupPhase = 'downloading-engine';
+      this.#emitStatus();
+      try {
+        const installed = await ensureLlamaEngine({
+          projectRoot: PROJECT_ROOT,
+          targetDir: getManagedLlamaDir(PROJECT_ROOT),
+          onLog: this.onLog,
+        });
+        llamaServerPath = installed.binPath;
+        this.startupPhase = 'spawning';
+        this.#emitStatus();
+      } catch (dlErr) {
+        return fail({
+          kind: 'spawn',
+          message: `the inference engine is missing — ${resolved.bundledPath} does not exist (auto-download failed: ${dlErr.message})`,
+          hint: 'Connect to the internet once so ANSNEW IDE can download the local AI engine automatically, run "npm run llama:ensure", or reinstall ANSNEW IDE.',
+        });
+      }
+    } else if (!fs.existsSync(llamaServerPath)) {
+      return fail({
+        kind: 'spawn',
+        message: `the inference engine is missing — ${llamaServerPath} does not exist`,
+        hint: 'Restore vendor/llama, run "npm run llama:ensure", or reinstall ANSNEW IDE.',
       });
     }
 
@@ -775,7 +815,7 @@ export class AiRuntime {
       return fail({
         kind: 'port',
         message: err.message,
-        hint: `every port from ${this.portStart} to ${this.portStart + PORT_SCAN_ATTEMPTS} is held — orphaned engines from a crashed window are the usual cause; close other Spid3r Studio windows`,
+        hint: `every port from ${this.portStart} to ${this.portStart + PORT_SCAN_ATTEMPTS} is held — orphaned engines from a crashed window are the usual cause; close other ANSNEW IDE windows`,
       });
     }
     const apiKey = randomBytes(24).toString('base64url');
@@ -794,14 +834,27 @@ export class AiRuntime {
       args.push('-ngl', String(Math.round(gpuLayers)));
     }
 
+    const llamaDir = path.dirname(llamaServerPath);
+    const spawnEnv = { ...process.env };
+    if (process.platform === 'linux') {
+      spawnEnv.LD_LIBRARY_PATH = spawnEnv.LD_LIBRARY_PATH ? `${llamaDir}:${spawnEnv.LD_LIBRARY_PATH}` : llamaDir;
+    } else if (process.platform === 'darwin') {
+      spawnEnv.DYLD_LIBRARY_PATH = spawnEnv.DYLD_LIBRARY_PATH ? `${llamaDir}:${spawnEnv.DYLD_LIBRARY_PATH}` : llamaDir;
+    }
+
     let child;
     try {
-      child = spawn(LLAMA_SERVER, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      child = spawn(llamaServerPath, args, {
+        cwd: llamaDir,
+        env: spawnEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      });
     } catch (err) {
       return fail({
         kind: 'spawn',
         message: `the inference engine could not be started: ${err.message}`,
-        hint: `antivirus or an execution policy may be blocking vendor/llama/${LLAMA_BIN_NAME}`,
+        hint: `antivirus or an execution policy may be blocking ${llamaServerPath}`,
       });
     }
 

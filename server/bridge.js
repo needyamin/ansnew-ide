@@ -595,6 +595,30 @@ app.post('/api/storage/migrate-legacy', async (req, res) => {
   }
 });
 
+app.get('/api/storage/discover-models', async (req, res) => {
+  try {
+    const customDir = typeof req.query.dir === 'string' ? req.query.dir : '';
+    res.json(await ecosystem.discoverExternalModels({ customDir }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/storage/adopt-model', async (req, res) => {
+  try {
+    const { sourcePath, modelId = null, mode, overwrite = false } = req.body || {};
+    if (mode === 'move' || mode === 'use-in-place') {
+      await aiRuntime.stop();
+      await aiPool.shutdown();
+    }
+    const adopted = await ecosystem.adoptDiscoveredModel({ sourcePath, modelId, mode, overwrite });
+    const storage = await ecosystem.getStorageStatus();
+    res.json({ ...adopted, storage });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
 app.post('/api/storage/purge', async (req, res) => {
   try {
     const { includeModels = true, includeSdks = true, includeToolchain = false, includeCache = true, includeLegacy = false } = req.body || {};

@@ -21,7 +21,7 @@ export interface AiStatus {
    * generation in flight) → `ready`. Lets the pane say what is happening
    * instead of "starting…" for twenty seconds.
    */
-  startupPhase?: 'idle' | 'spawning' | 'loading' | 'verifying' | 'ready';
+  startupPhase?: 'idle' | 'downloading-engine' | 'spawning' | 'loading' | 'verifying' | 'ready';
   startupAttempts?: number;
   /** How long the resident engine took to become ready, in ms. */
   startupMs?: number | null;

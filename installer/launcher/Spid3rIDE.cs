@@ -463,7 +463,7 @@ namespace Spid3rIDE
                     {
                         ProcessStartInfo psi = new ProcessStartInfo();
                         psi.FileName = exe;
-                        psi.Arguments = "--app=" + url + " --new-window";
+                        psi.Arguments = "--app=" + url + " --new-window --start-maximized";
                         psi.UseShellExecute = true;
                         Process.Start(psi);
                         return;

@@ -13,6 +13,8 @@ export interface IdeSettings {
   autoSave: 'off' | 'afterDelay';
   autoSaveDelayMs: number;
   formatOnSave: boolean;
+  magicFixEnabled: boolean;
+  codeSuggestionEnabled: boolean;
 }
 
 export const DEFAULT_SETTINGS: IdeSettings = {
@@ -26,7 +28,28 @@ export const DEFAULT_SETTINGS: IdeSettings = {
   autoSave: 'off',
   autoSaveDelayMs: 1000,
   formatOnSave: false,
+  magicFixEnabled: true,
+  codeSuggestionEnabled: true,
 };
+
+let runtimeMagicFixEnabled = true;
+let runtimeCodeSuggestionEnabled = true;
+
+export function isMagicFixEnabled(): boolean {
+  return runtimeMagicFixEnabled;
+}
+
+export function setMagicFixEnabled(value: boolean): void {
+  runtimeMagicFixEnabled = Boolean(value);
+}
+
+export function isCodeSuggestionEnabled(): boolean {
+  return runtimeCodeSuggestionEnabled;
+}
+
+export function setCodeSuggestionEnabled(value: boolean): void {
+  runtimeCodeSuggestionEnabled = Boolean(value);
+}
 
 export function normalizeIdeSettings(raw: unknown): IdeSettings {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_SETTINGS };
@@ -56,15 +79,25 @@ export function normalizeIdeSettings(raw: unknown): IdeSettings {
     autoSave: r.autoSave === 'afterDelay' || r.autoSave === 'off' ? r.autoSave : DEFAULT_SETTINGS.autoSave,
     autoSaveDelayMs,
     formatOnSave: typeof r.formatOnSave === 'boolean' ? r.formatOnSave : DEFAULT_SETTINGS.formatOnSave,
+    magicFixEnabled:
+      typeof r.magicFixEnabled === 'boolean' ? r.magicFixEnabled : DEFAULT_SETTINGS.magicFixEnabled,
+    codeSuggestionEnabled:
+      typeof r.codeSuggestionEnabled === 'boolean'
+        ? r.codeSuggestionEnabled
+        : DEFAULT_SETTINGS.codeSuggestionEnabled,
   };
 }
 
 export function loadIdeSettings(): IdeSettings {
   try {
     const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_SETTINGS };
-    return normalizeIdeSettings(JSON.parse(raw));
+    const loaded = raw ? normalizeIdeSettings(JSON.parse(raw)) : { ...DEFAULT_SETTINGS };
+    runtimeMagicFixEnabled = loaded.magicFixEnabled;
+    runtimeCodeSuggestionEnabled = loaded.codeSuggestionEnabled;
+    return loaded;
   } catch {
+    runtimeMagicFixEnabled = DEFAULT_SETTINGS.magicFixEnabled;
+    runtimeCodeSuggestionEnabled = DEFAULT_SETTINGS.codeSuggestionEnabled;
     return { ...DEFAULT_SETTINGS };
   }
 }

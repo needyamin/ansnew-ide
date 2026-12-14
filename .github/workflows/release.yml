@@ -1,0 +1,285 @@
+name: Release Cross-Platform Installers (Windows, Linux, macOS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g. 0.1.0; defaults to package.json)'
+        required: false
+        default: ''
+      publish_release:
+        description: 'Create/update a GitHub Release with attached installers'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  resolve-meta:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release version & tag
+        id: meta
+        run: |
+          PKG_VER=$(node -e "console.log(JSON.parse(require('fs').readFileSync('package.json','utf8')).version)")
+          REF="${{ github.ref }}"
+          REF_NAME="${{ github.ref_name }}"
+          INPUT_VER="${{ inputs.version }}"
+          if [[ "$REF" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+            VER="${TAG#v}"
+          elif [[ -n "${INPUT_VER// /}" ]]; then
+            VER="${INPUT_VER#v}"
+            TAG="v$VER"
+          else
+            VER="$PKG_VER"
+            TAG="v$VER"
+          fi
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release version: $VER (tag: $TAG)"
+
+  build-windows:
+    needs: resolve-meta
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Ensure NSIS is available
+        run: |
+          $nsis = @('C:\Program Files (x86)\NSIS\makensis.exe', 'C:\Program Files\NSIS\makensis.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $nsis -and -not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            choco install nsis -y --no-progress
+          }
+
+      - name: Run Typecheck, Production Build & Core Bridge Tests
+        run: |
+          npm run typecheck
+          npm run build
+          npm run test:storage
+          npm run test:sdk
+          npm run test:toolchain
+          npm run test:llama-installer
+          npm run test:model-discovery
+
+      - name: Restore Cached llama.cpp Runtime (win32-x64)
+        uses: actions/cache@v4
+        with:
+          path: vendor/llama
+          key: llama-win-x64-${{ hashFiles('models/manifests/models.json') }}
+
+      - name: Ensure Bundled llama.cpp Inference Engine
+        run: node scripts/ensure-llama.mjs
+
+      - name: Generate IDE Icons & Visual Assets
+        run: node scripts/build-icons.mjs
+
+      - name: Build Native Launcher, NSIS Setup EXE & MSIX Package
+        env:
+          WINDOWS_CERT_BASE64: ${{ secrets.WINDOWS_CERT_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+          WINDOWS_CERT_SUBJECT: ${{ secrets.WINDOWS_CERT_SUBJECT }}
+        run: |
+          node scripts/build-installers.mjs --version "${{ needs.resolve-meta.outputs.version }}" --target all --skip-build
+
+      - name: Verify Built Windows Deliverables
+        run: |
+          $ver = "${{ needs.resolve-meta.outputs.version }}"
+          $expected = @(
+            "deliverables/ANSNEW-IDE-$ver-win-x64-setup.exe",
+            "deliverables/ANSNEW-IDE-$ver-win-x64.msix",
+            "deliverables/ANSNEW-IDE-$ver-win-x64-portable.zip"
+          )
+          foreach ($f in $expected) {
+            if (-not (Test-Path $f)) { throw "Missing expected deliverable: $f" }
+            $item = Get-Item $f
+            Write-Host "Verified $f ($([math]::Round($item.Length / 1MB, 2)) MB)"
+          }
+          $stagedLlama = "deliverables/stage-win-x64/vendor/llama/llama-server.exe"
+          if (-not (Test-Path $stagedLlama)) {
+            throw "Bundled inference engine missing from staged payload: $stagedLlama"
+          }
+          Write-Host "Verified bundled inference engine: $stagedLlama"
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: |
+            deliverables/ANSNEW-IDE-*-win-x64-setup.exe
+            deliverables/ANSNEW-IDE-*-win-x64.msix
+            deliverables/ANSNEW-IDE-*-win-x64-portable.zip
+            deliverables/ANSNEW-IDE-SelfSigned.cer
+          if-no-files-found: error
+
+  build-linux:
+    needs: resolve-meta
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Typecheck, Production Build & Core Bridge Tests
+        run: |
+          npm run typecheck
+          npm run build
+          npm run test:storage
+          npm run test:sdk
+          npm run test:toolchain
+          npm run test:llama-installer
+          npm run test:model-discovery
+
+      - name: Restore Cached llama.cpp Runtime (linux-x64)
+        uses: actions/cache@v4
+        with:
+          path: vendor/llama
+          key: llama-linux-x64-${{ hashFiles('models/manifests/models.json') }}
+
+      - name: Ensure Bundled llama.cpp Inference Engine
+        run: node scripts/ensure-llama.mjs
+
+      - name: Install appimagetool
+        run: |
+          curl -fsSL -o /tmp/appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool
+
+      - name: Build Linux AppImage
+        env:
+          APPIMAGETOOL: /tmp/appimagetool
+        run: |
+          node scripts/build-unix-installers.mjs --version "${{ needs.resolve-meta.outputs.version }}" --target appimage --skip-build
+          test -s "deliverables/ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-linux-x64.AppImage"
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: deliverables/ANSNEW-IDE-*-linux-*.AppImage
+          if-no-files-found: error
+
+  build-macos:
+    needs: resolve-meta
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Typecheck, Production Build & Core Bridge Tests
+        run: |
+          npm run typecheck
+          npm run build
+          npm run test:storage
+          npm run test:sdk
+          npm run test:toolchain
+          npm run test:llama-installer
+          npm run test:model-discovery
+
+      - name: Restore Cached llama.cpp Runtime (darwin-arm64)
+        uses: actions/cache@v4
+        with:
+          path: vendor/llama
+          key: llama-darwin-arm64-${{ hashFiles('models/manifests/models.json') }}
+
+      - name: Ensure Bundled llama.cpp Inference Engine
+        run: node scripts/ensure-llama.mjs
+
+      - name: Build macOS DMG
+        run: |
+          node scripts/build-unix-installers.mjs --version "${{ needs.resolve-meta.outputs.version }}" --target dmg --skip-build
+          test -s "deliverables/ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-macos-arm64.dmg"
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos
+          path: deliverables/ANSNEW-IDE-*-macos-*.dmg
+          if-no-files-found: error
+
+  publish-release:
+    needs: [resolve-meta, build-windows, build-linux, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Built Installers
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate Unified SHA256SUMS.txt
+        run: |
+          rm -f release-assets/SHA256SUMS.txt
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-assets
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ needs.resolve-meta.outputs.tag }}
+          name: ANSNEW IDE ${{ needs.resolve-meta.outputs.tag }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## ANSNEW IDE ${{ needs.resolve-meta.outputs.tag }}
+
+            ### Downloads
+            - **Windows x64:**
+              - `ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-win-x64-setup.exe` — Windows NSIS installer with bundled `llama-server.exe` runtime.
+              - `ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-win-x64.msix` — Windows App Package (MSIX, Microsoft Store identity `ANSNEWTECH.ANSNEWIDE`).
+              - `ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-win-x64-portable.zip` — Standalone portable Windows x64 bundle.
+            - **Linux x64:**
+              - `ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-linux-x64.AppImage` — Portable AppImage with bundled Node.js + `llama-server`. (`chmod +x` and run)
+            - **macOS (Apple Silicon / arm64):**
+              - `ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-macos-arm64.dmg` — Drag-to-Applications DMG with bundled Node.js + `llama-server`.
+            - **Checksums:**
+              - `SHA256SUMS.txt` — SHA-256 verification digests for all release assets.
+
+            ### Installing the Windows MSIX Package
+            If this release was signed with the included self-signed certificate (`ANSNEW-IDE-SelfSigned.cer`), install `ANSNEW-IDE-SelfSigned.cer` into **Local Machine -> Trusted People** (or **Trusted Root Certification Authorities**) before opening the `.msix` installer.
+          files: |
+            release-assets/*

@@ -106,6 +106,40 @@ if not defined SPID3R_FOUND (
     echo      features, Run and Build need it. You can install or link it from inside the IDE.
 )
 
+set "LLAMA_FOUND="
+if defined SPID3R_LLAMA_SERVER (
+    if exist "%SPID3R_LLAMA_SERVER%" (
+        echo  [OK] llama.cpp engine configured via SPID3R_LLAMA_SERVER
+        set "LLAMA_FOUND=1"
+    )
+)
+if not defined LLAMA_FOUND (
+    if exist "vendor\llama\llama-server.exe" (
+        echo  [OK] llama.cpp engine found in vendor\llama\
+        set "LLAMA_FOUND=1"
+    )
+)
+if not defined LLAMA_FOUND (
+    if exist ".spid3r-data\runtime\llama\llama-server.exe" (
+        echo  [OK] llama.cpp engine found in .spid3r-data\runtime\llama\
+        set "LLAMA_FOUND=1"
+    )
+)
+if not defined LLAMA_FOUND (
+    if exist "scripts\ensure-llama.mjs" (
+        echo  [..] llama.cpp inference engine missing - downloading pinned runtime...
+        "%NODE_EXE%" scripts\ensure-llama.mjs
+        if errorlevel 1 (
+            echo  [!] Could not download llama.cpp engine right now ^(offline?^).
+            echo      Local AI will retry automatically on first use, or run: npm run llama:ensure
+        ) else (
+            echo  [OK] llama.cpp engine ready
+        )
+    ) else (
+        echo  [!] vendor\llama\llama-server.exe not found - local AI will auto-download it on first use.
+    )
+)
+
 rem ---- 4. already running? just open the window --------------------
 rem  A listener that answers HTTP 200 with an empty or unparsable body is a
 rem  wedged bridge, not a healthy one. Treating it as healthy would silently
@@ -122,8 +156,8 @@ powershell -NoProfile -NonInteractive -Command "for ($i=0; $i -lt 4; $i++) { try
 if not errorlevel 1 (
     echo  [OK] Bridge already running on %APP_URL% ^(pid answered^)
     if "%SPID3R_NO_BROWSER%"=="1" exit /b 0
-    start "" "%APP_URL%"
-    echo  [..] Opening the IDE in your browser...
+    powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "$u='%APP_URL%'; $c=@($env:ProgramFiles+'\\Microsoft\\Edge\\Application\\msedge.exe',${env:ProgramFiles(x86)}+'\\Microsoft\\Edge\\Application\\msedge.exe',$env:ProgramFiles+'\\Google\\Chrome\\Application\\chrome.exe',${env:ProgramFiles(x86)}+'\\Google\\Chrome\\Application\\chrome.exe',$env:LOCALAPPDATA+'\\Google\\Chrome\\Application\\chrome.exe')|Where-Object{$_ -and (Test-Path $_)}|Select-Object -First 1; if($c){Start-Process $c -ArgumentList \"--app=$u\",\"--new-window\",\"--start-maximized\"}else{Start-Process $u}"
+    echo  [..] Opening the IDE in full-screen app mode...
     timeout /t 2 /nobreak >nul
     exit /b 0
 )
@@ -137,7 +171,7 @@ rem ---- 5. start the bridge -----------------------------------------
 echo  [..] Starting bridge on %APP_URL% ...
 echo.
 if "%SPID3R_NO_BROWSER%"=="1" goto :run
-start "" /b powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "$ready=$false; for ($i=0; $i -lt 50; $i++) { try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 1 -ErrorAction Stop; if ($r.ok -and $r.pid) { $ready=$true; break } } catch {} ; Start-Sleep -Milliseconds 300 }; if ($ready) { Start-Process '%APP_URL%' }"
+start "" /b powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "$ready=$false; for ($i=0; $i -lt 50; $i++) { try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 1 -ErrorAction Stop; if ($r.ok -and $r.pid) { $ready=$true; break } } catch {} ; Start-Sleep -Milliseconds 300 }; if ($ready) { $u='%APP_URL%'; $c=@($env:ProgramFiles+'\\Microsoft\\Edge\\Application\\msedge.exe',${env:ProgramFiles(x86)}+'\\Microsoft\\Edge\\Application\\msedge.exe',$env:ProgramFiles+'\\Google\\Chrome\\Application\\chrome.exe',${env:ProgramFiles(x86)}+'\\Google\\Chrome\\Application\\chrome.exe',$env:LOCALAPPDATA+'\\Google\\Chrome\\Application\\chrome.exe')|Where-Object{$_ -and (Test-Path $_)}|Select-Object -First 1; if($c){Start-Process $c -ArgumentList \"--app=$u\",\"--new-window\",\"--start-maximized\"}else{Start-Process $u} }"
 
 rem ============================================================
 rem  Supervisor loop.
