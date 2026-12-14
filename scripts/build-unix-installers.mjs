@@ -328,11 +328,17 @@ function buildAppRunScript({ appRootExpr, defaultDataExpr, openCmd, version }) {
         '}',
       ];
 
+  const legacyDataExpr = openCmd === 'open'
+    ? '"$HOME/Library/Application Support/Spid3rIDE"'
+    : '"${XDG_DATA_HOME:-$HOME/.local/share}/spid3r-ide"';
+
   return [
     '#!/usr/bin/env bash',
     'set -euo pipefail',
     `APP_VERSION="${version}"`,
     `APP_ROOT=${appRootExpr}`,
+    `DATA_ROOT=${defaultDataExpr}`,
+    `LEGACY_DATA_ROOT=${legacyDataExpr}`,
     'NODE_BIN="$APP_ROOT/node/node"',
     'BRIDGE_JS="$APP_ROOT/server/bridge.js"',
     'DIST_HTML="$APP_ROOT/dist/index.html"',
@@ -348,10 +354,32 @@ function buildAppRunScript({ appRootExpr, defaultDataExpr, openCmd, version }) {
     '      echo "OK: $APP_ROOT"',
     '      exit 0',
     '      ;;',
+    '    --uninstall)',
+    '      if command -v pkill >/dev/null 2>&1; then',
+    '        pkill -f "$DATA_ROOT/browser-profile" >/dev/null 2>&1 || true',
+    '        pkill -f "$APP_ROOT/server/bridge.js" >/dev/null 2>&1 || true',
+    '        pkill -f "$DATA_ROOT/runtime/llama" >/dev/null 2>&1 || true',
+    '      fi',
+    '      sleep 0.3',
+    '      if [[ -x "$NODE_BIN" && -f "$APP_ROOT/server/uninstall-cleanup.js" ]]; then',
+    '        "$NODE_BIN" "$APP_ROOT/server/uninstall-cleanup.js" --app-root "$APP_ROOT" --data-root "$DATA_ROOT" >/dev/null 2>&1 || true',
+    '      fi',
+    '      rm -rf -- "$DATA_ROOT" "$LEGACY_DATA_ROOT" "/tmp/spid3r-uploads"',
+    ...(openCmd === 'open'
+      ? [
+          '      echo "Removed ANSNEW IDE local data and downloaded models ($DATA_ROOT)."',
+          '      echo "Move ANSNEW IDE.app to Trash to remove the application bundle."',
+        ]
+      : [
+          '      rm -f -- "${XDG_DATA_HOME:-$HOME/.local/share}/applications/ansnew-ide.desktop"',
+          '      echo "Removed ANSNEW IDE local data and downloaded models ($DATA_ROOT)."',
+          '      if [[ -n "${APPIMAGE:-}" ]]; then echo "Delete $APPIMAGE to remove the AppImage file."; fi',
+        ]),
+    '      exit 0',
+    '      ;;',
     '  esac',
     'done',
     '',
-    `DATA_ROOT=${defaultDataExpr}`,
     'DATA_DIR="$DATA_ROOT/data"',
     'PROJECTS_DIR="$DATA_ROOT/projects"',
     'WORKSPACE_DIR="$DATA_ROOT/workspace"',

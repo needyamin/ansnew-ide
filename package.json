@@ -23,6 +23,7 @@
     "test:toolchain": "node scripts/test-toolchain-manager.mjs",
     "test:llama-installer": "node scripts/test-llama-installer.mjs",
     "test:model-discovery": "node scripts/test-model-discovery.mjs",
+    "test:uninstall-cleanup": "node scripts/test-uninstall-cleanup.mjs",
     "llama:ensure": "node scripts/ensure-llama.mjs",
     "test:patch": "node scripts/test-exact-patch.mjs",
     "test:hardware": "node scripts/test-hardware-select.mjs",
