@@ -10,10 +10,12 @@ Spid3r IDE (`needyamin/ansnew-ide`) ships **AppStudio** (`needyamin/spid3r-studi
 
 2. **3-Tier SDK Resolution (`server/sdk-manager.js`)**:
    - **Tier 1 (`env`)**: Developer overrides via `APPSTUDIO_SDK_PATH` or `SPID3RWEB_SDK_PATH`.
-   - **Tier 2 (`ota`)**: User-local downloaded SDKs stored outside the app install directory:
-     - Windows: `%LOCALAPPDATA%\Spid3rIDE\sdk\`
-     - macOS: `~/Library/Application Support/Spid3rIDE/sdk/`
-     - Linux: `~/.local/share/spid3r-ide/sdk/`
+   - **Tier 2 (`ota`)**: User-local downloaded SDKs stored inside the IDE's self-contained data directory by default:
+     - Default (all OSes): `<IDE_ROOT>/.spid3r-data/sdk/` (singular `sdk/`, relocatable via Storage Hub or `SPID3R_SDK_HOME`)
+     - Legacy fallback locations migrated/recognized by Storage Hub on upgrade:
+       - Windows: `%LOCALAPPDATA%\Spid3rIDE\sdk\`
+       - macOS: `~/Library/Application Support/Spid3rIDE/sdk/`
+       - Linux: `~/.local/share/spid3r-ide/sdk/`
    - **Tier 3 (`bundled`)**: Built-in `vendor/ecosystem/` snapshot fallback.
 
 3. **SHA-256 Verified OTA Downloads + Atomic Rollback**:

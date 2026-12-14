@@ -1,0 +1,7 @@
+public fn main() {
+    println("int: 42");
+    println("float: 3.14");
+    println("bool: true");
+    println("string: \"hello\"");
+    return 0;
+}

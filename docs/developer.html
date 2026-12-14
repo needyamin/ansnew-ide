@@ -443,11 +443,11 @@
     <nav class="sidebar" id="sidebar" aria-label="Documentation Sections">
       <div class="nav-label">Core Architecture</div>
       <a class="nav-link" href="#overview">1. Architecture Overview</a>
-      <a class="nav-link" href="#quickstart">2. Quick Start &amp; Scripts <span class="nav-pill">22</span></a>
-      <a class="nav-link" href="#codebase">3. Complete File Map <span class="nav-pill">61</span></a>
+      <a class="nav-link" href="#quickstart">2. Quick Start &amp; Scripts <span class="nav-pill">23</span></a>
+      <a class="nav-link" href="#codebase">3. Complete File Map <span class="nav-pill">78</span></a>
 
       <div class="nav-label">Bridge Contracts</div>
-      <a class="nav-link" href="#rest-api">4. REST Endpoints <span class="nav-pill">41</span></a>
+      <a class="nav-link" href="#rest-api">4. REST Endpoints <span class="nav-pill">58</span></a>
       <a class="nav-link" href="#websockets">5. WebSocket Protocols <span class="nav-pill">6</span></a>
 
       <div class="nav-label">IDE Subsystems</div>
@@ -458,7 +458,7 @@
 
       <div class="nav-label">Operations &amp; Policy</div>
       <a class="nav-link" href="#security">10. Security &amp; AGENTS.md</a>
-      <a class="nav-link" href="#env">11. Environment Variables <span class="nav-pill">23</span></a>
+      <a class="nav-link" href="#env">11. Environment Variables <span class="nav-pill">28</span></a>
       <a class="nav-link" href="#shortcuts">12. Shortcuts &amp; URL Flags</a>
     </nav>
 
@@ -471,11 +471,11 @@
           and privacy-first <strong>Local + Custom AI</strong> tooling.
         </p>
         <div class="kpi-grid">
-          <div class="kpi"><div class="kpi__num">41</div><div class="kpi__lbl">Bridge HTTP Routes</div></div>
+          <div class="kpi"><div class="kpi__num">58</div><div class="kpi__lbl">Bridge HTTP Routes</div></div>
           <div class="kpi"><div class="kpi__num">6</div><div class="kpi__lbl">WebSocket Endpoints</div></div>
           <div class="kpi"><div class="kpi__num">3</div><div class="kpi__lbl">Execution Engines (tree/vm/native)</div></div>
-          <div class="kpi"><div class="kpi__num">23</div><div class="kpi__lbl">Server Module Files</div></div>
-          <div class="kpi"><div class="kpi__num">38</div><div class="kpi__lbl">Frontend Modules</div></div>
+          <div class="kpi"><div class="kpi__num">30</div><div class="kpi__lbl">Server Module Files</div></div>
+          <div class="kpi"><div class="kpi__num">48</div><div class="kpi__lbl">Frontend Modules</div></div>
           <div class="kpi"><div class="kpi__num">100%</div><div class="kpi__lbl">Offline-Capable Core</div></div>
         </div>
       </div>
@@ -490,14 +490,15 @@
         </p>
         <div class="diagram">+-----------------------------------------------------------------------------------+
 |  RENDERER  (React 18 · Monaco 0.52 · Oniguruma TextMate · xterm.js 5.5)           |
-|  TitleBar | MenuBar | Explorer | Full-Text Search | EcosystemView | Split Editor  |
-|  Panel (Problems / Output / Multi-Terminal / Live Preview / Bytecode / Profile)   |
+|  TitleBar | MenuBar | Explorer | Search | Source Control | Run &amp; DAP | Ecosystem  |
+|  Editor Tabs + Preview Tab + Split Editor | Panel (Problems/Output/Term/Profile)  |
 +-----------------------------------------+-----------------------------------------+
                                           |  Same-Origin HTTP REST + WS (Vite Proxy)
                                           v
 +-----------------------------------------------------------------------------------+
 |  LOCAL BRIDGE  (server/bridge.js — Loopback Only Host &amp; Origin 403 Guard)         |
 |  - /api/fs/*  canonical realpathNearest + WRITE_DENY (.git, node_modules)         |
+|  - /api/git/* bounded workspace-scoped Git status, diff, stage, unstage, commit   |
 |  - /lsp, /dap Content-Length framed JSON-RPC proxy to `spid3r`                    |
 |  - /exec      streaming `spid3r run/prof/cov` execution with kill support         |
 |  - /term      node-pty ConPTY multi-shell (?shell=default|powershell|cmd|bash)    |
@@ -509,7 +510,7 @@
                     v                     v                     v
           +-------------------+ +-------------------+ +-------------------+
           | spid3r Toolchain  | |  .spid3r-data/    | |  llama-server /   |
-          | Run / Check / LSP | | models, sdks,     | |  Custom APIs      |
+          | Run / Check / LSP | | models, sdk,      | |  Custom APIs      |
           | DAP / Build / AOT | | toolchain,uploads | |  (server/ai/*)    |
           +-------------------+ +-------------------+ +-------------------+</div>
 
@@ -532,7 +533,7 @@
 
       <!-- 2. QUICK START & SCRIPTS -->
       <section class="doc-sec" id="quickstart">
-        <h2>2. Quick Start &amp; npm Scripts</h2>
+        <h2>2. Quick Start &amp; npm Scripts (23 Scripts)</h2>
         <div class="code-wrap">
           <button type="button" class="copy-btn">Copy</button>
           <pre class="code">git clone https://github.com/needyamin/ansnew-ide.git
@@ -560,7 +561,7 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
               <tr><td><code>test:sdk</code> / <code>test:storage</code> / <code>test:toolchain</code></td><td>Isolated tests for OTA SDK manager, unified storage relocation/purge, and Spid3r CLI bootstrapper</td></tr>
               <tr><td><code>test:patch</code> / <code>test:providers</code> / <code>test:security</code></td><td>Exact-patch AST anchoring, OpenAI-compatible provider CRUD, and path/origin security tests</td></tr>
               <tr><td><code>test:engine</code> / <code>test:bridge</code> / <code>test:language</code></td><td>Tree/VM/Native execution, bridge JSON-RPC &amp; exec harness, Spid3r language contracts</td></tr>
-              <tr><td><code>test:ai</code> / <code>test:live</code></td><td>Continuation harness, outline extraction, live local model smoke checks</td></tr>
+              <tr><td><code>test:ai</code> / <code>test:editing</code> / <code>test:live</code></td><td>Continuation harness, AI editing regression suite (<code>test</code> alias), live local model smoke checks</td></tr>
               <tr><td><code>test:e2e</code> / <code>test:all</code></td><td>Playwright workbench suites (apply/undo/redo, chat, chips, conversations, retry, stop) &amp; full CI gate</td></tr>
             </tbody>
           </table>
@@ -569,31 +570,38 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
 
       <!-- 3. COMPLETE CODEBASE MAP -->
       <section class="doc-sec" id="codebase">
-        <h2>3. Complete Codebase Map (61 Files)</h2>
+        <h2>3. Complete Codebase Map (78 Files)</h2>
 
-        <h3>Backend Server (`server/` — 7 modules)</h3>
+        <h3>Backend Server (`server/` — 9 root modules)</h3>
         <div class="table-wrap">
           <table>
             <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
             <tbody>
-              <tr><td><code>server/bridge.js</code></td><td>Main HTTP + WebSocket server: security boundary, canonical FS CRUD, search, reveal, `/exec`, `/term`, `/fs`, `/eco-preview`, lifecycle cleanup</td></tr>
-              <tr><td><code>server/ecosystem.js</code></td><td>Unified AppStudio &amp; Spid3rWeb project scaffolder (`mobile`, `native`, `web`, `combined`, `blank`), build artifact tracker, preview HTTP server manager</td></tr>
+              <tr><td><code>server/bridge.js</code></td><td>Main HTTP + WebSocket server: security boundary, canonical FS CRUD, search/replace, reveal, Git REST proxy, `/exec`, `/term`, `/fs`, `/eco-preview`, lifecycle cleanup</td></tr>
+              <tr><td><code>server/ecosystem.js</code></td><td>Unified AppStudio &amp; Spid3rWeb project scaffolder (`mobile`, `native`, `web`, `combined`, `blank`), project switch/rename/delete/open-folder, preview HTTP server manager</td></tr>
+              <tr><td><code>server/git.js</code></td><td>Workspace-scoped Git CLI runner (`execFile('git', ...)`) for repository status, diff contents, stage, unstage, discard, commit, and `git init`</td></tr>
+              <tr><td><code>server/archive-utils.js</code></td><td>Shared streaming upload / safe tar+zip archive extraction with traversal, symlink, and Windows long-path guards</td></tr>
               <tr><td><code>server/spid3r-bin.js</code></td><td>Resolves active `spid3r` binary (<code>SPID3R_BIN</code>, managed toolchain, OS PATH) and caches version probes</td></tr>
               <tr><td><code>server/proxy.js</code></td><td>Content-Length framed JSON-RPC proxy bridging WebSockets to <code>spid3r lsp</code> and <code>spid3r debug --dap</code></td></tr>
               <tr><td><code>server/sdk-manager.js</code></td><td>OTA &amp; offline SDK manager: channel toggle, SHA-256 verification, version switching, rollback, archive upload, local folder linking</td></tr>
-              <tr><td><code>server/storage-manager.js</code></td><td>Unified self-contained `.spid3r-data/` storage layout: migrate legacy weights, relocate dirs, reset inside IDE, selective purge</td></tr>
-              <tr><td><code>server/toolchain-manager.js</code></td><td>Spid3r language binary bootstrapper: GitHub release check/download, archive upload, local binary link, version delete</td></tr>
+              <tr><td><code>server/storage-manager.js</code></td><td>Unified self-contained `.spid3r-data/` storage layout (<code>models/</code>, <code>sdk/</code>, <code>toolchain/</code>): migrate legacy weights, relocate dirs, reset inside IDE, selective purge</td></tr>
+              <tr><td><code>server/toolchain-manager.js</code></td><td>Spid3r language binary bootstrapper: GitHub release check/download, archive upload, local binary link, switch active version, delete</td></tr>
             </tbody>
           </table>
         </div>
 
-        <h3>AI Subsystem (`server/ai/` — 16 modules + local config)</h3>
+        <h3>AI Subsystem (`server/ai/` — 21 modules + local config)</h3>
         <div class="table-wrap">
           <table>
             <thead><tr><th>File</th><th>Responsibility</th></tr></thead>
             <tbody>
               <tr><td><code>server/ai/socket.js</code></td><td>Multiplexed `/ai` WebSocket handler for status, hardware recommendation, model download/verify/delete, provider CRUD, chat/FIM/agent turns</td></tr>
               <tr><td><code>server/ai/runtime.js</code></td><td>Manages `llama-server` child lifecycle, model swapping, health polling, remote provider routing, idle shutdown</td></tr>
+              <tr><td><code>server/ai/model-pool.js</code></td><td>Dual-model orchestrator coordinating warm completion and chat inference pools</td></tr>
+              <tr><td><code>server/ai/orchestrator.js</code></td><td>Coordinates multi-step agent planning, context gathering, edit proposal generation, and verification loops</td></tr>
+              <tr><td><code>server/ai/memory-store.js</code></td><td>Persists workspace memory / episodic context entries across AI turns</td></tr>
+              <tr><td><code>server/ai/symbol-graph.js</code></td><td>Builds cached workspace symbol and import relationship graph for AI grounding</td></tr>
+              <tr><td><code>server/ai/verifier.js</code></td><td>Verifies AI-proposed Spid3r edits against compiler/LSP diagnostics before presentation</td></tr>
               <tr><td><code>server/ai/models.js</code></td><td>GGUF manifest catalog, resumable HTTP download, SHA-256 verification, model deletion with Windows retry</td></tr>
               <tr><td><code>server/ai/hardware.js</code></td><td>Reads host RAM &amp; CPU cores; assigns `unsupported` / `light` / `balanced` / `performance` tier and recommended model</td></tr>
               <tr><td><code>server/ai/providers.js</code></td><td>CRUD &amp; HTTP `/chat/completions` probe/stream for user-supplied OpenAI-compatible APIs (`custom:*`)</td></tr>
@@ -612,31 +620,27 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
           </table>
         </div>
 
-        <h3>Frontend Workbench (`src/` — 38 modules)</h3>
+        <h3>Frontend Workbench (`src/` — 48 modules)</h3>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Path</th><th>Role</th></tr></thead>
             <tbody>
-              <tr><td><code>src/App.tsx</code>, <code>src/main.tsx</code></td><td>Root workbench shell, layout resizers, boot sequence, session restore, `/fs` watcher, full-text Search, execution &amp; LSP orchestration</td></tr>
-              <tr><td><code>src/state/ide.tsx</code></td><td>Central reducer, `OpenTab`/`splitPath`/diagnostics state, `loadIdeSession()` &amp; `saveIdeSession()`</td></tr>
-              <tr><td><code>src/components/Editor.tsx</code></td><td>Dual-pane Monaco host (`spid3r-dark` / `spid3r-light`), model cache, Split Editor Right, Quick Fix code actions, welcome shortcuts</td></tr>
-              <tr><td><code>src/components/Panel.tsx</code></td><td>Bottom panel (`Problems`, `Output`, `TerminalManager` lazy multi-terminal, `PreviewPane`, `Bytecode`, `Profile`) + `writeToTerminal()` channel</td></tr>
-              <tr><td><code>src/components/Tabs.tsx</code></td><td>Open editor tabs, dirty dots, Run dropdown, Split Editor button, Live Preview toggle</td></tr>
-              <tr><td><code>src/components/Explorer.tsx</code></td><td>Lazy directory tree, context menu CRUD, rename/delete with LSP sync, `spid3r:fs-changed` refresh</td></tr>
+              <tr><td><code>src/App.tsx</code>, <code>src/main.tsx</code></td><td>Root workbench shell, layout resizers, boot sequence, per-project session restore, `/fs` watcher, clickable Breadcrumbs, File Open/Recent/Save As/Save All, Settings, Source Control, &amp; LSP/DAP orchestration</td></tr>
+              <tr><td><code>src/state/ide.tsx</code></td><td>Central reducer, `OpenTab`/`splitPath`/diagnostics state, `loadIdeSession()`, `saveIdeSession()`, and `loadProjectSession()`</td></tr>
+              <tr><td><code>src/components/Editor.tsx</code>, <code>PreviewTabView.tsx</code></td><td>Dual-pane Monaco host live-wired to `IdeSettings` (`fontSize`, `tabSize`, `wordWrap`, `minimap`, `lineNumbers`, `stickyScroll`), model cache, Split Editor Right, Quick Fix code actions, and dockable Live Preview tab</td></tr>
+              <tr><td><code>src/components/Panel.tsx</code></td><td>Bottom panel (`Problems`, `Output`, `TerminalManager` lazy multi-terminal with live Dark/Light xterm theme sync, `Bytecode`, `Profile`) + `writeToTerminal()` channel</td></tr>
+              <tr><td><code>src/components/Tabs.tsx</code></td><td>Open editor/preview tabs, dirty dots, tab pin/close-others/close-left/close-right/close-saved/close-all context menus, Run dropdown, Split Editor button</td></tr>
+              <tr><td><code>src/components/Explorer.tsx</code></td><td>Lazy directory tree, context menu CRUD, Git status badges (<code>M</code>/<code>U</code>/<code>A</code>/<code>D</code>), rename/delete with LSP sync, `spid3r:fs-changed` refresh</td></tr>
+              <tr><td><code>src/components/SourceControlView.tsx</code></td><td>Source Control (`Ctrl+Shift+G`): initialize repository, branch/ahead/behind bar, Stage/Unstage/Discard, diff viewer, and commit workflow</td></tr>
               <tr><td><code>src/components/AIPane.tsx</code></td><td>VS Code Copilot-style right chat pane, multi-thread selector, `@` file picker, short model dropdown, hardware banner, diff approval cards</td></tr>
-              <tr><td><code>src/components/DiffView.tsx</code></td><td>Inline diff preview with Approve, Reject, Undo, Redo, Revert controls</td></tr>
-              <tr><td><code>src/components/EcosystemView.tsx</code></td><td>AppStudio + Spid3rWeb actions (disabled with hints on non-matching workspaces), Magic CLI generator, OTA SDK cards, Reveal Build Folder</td></tr>
-              <tr><td><code>src/components/EcosystemWizard.tsx</code></td><td>5-mode startup wizard (`mobile`, `native`, `web`, `combined`, `blank`) + existing projects switcher</td></tr>
-              <tr><td><code>src/components/SplashScreen.tsx</code></td><td>Centered `company_logo.png` startup splash screen (`?splash=1`)</td></tr>
-              <tr><td><code>src/components/ModelSetup.tsx</code></td><td>Local GGUF weight downloader, SHA-256 verifier, licence gate, local delete (filters out `custom:` endpoints)</td></tr>
-              <tr><td><code>src/components/ProvidersSetup.tsx</code></td><td>Simplified `Custom API` modal: add, test, activate, or delete custom OpenAI-compatible APIs via REST</td></tr>
-              <tr><td><code>src/components/StorageHubModal.tsx</code></td><td>Unified Storage Hub: relocate/reset/purge `.spid3r-data/`, manage SDKs, verify/download/delete local weights &amp; delete custom APIs</td></tr>
-              <tr><td><code>src/components/ToolchainSetupModal.tsx</code></td><td>Install, upload, link, switch, or delete `spid3r` language binaries</td></tr>
-              <tr><td><code>src/components/KeyboardShortcutsModal.tsx</code></td><td>Dedicated searchable shortcuts modal opened from Manage &rarr; Keyboard Shortcuts</td></tr>
-              <tr><td><code>src/components/RunView.tsx</code></td><td>Sidebar execution controls, Engine selector (`tree`/`vm`/`native`), JIT selector (`off`/`auto`/`eager`), Debug/Profile/Coverage/Compare/Build/WASM/Bytecode</td></tr>
-              <tr><td><code>src/components/MenuBar.tsx</code>, <code>Palette.tsx</code>, <code>StatusBar.tsx</code>, <code>icons.tsx</code></td><td>Top VS Code menu bar (responsive collapse &lt;1180px), Ctrl+P/Ctrl+Shift+P palette, status bar telemetry, Codicons</td></tr>
-              <tr><td><code>src/lib/*</code> (13 files)</td><td><code>api.ts</code>, <code>ai.ts</code>, <code>lsp.ts</code>, <code>monaco-setup.ts</code>, <code>textmate.ts</code>, <code>completion.ts</code>, <code>exact-patch.ts</code>, <code>change-journal.ts</code>, <code>chat-actions.ts</code>, <code>chat-format.ts</code>, <code>conversations.ts</code>, <code>diff.ts</code>, <code>uri.ts</code></td></tr>
-              <tr><td><code>src/grammar/*</code> &amp; <code>src/styles/*</code></td><td>TextMate grammar, snippets, language config; Dark/Light Modern design tokens (<code>tokens.css</code>) &amp; workbench styles (<code>app.css</code>)</td></tr>
+              <tr><td><code>src/components/DiffView.tsx</code>, <code>MonacoDiffModal.tsx</code></td><td>Inline diff approval cards and full side-by-side Monaco diff comparison modal for Saved/Split/Git changes</td></tr>
+              <tr><td><code>src/components/EcosystemView.tsx</code>, <code>EcosystemWizard.tsx</code>, <code>SplashScreen.tsx</code></td><td>AppStudio + Spid3rWeb sidebar actions, 5-mode startup wizard + project manager, and theme-aware startup Splash Screen</td></tr>
+              <tr><td><code>src/components/SettingsModal.tsx</code>, <code>KeyboardShortcutsModal.tsx</code></td><td>Preferences UI &amp; `settings.json` editor (`Ctrl+,`), and searchable Keyboard Shortcuts modal with `useFocusTrap`</td></tr>
+              <tr><td><code>src/components/ModelSetup.tsx</code>, <code>ProvidersSetup.tsx</code>, <code>StorageHubModal.tsx</code>, <code>ToolchainSetupModal.tsx</code>, <code>ConfirmDialog.tsx</code></td><td>Accessible focus-trapped modals for local GGUF downloads, custom OpenAI APIs, unified `.spid3r-data/` storage management, toolchain installs, and unsaved confirmations</td></tr>
+              <tr><td><code>src/components/RunView.tsx</code></td><td>Run &amp; Debug sidebar: Engine (`tree`/`vm`/`native`), JIT (`off`/`auto`/`eager`), Breakpoints, Call Stack, Variables, Watch expression evaluator, Step controls, &amp; Test runner</td></tr>
+              <tr><td><code>src/components/MenuBar.tsx</code>, <code>Palette.tsx</code>, <code>StatusBar.tsx</code>, <code>icons.tsx</code></td><td>Responsive VS Code menu bar (`File`, `Edit`, `Selection`, `View`, `Go`, `Run`, `Terminal`, `Help`), `>`/`:`/`@` Palette, interactive StatusBar pickers (`git`, cursor, indent, UTF-8, `LF`/`CRLF`, language mode), Codicons</td></tr>
+              <tr><td><code>src/lib/*</code> (17 files)</td><td><code>ai.ts</code>, <code>api.ts</code>, <code>change-journal.ts</code>, <code>chat-actions.ts</code>, <code>chat-format.ts</code>, <code>completion.ts</code>, <code>conversations.ts</code>, <code>dap.ts</code>, <code>diff.ts</code>, <code>exact-patch.ts</code>, <code>lsp.ts</code>, <code>monaco-setup.ts</code>, <code>settings.ts</code>, <code>textmate.ts</code>, <code>uri.ts</code>, <code>useFocusTrap.ts</code></td></tr>
+              <tr><td><code>src/grammar/*</code> &amp; <code>src/styles/*</code></td><td>TextMate grammar, snippets, language config; Dark/Light Modern WCAG AA design tokens (<code>tokens.css</code>) &amp; workbench styles (<code>app.css</code>)</td></tr>
             </tbody>
           </table>
         </div>
@@ -644,28 +648,30 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
 
       <!-- 4. REST API REFERENCE -->
       <section class="doc-sec" id="rest-api">
-        <h2>4. Bridge REST API Reference (41 Endpoints)</h2>
+        <h2>4. Bridge REST API Reference (58 Endpoints)</h2>
         <p>All routes enforce loopback <code>Host</code> and <code>Origin</code> checks and resolve paths relative to the active workspace root.</p>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Method</th><th>Endpoint</th><th>Request / Notes</th><th>Response</th></tr></thead>
             <tbody>
               <tr><td><span class="method m-get">GET</span></td><td><code>/api/info</code></td><td>Toolchain binary path, cached version probe, active workspace, platform</td><td><code>{ ok, pid, runToken, spid3r, workspace, platform }</code></td></tr>
-              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/list?path=</code></td><td>Lists non-hidden entries (skips <code>.git</code>, <code>node_modules</code>)</td><td><code>{ ok, path, items: FsEntry[] }</code></td></tr>
-              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/read?path=</code></td><td>Reads UTF-8 file (8 MB limit)</td><td><code>{ ok, path, content }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/list?path=</code> &amp; <code>/api/fs/files</code></td><td>Lists workspace directory entries or recursive indexed file list (skips <code>.git</code>, <code>node_modules</code>)</td><td><code>{ ok, items / files }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/read?path=</code></td><td>Reads UTF-8 file (8 MB limit, binary/directory rejection)</td><td><code>{ ok, path, content }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/write</code></td><td><code>{ path, content }</code> (blocks protected dirs)</td><td><code>{ ok: true }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/mkdir</code></td><td><code>{ path }</code> recursive directory creation</td><td><code>{ ok: true }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/rename</code></td><td><code>{ from, to }</code> atomic rename within workspace</td><td><code>{ ok: true }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/delete</code></td><td><code>{ path }</code> (refuses deleting workspace root)</td><td><code>{ ok: true }</code></td></tr>
-              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/search?q=</code></td><td>Case-insensitive code search across files (&le;512 KB, skips binary, max 200 hits)</td><td><code>{ ok, query, matches: [{ path, line, col, text }] }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/fs/search</code> &amp; <code>POST /api/fs/replace</code></td><td>Regex/case/word/glob workspace search (returns <code>truncated</code> flag) &amp; atomic multi-file replace</td><td><code>{ ok, matches, truncated }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/fs/reveal</code></td><td><code>{ path }</code> opens OS file explorer (skips spawn when <code>SPID3R_NO_OPEN=1</code>)</td><td><code>{ ok, path, abs }</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/exec</code></td><td><code>{ action, file, engine, jit, extra }</code> buffered run/check/fmt/build/compile/disasm/wasm</td><td><code>{ ok, code, stdout, stderr, durationMs, argv }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/exec</code></td><td><code>{ action, file, engine, jit, extra, env }</code> buffered run/check/fmt/build/compile/disasm/wasm/test</td><td><code>{ ok, code, stdout, stderr, durationMs, argv }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span></td><td><code>/api/git/status</code> &amp; <code>/api/git/diff</code></td><td>Workspace-scoped Git branch/ahead/behind/changed files &amp; HEAD/working diff contents</td><td><code>GitStatusResponse</code> / <code>GitDiffResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/git/stage</code>, <code>unstage</code>, <code>discard</code>, <code>commit</code>, <code>init</code></td><td>Stages, unstages, discards working edits, commits staged changes, or initializes repository</td><td><code>GitStatusResponse</code></td></tr>
 
               <tr><td><span class="method m-get">GET</span></td><td><code>/api/ecosystem/status</code></td><td>Active mode/project metadata, saved projects, live server URLs, SDK state</td><td><code>EcosystemStatusResponse</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/create</code></td><td><code>{ mode, name }</code> scaffolds project &amp; rebinds `/fs` watcher</td><td><code>EcosystemSwitchResponse</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/select</code></td><td><code>{ slug }</code> switches active project &amp; rebinds `/fs` watcher</td><td><code>EcosystemSwitchResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/create</code> &amp; <code>select</code></td><td>Scaffolds or switches active project &amp; rebinds `/fs` watcher</td><td><code>EcosystemSwitchResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/delete</code>, <code>rename</code>, <code>open-folder</code></td><td>Manages saved projects or opens any external local workspace folder</td><td><code>{ ok, projects, workspace? }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/action</code></td><td><code>{ action, target, release, subcommand, entityName }</code> AppStudio/Magic actions + <code>artifactDir</code></td><td><code>{ ok, code, stdout, stderr, artifactDir? }</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/server</code></td><td><code>{ target: 'web'|'mobile-preview', action: 'start'|'stop', port? }</code></td><td><code>{ ok, running, stopped, url, port, logs }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/server</code> &amp; <code>GET /server/logs</code></td><td>Starts/stops live dev servers (<code>web</code>/<code>mobile-preview</code>) and streams server logs</td><td><code>{ ok, running, url, logs }</code></td></tr>
               <tr><td><span class="method m-use">USE</span></td><td><code>/eco-preview/:target</code></td><td>Same-origin iframe proxy stripping <code>X-Frame-Options</code> &amp; relaxing <code>frame-ancestors 'none'</code></td><td>Proxied HTTP response</td></tr>
 
               <tr><td><span class="method m-get">GET</span></td><td><code>/api/ecosystem/sdk/status</code></td><td>Installed/linked/bundled versions of <code>appstudio</code> &amp; <code>spid3r_web</code></td><td><code>SdkManagerState</code></td></tr>
@@ -673,11 +679,9 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/update</code></td><td><code>{ id, channel, archiveUrl, sha256, version }</code> OTA SDK install</td><td><code>{ ok, installed, state }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/rollback</code></td><td><code>{ id }</code> restores previous SDK snapshot</td><td><code>{ ok, state }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/channel</code></td><td><code>{ channel: 'stable'|'beta' }</code> persists SDK channel</td><td><code>SdkManagerState</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/upgrade-project</code></td><td>Upgrades active project's SDK runtime &amp; backs up into <code>.sdk-backup/</code></td><td><code>SdkUpgradeProjectResponse</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/upload</code></td><td><code>application/octet-stream</code> (up to 260 MB) offline archive upload</td><td><code>{ ok, installed, state }</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/link</code></td><td><code>{ id, target, version }</code> links local SDK path or URL</td><td><code>{ ok, linked, state }</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/switch</code></td><td><code>{ id, version }</code> switches active SDK version</td><td><code>{ ok, state }</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/delete</code></td><td><code>{ id, version }</code> unlinks or removes stored SDK archive</td><td><code>{ ok, freedBytes, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/upgrade-project</code> &amp; <code>restore-backup</code></td><td>Upgrades project SDK (backing up to <code>.sdk-backup/</code>) or restores previous snapshot</td><td><code>SdkUpgradeProjectResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/upload</code></td><td>Streaming upload to disk (up to 260 MB) for offline SDK archives</td><td><code>{ ok, installed, state }</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/ecosystem/sdk/link</code>, <code>switch</code>, <code>delete</code></td><td>Links local SDK folder, switches active version, or deletes stored SDK</td><td><code>SdkActionStateResponse</code></td></tr>
 
               <tr><td><span class="method m-get">GET</span></td><td><code>/api/storage/status</code></td><td>Reports <code>.spid3r-data/</code> paths, sizes, env overrides, legacy models</td><td><code>StorageOverviewResponse</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/storage/relocate</code></td><td><code>{ targetRoot, target, moveFiles }</code> stops AI if moving models</td><td><code>StorageOverviewResponse</code></td></tr>
@@ -689,11 +693,10 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/rescan</code></td><td>Re-detects installed Spid3r binaries on disk &amp; PATH</td><td><code>ToolchainStatusResponse</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/check</code></td><td>Checks latest toolchain release manifest</td><td><code>ToolchainStatusResponse</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/install</code></td><td>Downloads &amp; installs Spid3r toolchain archive</td><td><code>ToolchainActionResponse</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/upload</code></td><td><code>application/octet-stream</code> (up to 400 MB) offline toolchain upload</td><td><code>ToolchainActionResponse</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/link</code></td><td><code>{ targetPath }</code> links local <code>spid3r.exe</code>/binary</td><td><code>ToolchainActionResponse</code></td></tr>
-              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/delete</code></td><td><code>{ version }</code> removes managed toolchain version</td><td><code>ToolchainActionResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/upload</code></td><td>Streaming upload to disk (up to 400 MB) for offline toolchain archive</td><td><code>ToolchainActionResponse</code></td></tr>
+              <tr><td><span class="method m-post">POST</span></td><td><code>/api/toolchain/link</code>, <code>switch</code>, <code>delete</code></td><td>Links local binary, switches active version, or removes managed version</td><td><code>ToolchainActionResponse</code></td></tr>
 
-              <tr><td><span class="method m-get">GET</span></td><td><code>/api/ai/status</code></td><td>Live runtime state, models, hardware recommendation, masked providers</td><td><code>{ ok, status, models, recommendation, providers }</code></td></tr>
+              <tr><td><span class="method m-get">GET</span> &amp; <span class="method m-post">POST</span></td><td><code>/api/ai/status</code> &amp; <code>/api/ai/settings</code></td><td>Live runtime + DualModelPool state, hardware recommendation, masked providers, and AI preferences</td><td><code>{ ok, status, models, pool, settings }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/ai/providers/delete</code></td><td><code>{ providerId }</code> deletes custom API, stops if active, clears preference</td><td><code>{ ok, provider, providers, status, models }</code></td></tr>
               <tr><td><span class="method m-post">POST</span></td><td><code>/api/ai/patch</code></td><td><code>{ baseline, proposed, hintStart, hintEnd, mode }</code> safe anchored edit</td><td><code>{ ok, text, start, end, strategy }</code></td></tr>
             </tbody>
@@ -709,7 +712,7 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
             <thead><tr><th>Path</th><th>Framing / Messages</th><th>Behavior &amp; Lifecycle</th></tr></thead>
             <tbody>
               <tr><td><span class="method m-ws">WS</span> <code>/lsp</code></td><td>Content-Length framed JSON-RPC</td><td>Proxies <code>spid3r lsp</code> inside active workspace; restarts cleanly on toolchain or project switch</td></tr>
-              <tr><td><span class="method m-ws">WS</span> <code>/dap</code></td><td>Content-Length framed JSON-RPC</td><td>Proxies <code>spid3r debug --dap</code> for debug sessions</td></tr>
+              <tr><td><span class="method m-ws">WS</span> <code>/dap</code></td><td>Content-Length framed JSON-RPC</td><td>Proxies <code>spid3r debug --dap</code> connected via <code>src/lib/dap.ts</code> &amp; <code>RunView.tsx</code> (breakpoints, stack frames, variables, watch, stepping)</td></tr>
               <tr><td><span class="method m-ws">WS</span> <code>/exec</code></td><td><code>start</code>, <code>kill</code> &harr; <code>start</code>, <code>stdout</code>, <code>stderr</code>, <code>exit</code></td><td>Streams program execution (`run`, `run-prof`), kills child on socket close or second start</td></tr>
               <tr><td><span class="method m-ws">WS</span> <code>/term?shell=</code></td><td><code>input</code>, <code>resize</code> / <code>line</code> &harr; <code>ready</code>, <code>stdout</code>, <code>stderr</code>, <code>exit</code></td><td>Lazy-mounted ConPTY via `node-pty` supporting `default`, `powershell`, `cmd`, `bash` (line-shell fallback)</td></tr>
               <tr><td><span class="method m-ws">WS</span> <code>/fs</code></td><td>Server push <code>{ type: 'fs:changed', path }</code></td><td>Debounced 250 ms recursive <code>fs.watch</code> skipping <code>.git</code>, <code>node_modules</code>, <code>.spid3r-data</code>, <code>.sdk-backup</code></td></tr>
@@ -740,8 +743,8 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
             <p>Shared-model <strong>Split Editor Right</strong> pane with file selector plus Monaco code actions (<code>Prefix '_'</code> for unused variables + <code>Ask Spid3r AI to fix this</code>).</p>
           </div>
           <div class="card">
-            <h4>Full-Text Search &amp; Session</h4>
-            <p>Debounced <code>/api/fs/search</code> line-hit results in the Search sidebar with click-to-reveal. Workspace slug, open tabs, active/split panes, and panel layout persist in <code>localStorage</code> (<code>spid3r.ide.session.v1</code>).</p>
+            <h4>Settings, Source Control &amp; Session</h4>
+            <p>Full Preferences UI &amp; <code>settings.json</code> (<code>Ctrl+,</code>) plus Git sidebar (<code>Ctrl+Shift+G</code>). Editor settings, recent files, active theme, and per-project tabs/layouts persist in <code>localStorage</code>.</p>
           </div>
           <div class="card">
             <h4>Multi-Terminal &amp; Panel Filters</h4>
@@ -792,7 +795,7 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
           <button type="button" class="copy-btn">Copy</button>
           <pre class="code">.spid3r-data/
   models/       # Verified GGUF model weights (Qwen2.5-Coder, Ternary-Bonsai)
-  sdks/         # OTA/uploaded AppStudio &amp; Spid3rWeb snapshots + state.json
+  sdk/          # OTA/uploaded AppStudio &amp; Spid3rWeb snapshots + state.json
   toolchain/    # Downloaded/uploaded spid3r compiler/LSP binaries
   uploads/      # Temporary staged archive uploads
   storage.json  # Persisted custom relocation paths (if moved outside IDE)</pre>
@@ -815,21 +818,23 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
 
       <!-- 11. ENV VARS -->
       <section class="doc-sec" id="env">
-        <h2>11. Environment Variables Reference (23 Variables)</h2>
+        <h2>11. Environment Variables Reference (28 Variables)</h2>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Variable</th><th>Default / Role</th></tr></thead>
             <tbody>
-              <tr><td><code>PORT</code> / <code>HOST</code></td><td>Bridge listen port (<code>5178</code>) and bind host (<code>127.0.0.1</code>)</td></tr>
+              <tr><td><code>PORT</code> / <code>HOST</code></td><td>Bridge listen port (<code>5178</code>; honored by <code>start.bat</code> &amp; <code>bridge.js</code>) and bind host (<code>127.0.0.1</code>)</td></tr>
               <tr><td><code>SPID3R_WORKSPACE</code></td><td>Overrides initial workspace root (default <code>./workspace</code>)</td></tr>
-              <tr><td><code>SPID3R_BIN</code></td><td>Explicit path to <code>spid3r</code> CLI/LSP executable</td></tr>
+              <tr><td><code>SPID3R_BIN</code></td><td>Explicit path to <code>spid3r</code> CLI/LSP/DAP executable (also probed by <code>start.bat</code>)</td></tr>
               <tr><td><code>SPID3R_TOOLCHAIN_DIR</code></td><td>Custom managed toolchain storage directory</td></tr>
               <tr><td><code>SPID3R_SDK_HOME</code> / <code>SPID3R_ECOSYSTEM_INDEX_URL</code></td><td>Custom Ecosystem SDK directory and OTA manifest JSON URL</td></tr>
+              <tr><td><code>APPSTUDIO_SDK_PATH</code> / <code>SPID3RWEB_SDK_PATH</code></td><td>Tier-1 developer path overrides for bundled AppStudio &amp; Spid3rWeb SDKs</td></tr>
+              <tr><td><code>SPID3R_REQUIRE_OTA_SHA256</code></td><td>Set <code>1</code> to refuse unsigned OTA SDK releases without a SHA-256 checksum</td></tr>
               <tr><td><code>APPSTUDIO_HOME</code> / <code>SPID3R_PATH</code> / <code>SPID3R_DB_DRIVER</code></td><td>Runtime env injected into spawned AppStudio, Spid3rWeb, and PTY child processes</td></tr>
               <tr><td><code>SPID3R_AI_CONFIG</code> / <code>SPID3R_AI_MANIFEST</code> / <code>SPID3R_AI_MODELS</code></td><td>Override local AI config JSON, model manifest JSON, or GGUF models folder</td></tr>
               <tr><td><code>SPID3R_LLAMA_SERVER</code></td><td>Explicit path to <code>llama-server</code> inference binary</td></tr>
               <tr><td><code>SPID3R_NO_WARM</code></td><td>Set <code>1</code> to skip background AI model warm-start on bridge boot</td></tr>
-              <tr><td><code>SPID3R_NO_OPEN</code></td><td>Set <code>1</code> to skip spawning OS file explorer during <code>/api/fs/reveal</code> tests</td></tr>
+              <tr><td><code>SPID3R_NO_OPEN</code> / <code>SPID3R_NO_BROWSER</code></td><td>Skip spawning OS file explorer during <code>/api/fs/reveal</code> tests / skip browser launch in <code>start.bat</code></td></tr>
               <tr><td><code>SPID3R_RUN_TOKEN</code></td><td>Verification runner nonce surfaced on <code>/api/info</code></td></tr>
               <tr><td><code>BRIDGE_PORT</code> / <code>VITE_PORT</code></td><td>Vite dev proxy target port (<code>5178</code>) and dev server port (<code>5179</code>)</td></tr>
               <tr><td><code>COMSPEC</code> / <code>SHELL</code></td><td>Default OS shell fallback for integrated ConPTY terminal</td></tr>
@@ -846,13 +851,15 @@ npm run dev          # launches bridge (127.0.0.1:5178) + Vite (localhost:5179)
           <table>
             <thead><tr><th>Shortcut / Flag</th><th>Action</th></tr></thead>
             <tbody>
-              <tr><td><code>Ctrl+P</code> / <code>Ctrl+Shift+P</code></td><td>Quick Open file / Open Command Palette</td></tr>
-              <tr><td><code>Ctrl+Shift+E</code> / <code>Ctrl+Shift+F</code> / <code>Ctrl+Shift+D</code></td><td>Focus Explorer / Full-Text Search / Run &amp; Debug sidebar</td></tr>
+              <tr><td><code>Ctrl+P</code> / <code>Ctrl+Shift+P</code></td><td>Quick Open file (<code>&gt;</code>, <code>:</code>, <code>@</code> prefixes supported) / Command Palette</td></tr>
+              <tr><td><code>Ctrl+O</code> / <code>Ctrl+Shift+S</code></td><td>Open File (Quick Open) / Save As…</td></tr>
+              <tr><td><code>Ctrl+,</code> / <code>Alt+Z</code></td><td>Open Settings (<code>settings.json</code> &amp; UI) / Toggle Word Wrap</td></tr>
+              <tr><td><code>Ctrl+Shift+E</code> / <code>Ctrl+Shift+F</code> / <code>Ctrl+Shift+G</code> / <code>Ctrl+Shift+D</code></td><td>Focus Explorer / Search / Source Control (Git) / Run &amp; Debug sidebar</td></tr>
               <tr><td><code>Ctrl+S</code> / <code>Shift+Alt+F</code> / <code>Ctrl+.</code></td><td>Save file / Format document / Quick Fix menu</td></tr>
-              <tr><td><code>F5</code> / <code>Shift+F5</code> / <code>Ctrl+Shift+B</code></td><td>Run active file / Stop running program / Build native executable</td></tr>
+              <tr><td><code>F5</code> / <code>Shift+F5</code> / <code>Ctrl+Shift+B</code></td><td>Run active file (or Continue DAP) / Stop running program / Build native executable</td></tr>
               <tr><td><code>Ctrl+B</code> / <code>Ctrl+J</code> / <code>Ctrl+`</code> / <code>Ctrl+Shift+M</code></td><td>Toggle Sidebar / Toggle Panel / Focus Terminal / Open Problems</td></tr>
               <tr><td><code>Ctrl+Alt+I</code> / <code>Ctrl+Alt+N</code> / <code>F12</code></td><td>Toggle AI Chat / New Ecosystem Project Wizard / Go to Definition</td></tr>
-              <tr><td><code>/?splash=1</code> / <code>/?wizard=1</code></td><td>Force startup Splash Screen or Ecosystem Project Wizard (overrides webdriver skip &amp; sessionStorage)</td></tr>
+              <tr><td><code>/?splash=1</code> / <code>/?wizard=1</code></td><td>Force startup Splash Screen or Ecosystem Project Wizard (overrides webdriver skip &amp; localStorage)</td></tr>
             </tbody>
           </table>
         </div>

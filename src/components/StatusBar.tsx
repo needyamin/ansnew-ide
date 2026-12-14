@@ -4,24 +4,72 @@ import { Codicon } from './icons';
 
 interface Props {
   cursor: { line: number; column: number; selected: number };
+  gitBranch?: string | null;
+  gitChanges?: number;
+  tabSize: number;
+  insertSpaces: boolean;
+  languageOverride?: string | null;
+  onOpenGit: () => void;
+  onToggleEol: (nextEol: 'LF' | 'CRLF') => void;
   onRestartLsp: () => void;
   onShowOutput: () => void;
   onOpenPalette: (query?: string) => void;
   onOpenWizard: () => void;
   onOpenToolchain?: () => void;
-  onNotify: (msg: string) => void;
+  notificationCount?: number;
+  onToggleNotifications?: () => void;
 }
 
-function languageLabel(path: string | null): string | null {
+const LANGUAGE_LABELS: Record<string, string> = {
+  spid3r: 'Spid3r',
+  typescript: 'TypeScript',
+  javascript: 'JavaScript',
+  html: 'HTML',
+  json: 'JSON',
+  markdown: 'Markdown',
+  css: 'CSS',
+  scss: 'SCSS',
+  less: 'Less',
+  yaml: 'YAML',
+  xml: 'XML',
+  sql: 'SQL',
+  python: 'Python',
+  rust: 'Rust',
+  go: 'Go',
+  c: 'C',
+  cpp: 'C++',
+  shell: 'Shell',
+  powershell: 'PowerShell',
+  ini: 'Config',
+  plaintext: 'Plain Text',
+};
+
+export function languageLabel(path: string | null, override?: string | null): string | null {
   if (!path) return null;
+  if (override && LANGUAGE_LABELS[override]) return LANGUAGE_LABELS[override];
+  if (override) return override;
   const lower = path.toLowerCase();
-  if (lower.endsWith('.mt') || lower.endsWith('.matrix') || lower.endsWith('/magic') || lower === 'magic') return 'Spid3r';
+  const base = lower.split('/').pop() || lower;
+  if (lower.endsWith('.mt') || lower.endsWith('.matrix') || base === 'magic') return 'Spid3r';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx') || lower.endsWith('.mts') || lower.endsWith('.cts')) return 'TypeScript';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs') || lower.endsWith('.jsx')) return 'JavaScript';
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'HTML';
-  if (lower.endsWith('.json')) return 'JSON';
-  if (lower.endsWith('.md')) return 'Markdown';
+  if (lower.endsWith('.json') || lower.endsWith('.jsonc')) return 'JSON';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'Markdown';
   if (lower.endsWith('.css')) return 'CSS';
-  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'JavaScript';
-  if (lower.endsWith('.toml') || lower.endsWith('.ini') || lower.endsWith('.env')) return 'Config';
+  if (lower.endsWith('.scss')) return 'SCSS';
+  if (lower.endsWith('.less')) return 'Less';
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'YAML';
+  if (lower.endsWith('.xml') || lower.endsWith('.svg')) return 'XML';
+  if (lower.endsWith('.sql')) return 'SQL';
+  if (lower.endsWith('.py')) return 'Python';
+  if (lower.endsWith('.rs')) return 'Rust';
+  if (lower.endsWith('.go')) return 'Go';
+  if (lower.endsWith('.c') || lower.endsWith('.h')) return 'C';
+  if (lower.endsWith('.cpp') || lower.endsWith('.cc') || lower.endsWith('.cxx') || lower.endsWith('.hpp')) return 'C++';
+  if (lower.endsWith('.sh') || lower.endsWith('.bash') || lower.endsWith('.zsh')) return 'Shell';
+  if (lower.endsWith('.ps1')) return 'PowerShell';
+  if (lower.endsWith('.toml') || lower.endsWith('.ini') || base === '.env' || base.startsWith('.env.')) return 'Config';
   return 'Plain Text';
 }
 
@@ -34,7 +82,23 @@ const MODE_TAG: Record<string, string> = {
   workspace: 'Workspace',
 };
 
-export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, onOpenWizard, onOpenToolchain, onNotify }: Props) {
+export function StatusBar({
+  cursor,
+  gitBranch,
+  gitChanges = 0,
+  tabSize,
+  insertSpaces,
+  languageOverride,
+  onOpenGit,
+  onToggleEol,
+  onRestartLsp,
+  onShowOutput,
+  onOpenPalette,
+  onOpenWizard,
+  onOpenToolchain,
+  notificationCount = 0,
+  onToggleNotifications,
+}: Props) {
   const { state, dispatch } = useIde();
 
   const allDiagnostics = Object.values(state.diagnostics).flat();
@@ -42,8 +106,8 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
   const warnings = allDiagnostics.filter((d) => d.severity === 'warning').length;
 
   const activeTab = state.tabs.find((t) => t.path === state.activePath);
-  const eol = activeTab ? (activeTab.content.includes('\r\n') ? 'CRLF' : 'LF') : null;
-  const langMode = languageLabel(state.activePath);
+  const eol: 'LF' | 'CRLF' | null = activeTab ? (activeTab.content.includes('\r\n') ? 'CRLF' : 'LF') : null;
+  const langMode = languageLabel(state.activePath, languageOverride);
 
   const aiLabel =
     !state.ai.enabled
@@ -62,11 +126,12 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
   return (
     <div className={`statusbar${state.running ? ' statusbar--running' : ''}`}>
       <button
+        type="button"
         className={`status-item status-item--clickable status-item--remote${!state.spid3rAvailable ? ' status-item--remote-err' : ''}`}
-        onClick={() => (!state.spid3rAvailable && onOpenToolchain ? onOpenToolchain() : onOpenPalette(''))}
-        title={state.spid3rAvailable ? 'Spid3r toolchain — click to open Command Palette' : 'Spid3r toolchain not found — click to install or link'}
+        onClick={() => (onOpenToolchain ? onOpenToolchain() : onOpenPalette(''))}
+        title={state.spid3rAvailable ? 'Spid3r toolchain — click to manage or link compiler' : 'Spid3r toolchain not found — click to install or link'}
       >
-        <Codicon name="remote" size={14} />
+        <Codicon name="tools" size={14} />
         <span>
           {!state.spid3rAvailable
             ? 'spid3r missing'
@@ -76,7 +141,24 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
         </span>
       </button>
 
+      {gitBranch && (
+        <button
+          type="button"
+          className="status-item status-item--clickable"
+          data-testid="statusbar-git"
+          onClick={onOpenGit}
+          title={`Git branch ${gitBranch}${gitChanges > 0 ? ` (${gitChanges} changed)` : ''} — click to open Source Control (Ctrl+Shift+G)`}
+        >
+          <Codicon name="source-control" size={13} />
+          <span>
+            {gitBranch}
+            {gitChanges > 0 ? ` (${gitChanges})` : ''}
+          </span>
+        </button>
+      )}
+
       <button
+        type="button"
         className="status-item status-item--clickable status-item--hide-sm"
         onClick={onOpenWizard}
         title="Active Spid3r Ecosystem mode — click to switch or create project"
@@ -86,6 +168,7 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
       </button>
 
       <button
+        type="button"
         className="status-item status-item--clickable"
         onClick={() => dispatch({ type: 'setPanelTab', tab: 'problems' })}
         title="Problems (Ctrl+Shift+M)"
@@ -120,32 +203,67 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
         </span>
       )}
 
-      <span className="status-item" title="Cursor position">
-        Ln {cursor.line}, Col {cursor.column}
-        {cursor.selected > 0 && ` (${cursor.selected} selected)`}
-      </span>
+      {activeTab && (
+        <>
+          <button
+            type="button"
+            className="status-item status-item--clickable"
+            data-testid="statusbar-cursor"
+            onClick={() => onOpenPalette(':')}
+            title="Go to Line/Column (Ctrl+G or :line)"
+          >
+            Ln {cursor.line}, Col {cursor.column}
+            {cursor.selected > 0 && ` (${cursor.selected} selected)`}
+          </button>
 
-      <span className="status-item status-item--hide-md" title="Indentation">
-        Spaces: 4
-      </span>
+          <button
+            type="button"
+            className="status-item status-item--clickable status-item--hide-md"
+            data-testid="statusbar-indent"
+            onClick={() => onOpenPalette('Indent:')}
+            title="Select Indentation"
+          >
+            {insertSpaces ? `Spaces: ${tabSize}` : `Tab Size: ${tabSize}`}
+          </button>
 
-      <span className="status-item status-item--hide-md" title="Encoding">
-        UTF-8
-      </span>
+          <button
+            type="button"
+            className="status-item status-item--clickable status-item--hide-md"
+            data-testid="statusbar-encoding"
+            onClick={() => onOpenPalette('Encoding:')}
+            title="Select File Encoding"
+          >
+            UTF-8
+          </button>
+        </>
+      )}
 
       {eol && (
-        <span className="status-item status-item--hide-md" title="End of Line Sequence">
+        <button
+          type="button"
+          className="status-item status-item--clickable status-item--hide-md"
+          data-testid="statusbar-eol"
+          onClick={() => onToggleEol(eol === 'LF' ? 'CRLF' : 'LF')}
+          title={`End of Line Sequence (${eol}) — click to convert to ${eol === 'LF' ? 'CRLF' : 'LF'}`}
+        >
           {eol}
-        </span>
+        </button>
       )}
 
       {langMode && (
-        <span className="status-item status-item--hide-sm" title="Language Mode">
+        <button
+          type="button"
+          className="status-item status-item--clickable status-item--hide-sm"
+          data-testid="statusbar-language"
+          onClick={() => onOpenPalette('Language:')}
+          title="Select Language Mode"
+        >
           {langMode}
-        </span>
+        </button>
       )}
 
       <button
+        type="button"
         className="status-item status-item--clickable status-item--hide-sm"
         onClick={() => onOpenPalette('Engine:')}
         title="Execution engine — click to switch Engine or JIT mode"
@@ -154,6 +272,7 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
       </button>
 
       <button
+        type="button"
         className="status-item status-item--clickable status-item--hide-sm"
         onClick={state.lspStatus === 'ready' ? onShowOutput : onRestartLsp}
         title={
@@ -171,6 +290,7 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
       </button>
 
       <button
+        type="button"
         className="status-item status-item--clickable status-item--truncate"
         onClick={() => dispatch({ type: 'setAiChatVisible', visible: !state.aiChatVisible })}
         title="Local AI assistant — click to toggle the chat sidebar (Ctrl+Alt+I)"
@@ -185,12 +305,15 @@ export function StatusBar({ cursor, onRestartLsp, onShowOutput, onOpenPalette, o
       </button>
 
       <button
+        type="button"
         className="status-item status-item--clickable"
-        onClick={() => onNotify('No new notifications')}
+        onClick={onToggleNotifications}
         title="Notifications"
         aria-label="Notifications"
+        data-testid="statusbar-notifications"
       >
-        <Codicon name="bell" size={14} />
+        <Codicon name={notificationCount > 0 ? 'bell-dot' : 'bell'} size={14} />
+        {notificationCount > 0 && <span>{notificationCount}</span>}
       </button>
     </div>
   );

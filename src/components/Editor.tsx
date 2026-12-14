@@ -3,7 +3,9 @@ import * as monaco from 'monaco-editor';
 import { SPID3R_LANGUAGE } from '../lib/monaco-setup';
 import { recordSuggestionAccepted } from '../lib/completion';
 import { pathToUri } from '../lib/uri';
-import { useIde, type OpenTab } from '../state/ide';
+import { type IdeSettings } from '../lib/settings';
+import { isPreviewTab, useIde, type OpenTab } from '../state/ide';
+import { PreviewTabView } from './PreviewTabView';
 import { Codicon, IconBigLogo } from './icons';
 
 let quickFixRegistered = false;
@@ -93,13 +95,26 @@ export function languageForPath(path: string | null | undefined): string {
   if (!path) return 'plaintext';
   if (isSpid3rSource(path)) return SPID3R_LANGUAGE;
   const lower = path.toLowerCase();
+  const base = lower.split('/').pop() || lower;
   if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html';
-  if (lower.endsWith('.json')) return 'json';
-  if (lower.endsWith('.md')) return 'markdown';
-  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) return 'javascript';
-  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'typescript';
+  if (lower.endsWith('.json') || lower.endsWith('.jsonc')) return 'json';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'markdown';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs') || lower.endsWith('.jsx')) return 'javascript';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx') || lower.endsWith('.mts') || lower.endsWith('.cts')) return 'typescript';
   if (lower.endsWith('.css')) return 'css';
-  if (lower.endsWith('.toml') || lower.endsWith('.ini') || lower.endsWith('.env') || lower.endsWith('.env.example')) {
+  if (lower.endsWith('.scss')) return 'scss';
+  if (lower.endsWith('.less')) return 'less';
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'yaml';
+  if (lower.endsWith('.xml') || lower.endsWith('.svg')) return 'xml';
+  if (lower.endsWith('.sql')) return 'sql';
+  if (lower.endsWith('.sh') || lower.endsWith('.bash') || lower.endsWith('.zsh')) return 'shell';
+  if (lower.endsWith('.ps1')) return 'powershell';
+  if (lower.endsWith('.py')) return 'python';
+  if (lower.endsWith('.rs')) return 'rust';
+  if (lower.endsWith('.go')) return 'go';
+  if (lower.endsWith('.c') || lower.endsWith('.h')) return 'c';
+  if (lower.endsWith('.cpp') || lower.endsWith('.cc') || lower.endsWith('.cxx') || lower.endsWith('.hpp')) return 'cpp';
+  if (lower.endsWith('.toml') || lower.endsWith('.ini') || base === '.env' || base.startsWith('.env.')) {
     return 'ini';
   }
   return 'plaintext';
@@ -107,13 +122,20 @@ export function languageForPath(path: string | null | undefined): string {
 
 interface Props {
   onCursorChange: (line: number, column: number, selected: number) => void;
-  onSave: () => void;
-  onFormat: () => void;
+  onSave: (targetPath?: string) => void;
+  onFormat: (targetPath?: string) => void;
   onOpenPalette: () => void;
   onQuickOpen: () => void;
   onOpenWizard?: () => void;
   /** Pushes the edited text to the language server so diagnostics stay live. */
   onContentChange: (path: string, value: string) => void;
+  breakpoints?: Record<string, number[]>;
+  onToggleBreakpoint?: (path: string, line: number) => void;
+  debugLocation?: { path: string; line: number } | null;
+  settings: IdeSettings;
+  languageOverrides?: Record<string, string>;
+  onSwitchPreviewTarget?: (from: 'web' | 'mobile-preview', to: 'web' | 'mobile-preview') => void;
+  onToast?: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }
 
 /**
@@ -128,21 +150,44 @@ export function Editor({
   onQuickOpen,
   onOpenWizard,
   onContentChange,
+  breakpoints,
+  onToggleBreakpoint,
+  debugLocation,
+  settings,
+  languageOverrides,
+  onSwitchPreviewTarget,
+  onToast,
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const splitHostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   const splitEditorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const decorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const splitBindingsRef = useRef<monaco.IDisposable[]>([]);
+  const focusedPaneRef = useRef<'primary' | 'split'>('primary');
   const modelsRef = useRef<Map<string, monaco.editor.ITextModel>>(new Map());
   const viewStatesRef = useRef<Map<string, monaco.editor.ICodeEditorViewState | null>>(new Map());
   const currentPathRef = useRef<string | null>(null);
+  const pendingRevealRef = useRef<{ path: string; line: number; column: number } | null>(null);
   const { state, dispatch } = useIde();
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const languageOverridesRef = useRef(languageOverrides);
+  languageOverridesRef.current = languageOverrides;
+  const paneWidthRef = useRef(800);
 
   const getOrCreateModel = useCallback(
     (tab: OpenTab) => {
       let model = modelsRef.current.get(tab.path);
       if (!model || model.isDisposed()) {
-        model = monaco.editor.createModel(tab.content, languageForPath(tab.path), monaco.Uri.parse(pathToUri(tab.path)));
+        const lang = languageOverridesRef.current?.[tab.path] || languageForPath(tab.path);
+        model = monaco.editor.createModel(tab.content, lang, monaco.Uri.parse(pathToUri(tab.path)));
+        model.updateOptions({
+          tabSize: settingsRef.current.tabSize,
+          insertSpaces: settingsRef.current.insertSpaces,
+        });
         modelsRef.current.set(tab.path, model);
         const modelPath = tab.path;
         model.onDidChangeContent(() => {
@@ -158,21 +203,72 @@ export function Editor({
 
   // Callbacks are read through refs so the editor is created exactly once and
   // never needs to be torn down when a handler identity changes.
-  const cbRef = useRef({ onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange });
-  cbRef.current = { onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange };
+  const cbRef = useRef({ onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange, onToggleBreakpoint });
+  cbRef.current = { onCursorChange, onSave, onFormat, onOpenPalette, onQuickOpen, onContentChange, onToggleBreakpoint };
+
+  /** Attaches cursor tracking, global IDE shortcuts, and inline AI accept to either editor pane. */
+  const attachEditorBindings = useCallback(
+    (ed: monaco.editor.IStandaloneCodeEditor, pane: 'primary' | 'split'): monaco.IDisposable[] => {
+      const disposables: monaco.IDisposable[] = [];
+      disposables.push(
+        ed.onDidFocusEditorWidget(() => {
+          focusedPaneRef.current = pane;
+        })
+      );
+      disposables.push(
+        ed.onDidChangeCursorSelection((e) => {
+          const model = ed.getModel();
+          if (!model) return;
+          const selected = model.getValueInRange(e.selection).length;
+          cbRef.current.onCursorChange(e.selection.positionLineNumber, e.selection.positionColumn, selected);
+        })
+      );
+      const panePath = () => (pane === 'split' ? stateRef.current.splitPath : stateRef.current.activePath) ?? undefined;
+      ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => cbRef.current.onSave(panePath()));
+      ed.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => cbRef.current.onFormat(panePath()));
+      // Phase 9 telemetry: Tab accepts an inline AI suggestion — but only when
+      // one is visible, so plain indentation keeps Monaco's default binding.
+      disposables.push(
+        ed.addAction({
+          id: 'spid3r-ai.accept',
+          label: 'AI: Accept Inline Suggestion',
+          keybindings: [monaco.KeyCode.Tab],
+          precondition: 'inlineSuggestionVisible',
+          keybindingContext: undefined,
+          contextMenuGroupId: 'ai',
+          contextMenuOrder: 1,
+          run: (activeEd) => {
+            recordSuggestionAccepted();
+            // Monaco 0.52: the accept command is `commit` (verified in
+            // editor/contrib/inlineCompletions/browser/controller/commandIds.js),
+            // not the VSCode id `accept`.
+            activeEd.trigger('spid3r-ai', 'editor.action.inlineSuggest.commit', undefined);
+          },
+        })
+      );
+      ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyP, () =>
+        cbRef.current.onOpenPalette()
+      );
+      ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => cbRef.current.onQuickOpen());
+      return disposables;
+    },
+    []
+  );
 
   useEffect(() => {
     if (!hostRef.current) return;
     ensureQuickFixProvider();
 
+    const initSettings = settingsRef.current;
     const editor = monaco.editor.create(hostRef.current, {
       theme: 'spid3r-dark',
       automaticLayout: true,
-      fontSize: 14,
+      fontSize: initSettings.fontSize,
       fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
       fontLigatures: false,
-      lineHeight: 19,
-      minimap: { enabled: true, renderCharacters: true, maxColumn: 90, scale: 1 },
+      lineHeight: Math.round(initSettings.fontSize * 1.36),
+      lineNumbers: initSettings.lineNumbers,
+      minimap: { enabled: initSettings.minimap, renderCharacters: true, maxColumn: 90, scale: 1 },
       scrollBeyondLastLine: false,
       smoothScrolling: true,
       cursorBlinking: 'blink',
@@ -183,12 +279,13 @@ export function Editor({
       folding: true,
       foldingHighlight: true,
       showFoldingControls: 'mouseover',
-      stickyScroll: { enabled: true },
-      tabSize: 4,
-      insertSpaces: true,
+      glyphMargin: true,
+      stickyScroll: { enabled: initSettings.stickyScroll },
+      tabSize: initSettings.tabSize,
+      insertSpaces: initSettings.insertSpaces,
       detectIndentation: false,
-      wordWrap: 'off',
-      // Word-based suggestions pollute LSP completions with noise.
+      wordWrap: initSettings.wordWrap,
+      // Word-based suggestions pollute LSP completions for Spid3r; toggled per active file.
       suggest: { showWords: false, showSnippets: true, preview: true },
       // Ghost-text inline AI completion (Phase 5). Tab accepts, Esc dismisses.
       inlineSuggest: { enabled: true },
@@ -205,11 +302,27 @@ export function Editor({
     });
 
     editorRef.current = editor;
+    decorationsRef.current = editor.createDecorationsCollection();
 
-    let minimapEnabled = true;
+    const gutterMouse = editor.onMouseDown((e) => {
+      const targetType = e.target.type;
+      const lineNumber = e.target.position?.lineNumber;
+      const activePath = stateRef.current.activePath;
+      if (
+        lineNumber &&
+        activePath &&
+        (targetType === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN ||
+          targetType === monaco.editor.MouseTargetType.GUTTER_LINE_NUMBERS)
+      ) {
+        cbRef.current.onToggleBreakpoint?.(activePath, lineNumber);
+      }
+    });
+
+    let minimapEnabled = initSettings.minimap;
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width ?? 800;
-      const next = w >= 640;
+      paneWidthRef.current = w;
+      const next = Boolean(settingsRef.current.minimap) && w >= 640;
       if (next !== minimapEnabled) {
         minimapEnabled = next;
         editor.updateOptions({ minimap: { enabled: next } });
@@ -217,42 +330,15 @@ export function Editor({
     });
     ro.observe(hostRef.current);
 
-    const sub = editor.onDidChangeCursorSelection((e) => {
-      const model = editor.getModel();
-      if (!model) return;
-      const selected = model.getValueInRange(e.selection).length;
-      cbRef.current.onCursorChange(e.selection.positionLineNumber, e.selection.positionColumn, selected);
-    });
-
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => cbRef.current.onSave());
-    editor.addCommand(monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF, () => cbRef.current.onFormat());
-
-    // Phase 9 telemetry: Tab accepts an inline AI suggestion — but only when
-    // one is visible, so plain indentation keeps Monaco's default binding.
-    editor.addAction({
-      id: 'spid3r-ai.accept',
-      label: 'AI: Accept Inline Suggestion',
-      keybindings: [monaco.KeyCode.Tab],
-      precondition: 'inlineSuggestionVisible',
-      keybindingContext: undefined,
-      contextMenuGroupId: 'ai',
-      contextMenuOrder: 1,
-      run: (ed) => {
-        recordSuggestionAccepted();
-        // Monaco 0.52: the accept command is `commit` (verified in
-        // editor/contrib/inlineCompletions/browser/controller/commandIds.js),
-        // not the VSCode id `accept`.
-        ed.trigger('spid3r-ai', 'editor.action.inlineSuggest.commit', undefined);
-      },
-    });
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.KeyP, () =>
-      cbRef.current.onOpenPalette()
-    );
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyP, () => cbRef.current.onQuickOpen());
+    const primaryBindings = attachEditorBindings(editor, 'primary');
 
     return () => {
       ro.disconnect();
-      sub.dispose();
+      gutterMouse.dispose();
+      primaryBindings.forEach((d) => d.dispose());
+      decorationsRef.current = null;
+      splitBindingsRef.current.forEach((d) => d.dispose());
+      splitBindingsRef.current = [];
       if (splitEditorRef.current) {
         splitEditorRef.current.setModel(null);
         splitEditorRef.current.dispose();
@@ -263,7 +349,7 @@ export function Editor({
       modelsRef.current.forEach((m) => m.dispose());
       modelsRef.current.clear();
     };
-  }, []);
+  }, [attachEditorBindings]);
 
   // Swap the active model whenever the active tab changes.
   useEffect(() => {
@@ -271,7 +357,7 @@ export function Editor({
     if (!editor) return;
 
     const tab = state.tabs.find((t) => t.path === state.activePath);
-    if (!tab) {
+    if (!tab || isPreviewTab(tab)) {
       if (currentPathRef.current) {
         viewStatesRef.current.set(currentPathRef.current, editor.saveViewState());
       }
@@ -287,20 +373,68 @@ export function Editor({
     }
 
     const model = getOrCreateModel(tab);
-
+    editor.updateOptions({ suggest: { showWords: !isSpid3rSource(tab.path) } });
     editor.setModel(model);
     const vs = viewStatesRef.current.get(tab.path);
     if (vs) editor.restoreViewState(vs);
     currentPathRef.current = tab.path;
 
+    if (pendingRevealRef.current && pendingRevealRef.current.path === tab.path) {
+      const targetPos = new monaco.Position(pendingRevealRef.current.line, pendingRevealRef.current.column);
+      pendingRevealRef.current = null;
+      requestAnimationFrame(() => {
+        editor.setPosition(targetPos);
+        editor.revealPositionInCenter(targetPos);
+        editor.focus();
+      });
+      return;
+    }
+
     // Focus after the model swap so typing lands in the right buffer.
     requestAnimationFrame(() => editor.focus());
   }, [state.activePath, state.tabs, dispatch, getOrCreateModel]);
 
+  // Render breakpoint gutter glyphs & active debugger execution line.
+  useEffect(() => {
+    const col = decorationsRef.current;
+    const editor = editorRef.current;
+    const activeTabObj = state.tabs.find((t) => t.path === state.activePath);
+    if (!col || !editor || !state.activePath || isPreviewTab(activeTabObj) || !editor.getModel()) {
+      col?.clear();
+      return;
+    }
+    const decos: monaco.editor.IModelDeltaDecoration[] = [];
+    const lines = breakpoints?.[state.activePath] || [];
+    for (const ln of lines) {
+      decos.push({
+        range: new monaco.Range(ln, 1, ln, 1),
+        options: {
+          isWholeLine: false,
+          glyphMarginClassName: 'spid3r-breakpoint-glyph',
+          glyphMarginHoverMessage: { value: `Breakpoint at line ${ln}` },
+        },
+      });
+    }
+    if (debugLocation && debugLocation.path === state.activePath && debugLocation.line > 0) {
+      decos.push({
+        range: new monaco.Range(debugLocation.line, 1, debugLocation.line, 1),
+        options: {
+          isWholeLine: true,
+          className: 'spid3r-debug-line',
+          glyphMarginClassName: 'spid3r-debug-glyph',
+        },
+      });
+    }
+    col.set(decos);
+  }, [state.activePath, state.tabs, breakpoints, debugLocation]);
+
   // Split editor lifecycle (F18)
   useEffect(() => {
     const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
-    if (!splitTab || !splitHostRef.current) {
+    if (!splitTab || isPreviewTab(splitTab) || !splitHostRef.current) {
+      if (focusedPaneRef.current === 'split') focusedPaneRef.current = 'primary';
+      splitBindingsRef.current.forEach((d) => d.dispose());
+      splitBindingsRef.current = [];
       if (splitEditorRef.current) {
         splitEditorRef.current.setModel(null);
         splitEditorRef.current.dispose();
@@ -311,30 +445,95 @@ export function Editor({
 
     if (!splitEditorRef.current) {
       const currentTheme = document.documentElement.getAttribute('data-theme') === 'light' ? 'spid3r-light' : 'spid3r-dark';
-      splitEditorRef.current = monaco.editor.create(splitHostRef.current, {
+      const curSettings = settingsRef.current;
+      const splitEd = monaco.editor.create(splitHostRef.current, {
         theme: currentTheme,
         automaticLayout: true,
-        fontSize: 13.5,
+        fontSize: Math.max(10, curSettings.fontSize - 0.5),
         fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
-        lineHeight: 19,
+        lineHeight: Math.round(curSettings.fontSize * 1.36),
+        lineNumbers: curSettings.lineNumbers,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
         smoothScrolling: true,
         bracketPairColorization: { enabled: true },
-        tabSize: 4,
-        insertSpaces: true,
+        stickyScroll: { enabled: curSettings.stickyScroll },
+        tabSize: curSettings.tabSize,
+        insertSpaces: curSettings.insertSpaces,
         detectIndentation: false,
+        wordWrap: curSettings.wordWrap,
+        suggest: { showWords: !isSpid3rSource(splitTab.path), showSnippets: true, preview: true },
+        inlineSuggest: { enabled: true },
         fixedOverflowWidgets: true,
         padding: { top: 8, bottom: 8 },
         overviewRulerBorder: false,
       });
+      splitEditorRef.current = splitEd;
+      splitBindingsRef.current = attachEditorBindings(splitEd, 'split');
+    } else {
+      splitEditorRef.current.updateOptions({ suggest: { showWords: !isSpid3rSource(splitTab.path) } });
     }
 
     const model = getOrCreateModel(splitTab);
     if (splitEditorRef.current.getModel() !== model) {
       splitEditorRef.current.setModel(model);
     }
-  }, [state.splitPath, state.tabs, getOrCreateModel]);
+  }, [state.splitPath, state.tabs, getOrCreateModel, attachEditorBindings]);
+
+  // Trigger layout recalculation whenever split visibility or active tab changes.
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      editorRef.current?.layout();
+      splitEditorRef.current?.layout();
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [state.activePath, state.splitPath]);
+
+  // Apply live Settings changes (Ctrl+, / Alt+Z / StatusBar indent) to Monaco instances & models.
+  useEffect(() => {
+    const lineHeight = Math.round(settings.fontSize * 1.36);
+    if (editorRef.current) {
+      editorRef.current.updateOptions({
+        fontSize: settings.fontSize,
+        lineHeight,
+        lineNumbers: settings.lineNumbers,
+        wordWrap: settings.wordWrap,
+        stickyScroll: { enabled: settings.stickyScroll },
+        minimap: { enabled: settings.minimap && paneWidthRef.current >= 640 },
+        tabSize: settings.tabSize,
+        insertSpaces: settings.insertSpaces,
+      });
+    }
+    if (splitEditorRef.current) {
+      splitEditorRef.current.updateOptions({
+        fontSize: Math.max(10, settings.fontSize - 0.5),
+        lineHeight,
+        lineNumbers: settings.lineNumbers,
+        wordWrap: settings.wordWrap,
+        stickyScroll: { enabled: settings.stickyScroll },
+        tabSize: settings.tabSize,
+        insertSpaces: settings.insertSpaces,
+      });
+    }
+    modelsRef.current.forEach((model) => {
+      model.updateOptions({
+        tabSize: settings.tabSize,
+        insertSpaces: settings.insertSpaces,
+      });
+    });
+  }, [settings]);
+
+  // Sync manual Language Mode overrides from StatusBar/Palette into Monaco models.
+  useEffect(() => {
+    if (!languageOverrides) return;
+    for (const [path, model] of modelsRef.current) {
+      if (model.isDisposed()) continue;
+      const desired = languageOverrides[path] || languageForPath(path);
+      if (model.getLanguageId() !== desired) {
+        monaco.editor.setModelLanguage(model, desired);
+      }
+    }
+  }, [languageOverrides, state.tabs]);
 
   // Keep models in sync when a tab is closed or renamed elsewhere.
   useEffect(() => {
@@ -348,18 +547,47 @@ export function Editor({
     }
   }, [state.tabs]);
 
-  // Reveal a location requested from the Problems panel.
+  // Preserve cursor and scroll state when a file or parent folder is renamed.
+  useEffect(() => {
+    const onRenamed = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { from: string; to: string } | undefined;
+      if (!detail?.from || !detail?.to) return;
+      if (currentPathRef.current === detail.from && editorRef.current) {
+        viewStatesRef.current.set(detail.to, editorRef.current.saveViewState());
+        currentPathRef.current = null;
+      } else if (viewStatesRef.current.has(detail.from)) {
+        viewStatesRef.current.set(detail.to, viewStatesRef.current.get(detail.from) ?? null);
+      }
+    };
+    window.addEventListener('spid3r:tab-renamed', onRenamed as EventListener);
+    return () => window.removeEventListener('spid3r:tab-renamed', onRenamed as EventListener);
+  }, []);
+
+  // Reveal a location requested from the Problems panel, Search, or Go to Definition.
   useEffect(() => {
     const handler = (e: Event) => {
       const detail = (e as CustomEvent).detail as { path: string; line: number; column: number };
       const model = modelsRef.current.get(detail.path);
-      const editor = editorRef.current;
-      if (!model || !editor) return;
-      if (editor.getModel() !== model) return;
+      if (!model) {
+        pendingRevealRef.current = detail;
+        return;
+      }
+      const target =
+        stateRef.current.splitPath === detail.path &&
+        stateRef.current.activePath !== detail.path &&
+        splitEditorRef.current &&
+        splitEditorRef.current.getModel() === model
+          ? splitEditorRef.current
+          : editorRef.current;
+      if (!target || target.getModel() !== model) {
+        pendingRevealRef.current = detail;
+        return;
+      }
+      pendingRevealRef.current = null;
       const position = new monaco.Position(detail.line, detail.column);
-      editor.setPosition(position);
-      editor.revealPositionInCenter(position);
-      editor.focus();
+      target.setPosition(position);
+      target.revealPositionInCenter(position);
+      target.focus();
     };
     window.addEventListener('spid3r:reveal', handler as EventListener);
     return () => window.removeEventListener('spid3r:reveal', handler as EventListener);
@@ -367,15 +595,35 @@ export function Editor({
 
   // Trigger Monaco actions from the VS Code menu bar / command palette.
   useEffect(() => {
-    const onAction = (e: Event) => {
+    const onAction = async (e: Event) => {
       const id = (e as CustomEvent).detail?.id as string | undefined;
-      const editor = editorRef.current;
+      const editor =
+        focusedPaneRef.current === 'split' && splitEditorRef.current
+          ? splitEditorRef.current
+          : editorRef.current;
       if (!id || !editor) return;
       editor.focus();
+      if (id === 'editor.action.clipboardPasteAction') {
+        try {
+          const text = await navigator.clipboard.readText();
+          const sel = editor.getSelection();
+          if (sel) {
+            editor.executeEdits('menu-paste', [{ range: sel, text, forceMoveMarkers: true }]);
+            return;
+          }
+        } catch {
+          window.dispatchEvent(
+            new CustomEvent('spid3r:toast', {
+              detail: { message: 'Browser blocked menu Paste — press Ctrl+V directly in the editor.', kind: 'warning' },
+            })
+          );
+          return;
+        }
+      }
       try {
         editor.trigger('menu', id, null);
       } catch {
-        /* browser clipboard paste may be refused */
+        /* ignore */
       }
     };
     window.addEventListener('spid3r:editor-action', onAction as EventListener);
@@ -384,14 +632,35 @@ export function Editor({
 
   const activeTab = state.tabs.find((t) => t.path === state.activePath);
   const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
+  const activeIsPreview = Boolean(activeTab && isPreviewTab(activeTab));
+  const splitIsPreview = Boolean(splitTab && isPreviewTab(splitTab));
 
   return (
     <div className="editorwrap">
-      {activeTab && splitTab ? (
-        <div className="editor-split" data-testid="editor-split">
-          <div className="editor-split__primary">
-            <div ref={hostRef} className="editor-host" />
-          </div>
+      <div
+        className={`editor-split${activeTab && splitTab ? ' editor-split--active' : ''}`}
+        data-testid={activeTab && splitTab ? 'editor-split' : undefined}
+        style={{ display: activeTab ? 'flex' : 'none' }}
+      >
+        <div className="editor-split__primary">
+          <div ref={hostRef} className="editor-host" style={{ display: activeIsPreview ? 'none' : undefined }} />
+          {activeTab && activeIsPreview && (
+            <PreviewTabView
+              target={activeTab.previewTarget || (activeTab.path.endsWith('mobile-preview') ? 'mobile-preview' : 'web')}
+              onSwitchTarget={
+                onSwitchPreviewTarget
+                  ? (next) =>
+                      onSwitchPreviewTarget(
+                        activeTab.previewTarget || (activeTab.path.endsWith('mobile-preview') ? 'mobile-preview' : 'web'),
+                        next
+                      )
+                  : undefined
+              }
+              onToast={onToast}
+            />
+          )}
+        </div>
+        {activeTab && splitTab && (
           <div className="editor-split__secondary">
             <div className="editor-split__head">
               <select
@@ -415,12 +684,26 @@ export function Editor({
                 <Codicon name="close" size={14} />
               </button>
             </div>
-            <div ref={splitHostRef} className="editor-host editor-host--split" />
+            {splitIsPreview ? (
+              <PreviewTabView
+                target={splitTab.previewTarget || (splitTab.path.endsWith('mobile-preview') ? 'mobile-preview' : 'web')}
+                onSwitchTarget={
+                  onSwitchPreviewTarget
+                    ? (next) =>
+                        onSwitchPreviewTarget(
+                          splitTab.previewTarget || (splitTab.path.endsWith('mobile-preview') ? 'mobile-preview' : 'web'),
+                          next
+                        )
+                    : undefined
+                }
+                onToast={onToast}
+              />
+            ) : (
+              <div ref={splitHostRef} className="editor-host editor-host--split" />
+            )}
           </div>
-        </div>
-      ) : (
-        <div ref={hostRef} className="editor-host" style={{ display: activeTab ? 'block' : 'none' }} />
-      )}
+        )}
+      </div>
       {!activeTab && <Welcome onOpenWizard={onOpenWizard} />}
     </div>
   );

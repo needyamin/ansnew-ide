@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import { Codicon } from './icons';
 
 interface Props {
@@ -13,15 +14,20 @@ interface ShortcutItem {
 
 const SHORTCUTS: ShortcutItem[] = [
   { category: 'Navigation', command: 'Quick Open (Go to File)', keys: 'Ctrl+P' },
+  { category: 'Navigation', command: 'Open File (Quick Open)', keys: 'Ctrl+O' },
   { category: 'Navigation', command: 'Command Palette', keys: 'Ctrl+Shift+P' },
   { category: 'Navigation', command: 'Search Across Workspace', keys: 'Ctrl+Shift+F' },
   { category: 'Navigation', command: 'Focus Explorer', keys: 'Ctrl+Shift+E' },
+  { category: 'Navigation', command: 'Focus Source Control (Git)', keys: 'Ctrl+Shift+G' },
   { category: 'Navigation', command: 'Go to Line / Column', keys: 'Ctrl+G' },
   { category: 'Navigation', command: 'Go to Symbol in Editor', keys: 'Ctrl+Shift+O' },
   { category: 'Navigation', command: 'Go to Definition', keys: 'F12' },
 
   { category: 'Editor', command: 'Save File', keys: 'Ctrl+S' },
+  { category: 'Editor', command: 'Save File As', keys: 'Ctrl+Shift+S' },
   { category: 'Editor', command: 'Format Document', keys: 'Shift+Alt+F' },
+  { category: 'Editor', command: 'Toggle Word Wrap', keys: 'Alt+Z' },
+  { category: 'Editor', command: 'Open Settings', keys: 'Ctrl+,' },
   { category: 'Editor', command: 'Find in File', keys: 'Ctrl+F' },
   { category: 'Editor', command: 'Replace in File', keys: 'Ctrl+H' },
   { category: 'Editor', command: 'Toggle Line Comment', keys: 'Ctrl+/' },
@@ -50,6 +56,9 @@ const SHORTCUTS: ShortcutItem[] = [
 export function KeyboardShortcutsModal({ onClose }: Props) {
   const [query, setQuery] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useFocusTrap(dialogRef);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -72,8 +81,16 @@ export function KeyboardShortcutsModal({ onClose }: Props) {
   }, [query]);
 
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal modal--hub" onClick={(e) => e.stopPropagation()} data-testid="shortcuts-modal">
+    <div
+      className="scrim"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard Shortcuts"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} className="modal modal--hub" onMouseDown={(e) => e.stopPropagation()} data-testid="shortcuts-modal">
         <div className="modal__head">
           <div>
             <div className="modal__title">Keyboard Shortcuts</div>

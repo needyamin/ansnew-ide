@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AiClient, type AiModelInfo, type DownloadProgress, type ProviderInfo } from '../lib/ai';
 import { api, type SdkEntryStatus, type SdkManagerState, type StorageOverviewResponse } from '../lib/api';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import { Codicon } from './icons';
 
 export type StorageHubTab = 'storage' | 'sdks' | 'models';
@@ -42,15 +43,20 @@ export function StorageHubModal({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Storage relocate inputs
+  // Storage relocate inputs + selective purge flags
   const [relocatePath, setRelocatePath] = useState('');
   const [relocateTarget, setRelocateTarget] = useState<'all' | 'models' | 'sdk' | 'toolchain'>('all');
   const [moveFiles, setMoveFiles] = useState(true);
   const [confirmPurge, setConfirmPurge] = useState(false);
+  const [purgeModels, setPurgeModels] = useState(true);
+  const [purgeSdks, setPurgeSdks] = useState(true);
+  const [purgeToolchain, setPurgeToolchain] = useState(false);
+  const [purgeCache, setPurgeCache] = useState(true);
 
   // SDK link & upload inputs keyed by SDK id
   const [linkInputs, setLinkInputs] = useState<Record<string, string>>({ appstudio: '', spid3r_web: '' });
   const [linkVersions, setLinkVersions] = useState<Record<string, string>>({ appstudio: '', spid3r_web: '' });
+  const [confirmSdkDel, setConfirmSdkDel] = useState<string | null>(null);
   const fileInputsRef = useRef<Record<string, HTMLInputElement | null>>({});
 
   // Two-step model delete confirm + inline verify/download state
@@ -59,6 +65,8 @@ export function StorageHubModal({
   const [downloadingModelId, setDownloadingModelId] = useState<string | null>(null);
   const [dlProgress, setDlProgress] = useState<DownloadProgress | null>(null);
   const cancelDlRef = useRef<(() => void) | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef);
 
   const refreshAll = useCallback(async () => {
     try {
@@ -111,6 +119,8 @@ export function StorageHubModal({
       });
       setStorage(next);
       setRelocatePath('');
+      window.dispatchEvent(new Event('spid3r:ai-models-changed'));
+      window.dispatchEvent(new Event('spid3r:toolchain-changed'));
       await Promise.all([refreshAll(), notifySdkChanged()]);
       onToast(`Storage relocated to ${relocatePath.trim()}`, 'success');
     } catch (err) {
@@ -125,6 +135,8 @@ export function StorageHubModal({
     try {
       const next = await api.storageResetInsideIde(moveFiles);
       setStorage(next);
+      window.dispatchEvent(new Event('spid3r:ai-models-changed'));
+      window.dispatchEvent(new Event('spid3r:toolchain-changed'));
       await Promise.all([refreshAll(), notifySdkChanged()]);
       onToast('All IDE models & SDKs moved inside IDE folder.', 'success');
     } catch (err) {
@@ -149,6 +161,10 @@ export function StorageHubModal({
   };
 
   const handlePurge = async () => {
+    if (!purgeModels && !purgeSdks && !purgeToolchain && !purgeCache) {
+      onToast('Select at least one storage category to purge.', 'warning');
+      return;
+    }
     if (!confirmPurge) {
       setConfirmPurge(true);
       setTimeout(() => setConfirmPurge(false), 5000);
@@ -158,10 +174,10 @@ export function StorageHubModal({
     setBusy('purge');
     try {
       const res = await api.storagePurge({
-        includeModels: true,
-        includeSdks: true,
-        includeToolchain: true,
-        includeCache: true,
+        includeModels: purgeModels,
+        includeSdks: purgeSdks,
+        includeToolchain: purgeToolchain,
+        includeCache: purgeCache,
         includeLegacy: false,
       });
       setStorage(res.overview);
@@ -235,6 +251,13 @@ export function StorageHubModal({
   };
 
   const handleDeleteSdkVersion = async (id: 'appstudio' | 'spid3r_web', version: string) => {
+    const key = `${id}:${version}`;
+    if (confirmSdkDel !== key) {
+      setConfirmSdkDel(key);
+      setTimeout(() => setConfirmSdkDel((cur) => (cur === key ? null : cur)), 5000);
+      return;
+    }
+    setConfirmSdkDel(null);
     setBusy(`del:${id}:${version}`);
     try {
       const res = await api.ecosystemSdkDelete({ id, version });
@@ -348,8 +371,16 @@ export function StorageHubModal({
   const sdkList: SdkEntryStatus[] = sdkState ? [sdkState.sdks.appstudio, sdkState.sdks.spid3r_web] : [];
 
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal modal--hub" onClick={(e) => e.stopPropagation()} data-testid="storage-hub">
+    <div
+      className="scrim"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Storage, AI Models & SDK Hub"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} className="modal modal--hub" onMouseDown={(e) => e.stopPropagation()} data-testid="storage-hub">
         <div className="modal__head">
           <div>
             <div className="modal__title">Storage, AI Models &amp; SDK Hub</div>
@@ -424,6 +455,20 @@ export function StorageHubModal({
                   <span className="hub__stat-val">{fmtBytes(storage.sizes.total)}</span>
                 </div>
               </div>
+
+              {(storage.envOverrides.models || storage.envOverrides.sdk || storage.envOverrides.toolchain) && (
+                <div className="hub__env-banner" data-testid="storage-env-overrides-banner">
+                  <strong>Environment Overrides Active:</strong>{' '}
+                  {[
+                    storage.envOverrides.models && 'SPID3R_AI_MODELS',
+                    storage.envOverrides.sdk && 'SPID3R_SDK_HOME',
+                    storage.envOverrides.toolchain && 'SPID3R_TOOLCHAIN_DIR',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}{' '}
+                  — env vars override relocated paths until unset.
+                </div>
+              )}
 
               <div className="hub__card">
                 <div className="hub__row" style={{ justifyContent: 'space-between' }}>
@@ -534,12 +579,52 @@ export function StorageHubModal({
               <div className="hub__card hub__card--danger">
                 <div className="hub__card-title">Clean Uninstall / Purge IDE Data</div>
                 <div className="hub__muted">
-                  Removes downloaded AI weights, uploaded/OTA SDK packages, and caches from active IDE storage so uninstall leaves no leftovers. Bundled SDKs remain intact.
+                  Choose which categories to remove from active IDE storage. Bundled SDKs remain intact.
+                </div>
+                <div className="hub__purge-checks" data-testid="storage-purge-checks">
+                  <label className="ecoview__toggle">
+                    <input
+                      type="checkbox"
+                      checked={purgeModels}
+                      onChange={(e) => setPurgeModels(e.target.checked)}
+                      disabled={Boolean(busy)}
+                    />
+                    <span>AI Models ({fmtBytes(storage.sizes.models)})</span>
+                  </label>
+                  <label className="ecoview__toggle">
+                    <input
+                      type="checkbox"
+                      checked={purgeSdks}
+                      onChange={(e) => setPurgeSdks(e.target.checked)}
+                      disabled={Boolean(busy)}
+                    />
+                    <span>AppStudio &amp; Web SDKs ({fmtBytes(storage.sizes.sdk)})</span>
+                  </label>
+                  <label className="ecoview__toggle">
+                    <input
+                      type="checkbox"
+                      checked={purgeCache}
+                      onChange={(e) => setPurgeCache(e.target.checked)}
+                      disabled={Boolean(busy)}
+                    />
+                    <span>Staging Cache</span>
+                  </label>
+                  <label className="ecoview__toggle">
+                    <input
+                      type="checkbox"
+                      data-testid="purge-toolchain-checkbox"
+                      checked={purgeToolchain}
+                      onChange={(e) => setPurgeToolchain(e.target.checked)}
+                      disabled={Boolean(busy)}
+                    />
+                    <span>Spid3r Language Toolchain ({fmtBytes(storage.sizes.toolchain)})</span>
+                  </label>
                 </div>
                 <div className="hub__row">
                   <button
                     className={`vsbutton ${confirmPurge ? 'vsbutton--danger' : 'vsbutton--secondary'}`}
-                    disabled={Boolean(busy)}
+                    data-testid="storage-purge-btn"
+                    disabled={Boolean(busy) || (!purgeModels && !purgeSdks && !purgeToolchain && !purgeCache)}
                     onClick={() => void handlePurge()}
                   >
                     <Codicon name="trash" size={13} />
@@ -547,42 +632,12 @@ export function StorageHubModal({
                       {busy === 'purge'
                         ? 'Purging…'
                         : confirmPurge
-                          ? `Confirm Clean Purge (${fmtBytes(storage.sizes.total)})`
-                          : 'Purge All Downloaded Models & SDKs'}
+                          ? 'Confirm Selective Clean Purge'
+                          : 'Purge Selected Storage'}
                     </span>
                   </button>
                 </div>
               </div>
-              {providers.length > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  <div className="runview__section-title" style={{ marginBottom: 6 }}>
-                    CUSTOM APIs ({providers.length})
-                  </div>
-                  {providers.map((p) => (
-                    <div key={p.id} className="model-row" style={{ marginBottom: 6 }}>
-                      <div className="model-row__main">
-                        <div className="model-row__title">
-                          {p.label}
-                          <span className="model-row__badge">api</span>
-                        </div>
-                        <div className="model-row__meta">
-                          {p.model} · {p.hasKey ? `key ${p.keyHint}` : 'no key'}
-                        </div>
-                      </div>
-                      <div className="model-row__actions">
-                        <button
-                          className="mini"
-                          style={confirmProviderId === p.id ? { color: 'var(--error)' } : undefined}
-                          disabled={Boolean(busy)}
-                          onClick={() => void handleDeleteProvider(p)}
-                        >
-                          {confirmProviderId === p.id ? 'confirm delete' : 'Delete'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </>
           )}
 
@@ -663,76 +718,52 @@ export function StorageHubModal({
                     {entry.source === 'linked' && (
                       <button
                         className="vsbutton vsbutton--secondary"
+                        style={confirmSdkDel === `${entry.id}:linked` ? { color: 'var(--error)' } : undefined}
                         disabled={Boolean(busy)}
                         onClick={() => void handleDeleteSdkVersion(entry.id, 'linked')}
                       >
-                        Unlink
+                        {confirmSdkDel === `${entry.id}:linked` ? 'Confirm Unlink' : 'Unlink'}
                       </button>
                     )}
                   </div>
 
                   {(entry.installedVersions?.length || 0) > 0 && (
                     <div className="hub__versions">
-                      {entry.installedVersions!.map((ver) => (
-                        <div key={ver.version} className="hub__ver-row">
-                          <span>
-                            v{ver.version} ({fmtBytes(ver.bytes)})
-                            {ver.active && <strong className="hub__ver-active"> · ACTIVE</strong>}
-                          </span>
-                          <div className="hub__ver-actions">
-                            {!ver.active && (
+                      {entry.installedVersions!.map((ver) => {
+                        const delKey = `${entry.id}:${ver.version}`;
+                        const confirming = confirmSdkDel === delKey;
+                        return (
+                          <div key={ver.version} className="hub__ver-row">
+                            <span>
+                              v{ver.version} ({fmtBytes(ver.bytes)})
+                              {ver.active && <strong className="hub__ver-active"> · ACTIVE</strong>}
+                            </span>
+                            <div className="hub__ver-actions">
+                              {!ver.active && (
+                                <button
+                                  className="mini"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void handleSwitchSdk(entry.id, ver.version)}
+                                >
+                                  Use
+                                </button>
+                              )}
                               <button
                                 className="mini"
+                                style={confirming ? { color: 'var(--error)' } : undefined}
                                 disabled={Boolean(busy)}
-                                onClick={() => void handleSwitchSdk(entry.id, ver.version)}
+                                onClick={() => void handleDeleteSdkVersion(entry.id, ver.version)}
                               >
-                                Use
+                                {confirming ? 'confirm delete' : 'Delete'}
                               </button>
-                            )}
-                            <button
-                              className="mini"
-                              disabled={Boolean(busy)}
-                              onClick={() => void handleDeleteSdkVersion(entry.id, ver.version)}
-                            >
-                              Delete
-                            </button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
               ))}
-              {providers.length > 0 && (
-                <div style={{ marginTop: 8 }}>
-                  <div className="runview__section-title" style={{ marginBottom: 6 }}>
-                    CUSTOM APIs ({providers.length})
-                  </div>
-                  {providers.map((p) => (
-                    <div key={p.id} className="model-row" style={{ marginBottom: 6 }}>
-                      <div className="model-row__main">
-                        <div className="model-row__title">
-                          {p.label}
-                          <span className="model-row__badge">api</span>
-                        </div>
-                        <div className="model-row__meta">
-                          {p.model} · {p.hasKey ? `key ${p.keyHint}` : 'no key'}
-                        </div>
-                      </div>
-                      <div className="model-row__actions">
-                        <button
-                          className="mini"
-                          style={confirmProviderId === p.id ? { color: 'var(--error)' } : undefined}
-                          disabled={Boolean(busy)}
-                          onClick={() => void handleDeleteProvider(p)}
-                        >
-                          {confirmProviderId === p.id ? 'confirm delete' : 'Delete'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </>
           )}
 

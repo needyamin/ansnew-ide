@@ -9,7 +9,15 @@ import {
   type Proposal,
 } from '../lib/ai';
 import { api } from '../lib/api';
-import { parseChatSegments, parseInlineRuns, tokenizeCode } from '../lib/chat-format';
+import {
+  parseChatSegments,
+  parseInlineRuns,
+  parseMarkdownBlocks,
+  tokenizeCode,
+  type InlineRun,
+} from '../lib/chat-format';
+import { isInlineCompletionEnabled, setInlineCompletionEnabled } from '../lib/completion';
+import type { ChangeRecord } from '../lib/change-journal';
 import { ConversationStore, deriveTitle, type Conversation } from '../lib/conversations';
 import {
   extractProposedActions,
@@ -36,23 +44,77 @@ const hostOf = (url: string) => {
   }
 };
 
-/**
- * Per-message cap when replaying conversation history. Pairs with the 12-message
- * window: together they bound the replayed history to ~9 K tokens, which is
- * what the 32 K context can afford alongside the open buffer and the answer.
- */
-const HISTORY_MSG_CHARS = 3000;
+/** Context scaling budgets derived dynamically from active model `contextTokens`. */
+function contextBudgetsFor(ctxTokens: number) {
+  const scale = Math.max(0.25, Math.min(2, (ctxTokens || 8192) / 32768));
+  return {
+    historyMsgChars: Math.round(3000 * scale),
+    maxHistoryMsgs: ctxTokens >= 24000 ? 12 : ctxTokens >= 12000 ? 8 : 4,
+    attachMaxFile: Math.round(12_000 * scale),
+    attachMaxTotal: Math.round(40_000 * scale),
+  };
+}
 
-/**
- * Attachment budgets for `@file` context.
- *
- * Bounded twice on purpose. One 5000-line file would otherwise fill the 32 K
- * window on its own and evict the conversation; and a user who attaches six
- * files should still get an answer. Every cut is marked in the text, so neither
- * the model nor the transcript can mistake a truncated file for the whole one.
- */
-const ATTACH_MAX_FILE = 12_000;
-const ATTACH_MAX_TOTAL = 40_000;
+const SLASH_COMMANDS = [
+  { cmd: '/fix', desc: 'Explain and fix active compiler diagnostics' },
+  { cmd: '/explain', desc: 'Explain the active selection or file' },
+  { cmd: '/refactor', desc: 'Refactor the active selection or file' },
+  { cmd: '/generate', desc: 'Generate Spid3r code at the selection/cursor' },
+  { cmd: '/clear', desc: 'Start a fresh conversation thread' },
+] as const;
+
+const MISSION_STATE_LABELS: Record<string, string> = {
+  INTAKE_AND_GROUND: 'Grounding workspace',
+  ARCHITECT_PLAN: 'Planning steps',
+  BUILD_IMPLEMENT: 'Writing edits',
+  STATIC_CHECK: 'Checking syntax',
+  RUNTIME_VERIFY: 'Running verification',
+  CRITIC_REVIEW: 'Reviewing changes',
+  SELF_HEAL: 'Auto-healing error',
+  CHECKPOINT: 'Saving snapshot',
+  COMPLETED: 'Completed',
+  ESCALATED: 'Needs review',
+  CANCELLED: 'Cancelled',
+};
+
+function formatMissionState(state: string): string {
+  return MISSION_STATE_LABELS[state] ?? state.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
+}
+
+/** Collects file paths modified inside a slice of transcript messages. */
+function collectChangedPathsInMessages(slice: ChatMessage[]): string[] {
+  const out = new Set<string>();
+  for (const m of slice) {
+    if (m.proposal && (m.proposalStatus === 'applied' || m.proposalStatus === 'undone') && m.proposal.path) {
+      out.add(m.proposal.path);
+    }
+    if (m.agentProposals && m.agentStatus) {
+      for (const p of m.agentProposals) {
+        if (m.agentStatus[p.path] === 'applied' || m.agentStatus[p.path] === 'undone') {
+          out.add(p.path);
+        }
+      }
+    }
+    if (m.permissions) {
+      for (const perm of m.permissions) {
+        if (perm.status === 'allowed' && (perm.action.kind === 'edit_file' || perm.action.kind === 'write_file')) {
+          const p = normalizeWorkspacePath(perm.editablePath ?? perm.action.path);
+          if (p) out.add(p);
+        }
+      }
+    }
+  }
+  return [...out];
+}
+
+/** Find an active `@query` immediately ending at `caret` in `text`. */
+function atTokenAtCaret(text: string, caret: number): { query: string; start: number; end: number } | null {
+  const before = text.slice(0, caret);
+  const hit = /(^|\s)@([\w./-]*)$/.exec(before);
+  if (!hit) return null;
+  const start = before.length - hit[0].length + hit[1].length;
+  return { query: hit[2], start, end: caret };
+}
 
 /** Every file path in the workspace tree, for the `@` picker. */
 function flattenFiles(nodes: FileNode[], out: string[] = []): string[] {
@@ -80,12 +142,40 @@ function fmtTokens(n: number): string {
  * the compiler. A file that cannot be read says so instead of vanishing: an
  * attachment the user asked for and did not get is worse than a visible error.
  */
-async function buildAttachmentBlock(paths: string[]): Promise<string> {
+/** Turns `@file` and virtual `@problems` / `@selection` / `@terminal` attachments into read-only context. */
+async function buildAttachmentBlock(
+  paths: string[],
+  extras: {
+    budgets: ReturnType<typeof contextBudgetsFor>;
+    diagnosticsText?: string;
+    selectionText?: string;
+    terminalText?: string;
+  }
+): Promise<string> {
   if (!paths.length) return '';
+  const { budgets, diagnosticsText, selectionText, terminalText } = extras;
   const parts: string[] = [];
   let total = 0;
   for (const file of paths) {
-    if (total >= ATTACH_MAX_TOTAL) {
+    if (file === '@problems') {
+      const body = diagnosticsText?.trim() || '(no active compiler diagnostics)';
+      parts.push(`--- Active Compiler Problems ---\n${body}`);
+      total += body.length;
+      continue;
+    }
+    if (file === '@selection') {
+      const body = selectionText?.trim() || '(no editor text selected)';
+      parts.push(`--- Active Editor Selection ---\n${body}`);
+      total += body.length;
+      continue;
+    }
+    if (file === '@terminal') {
+      const body = terminalText?.trim() || '(no recent output/terminal text)';
+      parts.push(`--- Recent Output / Terminal ---\n${body}`);
+      total += body.length;
+      continue;
+    }
+    if (total >= budgets.attachMaxTotal) {
       parts.push(`--- ${file} ---\n(not attached: the total attachment budget is already spent)`);
       continue;
     }
@@ -98,14 +188,14 @@ async function buildAttachmentBlock(paths: string[]): Promise<string> {
       parts.push(`--- ${file} ---\n(not attached: the file could not be read)`);
       continue;
     }
-    const room = Math.min(ATTACH_MAX_FILE, ATTACH_MAX_TOTAL - total);
+    const room = Math.min(budgets.attachMaxFile, budgets.attachMaxTotal - total);
     if (body.length > room) {
       body = `${body.slice(0, room)}\n…[truncated — ${file} is longer than the attachment budget]`;
     }
     total += body.length;
     parts.push(`--- ${file} ---\n${body}`);
   }
-  return `The user attached these workspace files as read-only context:\n\n${parts.join('\n\n')}`;
+  return `The user attached these context items read-only:\n\n${parts.join('\n\n')}`;
 }
 
 /**
@@ -163,6 +253,10 @@ interface Props {
   onRevertChange: (path: string) => Promise<boolean>;
   /** Files this conversation has applied AI changes to, with how many. */
   onListAiChanges: () => Array<{ path: string; depth: number }>;
+  /** Records an external AI write (e.g. Mission) into the conversation Change Journal. */
+  onRecordAiChange?: (path: string, before: string, after: string, label: string, cardId?: string) => void;
+  /** Lists per-file stacks for the Change Journal Drawer. */
+  onListJournalStacks?: () => Array<{ path: string; entries: ChangeRecord[]; cursor: number }>;
   /** Writes an approved new file (chat "Create <name>") and opens it. */
   onCreateFile: (path: string, content: string) => Promise<boolean>;
   /** Updates an existing file after user permission. */
@@ -235,7 +329,7 @@ interface ChatMessage {
    * built from — never persisted (it can be a whole file).
    */
   retry?: {
-    kind: 'chat' | 'generate' | 'refactor' | 'explain' | 'diagnose' | 'agent';
+    kind: 'chat' | 'generate' | 'refactor' | 'explain' | 'diagnose' | 'agent' | 'mission';
     prompt: string;
     diagnostics?: Array<Record<string, unknown>>;
     path?: string;
@@ -264,10 +358,10 @@ function extractCode(text: string): string | null {
  * costs a dozen tokens and makes the cut visible to the model — and the chip
  * makes it visible to the user.
  */
-function clipForReplay(content: string): string {
+function clipForReplay(content: string, limit = 3000): string {
   const text = String(content ?? '');
-  if (text.length <= HISTORY_MSG_CHARS) return text;
-  return `${text.slice(0, HISTORY_MSG_CHARS)}\n…[truncated ${text.length - HISTORY_MSG_CHARS} characters of this earlier message]`;
+  if (text.length <= limit) return text;
+  return `${text.slice(0, limit)}\n…[truncated ${text.length - limit} characters of this earlier message]`;
 }
 
 /**
@@ -276,7 +370,10 @@ function clipForReplay(content: string): string {
  * stopped, or carry an unapproved proposal are not context: replaying them
  * teaches the model to defend an answer the user already rejected.
  */
-function historyPairs(base: ChatMessage[]): Array<{ role: 'user' | 'assistant'; content: string }> {
+function historyPairs(
+  base: ChatMessage[],
+  msgCharsLimit = 3000
+): Array<{ role: 'user' | 'assistant'; content: string }> {
   const history: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   for (let i = 0; i + 1 < base.length; i++) {
     const u = base[i];
@@ -292,8 +389,8 @@ function historyPairs(base: ChatMessage[]): Array<{ role: 'user' | 'assistant'; 
       a.content.trim() !== 'Cancelled.' &&
       !a.content.endsWith('[stopped]')
     ) {
-      history.push({ role: 'user', content: clipForReplay(u.content) });
-      history.push({ role: 'assistant', content: clipForReplay(a.content) });
+      history.push({ role: 'user', content: clipForReplay(u.content, msgCharsLimit) });
+      history.push({ role: 'assistant', content: clipForReplay(a.content, msgCharsLimit) });
       i += 1;
     }
   }
@@ -378,6 +475,8 @@ export function AIPane({
   onRedoChange,
   onRevertChange,
   onListAiChanges,
+  onRecordAiChange,
+  onListJournalStacks,
   onCreateFile,
   onUpdateFile,
   onRunCommand,
@@ -400,6 +499,12 @@ export function AIPane({
   const [atQuery, setAtQuery] = useState<string | null>(null);
   /** Highlighted row in the picker, driven by the arrow keys. */
   const [atIndex, setAtIndex] = useState(0);
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [confirmDeleteThread, setConfirmDeleteThread] = useState(false);
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [fimEnabled, setFimEnabled] = useState(() => isInlineCompletionEnabled());
+  const atSpanRef = useRef<{ start: number; end: number } | null>(null);
+  const pathPreviewTimersRef = useRef<Record<string, number>>({});
   /**
    * Conversation store — one thread per conversation, all persisted. The store
    * is created once per mount and lives in a ref-like state slot so the pane's
@@ -585,12 +690,23 @@ export function AIPane({
     setMessages(conv.messages);
     if (conv.draft) setInput(conv.draft);
     announceScope(conv.id);
-    // The workspace root scopes the store; /api/info is the only source for it.
+    // The workspace root scopes the store; /api/info resolves it asynchronously.
+    // Re-sync messages/convId once workspace scoping applies so threads from a
+    // different project are never stranded on screen.
     void api
       .info()
       .then((info) => {
-        store.setWorkspace(info.workspace ?? null);
+        const wsRoot = info.workspace ?? null;
+        if (!wsRoot) return;
+        store.setWorkspace(wsRoot);
+        const scoped = store.ensure();
         setConvos(store.list());
+        if (scoped.id !== convIdRef.current) {
+          setConvId(scoped.id);
+          setMessages(scoped.messages);
+          setInput(scoped.draft || '');
+          announceScope(scoped.id);
+        }
       })
       .catch(() => {
         /* the bridge is down: the unscoped threads are still usable */
@@ -685,6 +801,12 @@ export function AIPane({
   const deleteConversation = useCallback(() => {
     const id = convIdRef.current;
     if (!id || busy) return;
+    if (!confirmDeleteThread) {
+      setConfirmDeleteThread(true);
+      window.setTimeout(() => setConfirmDeleteThread(false), 4000);
+      return;
+    }
+    setConfirmDeleteThread(false);
     const victim = store.get(id);
     if (!victim) return;
     const removed = store.remove(id);
@@ -698,7 +820,7 @@ export function AIPane({
     setEditingIndex(null);
     setConvId(next?.id ?? null);
     if (next) announceScope(next.id);
-  }, [announceScope, busy, store]);
+  }, [announceScope, busy, confirmDeleteThread, store]);
 
   // Disable AI or unmount must cancel in-flight requests and clear busy state so
   // re-enabling AI never leaves the textarea permanently locked.
@@ -987,112 +1109,160 @@ export function AIPane({
 
   // ---------------------------------------------------------------- chat
 
-  /** Files the `@` picker offers, best matches first. */
+  /** Files and virtual context tokens (`@problems`, `@selection`, `@terminal`) the `@` picker offers. */
   const atCandidates = useMemo(() => {
     if (atQuery === null) return [];
-    const all = flattenFiles(state.tree);
+    const special = ['@problems', '@selection', '@terminal'];
+    const all = [...special, ...flattenFiles(state.tree)];
     const q = atQuery.toLowerCase();
     const hits = q ? all.filter((p) => p.toLowerCase().includes(q)) : all;
-    // Source files first: an attachment is almost always a .matrix file, and a
-    // plain tree walk buries them under every asset and every folder of test
-    // fixtures. Shorter paths win ties — they are the ones people mean.
-    const rank = (p: string) => (/\.(matrix|mt)$/i.test(p) ? 0 : 1);
+    const rank = (p: string) => (p.startsWith('@') ? 0 : /\.(matrix|mt)$/i.test(p) ? 1 : 2);
     return hits
       .slice()
       .sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b))
-      .slice(0, 8);
+      .slice(0, 10);
   }, [atQuery, state.tree]);
 
-  /** Replaces the trailing `@query` with a chip and closes the picker. */
+  /** Splices the `@query` at the active caret (instead of always end of box). */
   const attachFile = useCallback((file: string) => {
-    setInput((cur) => cur.replace(/(^|\s)@[\w./-]*$/, '$1').replace(/\s+$/, ''));
+    const span = atSpanRef.current;
+    setInput((cur) => {
+      if (span && span.end <= cur.length && cur[span.start] === '@') {
+        const before = cur.slice(0, span.start).replace(/\s+$/, '');
+        const after = cur.slice(span.end).replace(/^\s+/, '');
+        return before && after ? `${before} ${after}` : before || after;
+      }
+      return cur.replace(/(^|\s)@[\w./-]*$/, '$1').replace(/\s+$/, '');
+    });
+    atSpanRef.current = null;
     setAttached((cur) => (cur.includes(file) ? cur : [...cur, file]));
     setAtQuery(null);
     setAtIndex(0);
     taRef.current?.focus();
   }, []);
 
+  const chatCandidatesPre = useMemo(
+    () => models.filter((m) => (m.tasks ?? [m.task]).includes('chat')),
+    [models]
+  );
+  const preferredPre = chatCandidatesPre.some((m) => m.id === state.ai.preferredChatModelId)
+    ? state.ai.preferredChatModelId
+    : (chatCandidatesPre.find((m) => m.recommended && m.usable !== false && m.present)?.id ??
+      chatCandidatesPre.find((m) => m.usable !== false && m.present)?.id ??
+      null);
+  const activeModelObj = models.find((m) => m.id === preferredPre) ?? null;
+  const effectiveCtxTokens = state.ai.ctxTokens ?? activeModelObj?.contextTokens ?? 8192;
+  const budgets = useMemo(() => contextBudgetsFor(effectiveCtxTokens), [effectiveCtxTokens]);
+
+  const slashQuery = useMemo(() => {
+    if (!input.startsWith('/')) return null;
+    const m = /^\/([a-z]*)$/i.exec(input);
+    return m ? m[1].toLowerCase() : null;
+  }, [input]);
+
+  const slashCandidates = useMemo(() => {
+    if (slashQuery === null) return [];
+    return SLASH_COMMANDS.filter((c) => c.cmd.slice(1).startsWith(slashQuery));
+  }, [slashQuery]);
+
   /**
-   * Rough context size for the meter beside the model picker.
-   *
-   * Four characters per token is the standard English approximation and it is
-   * only ever shown with a `≈`. The point is not precision: it is that a user
-   * can watch a 32 K window fill up *before* the model starts forgetting the
-   * top of the conversation.
+   * Context size estimate beside the model picker, counting system prompt overhead (~6 KB),
+   * bounded conversation history, active file/selection, and current draft/attachments.
    */
   const contextEstimate = useMemo(() => {
-    const chars = messages.reduce((n, m) => n + m.content.length, 0) + input.length;
-    return Math.ceil(chars / 4);
-  }, [messages, input]);
+    const target = onGetTarget();
+    const activeChars = Math.min(12_000, target?.selectionText.length || target?.text.length || 0);
+    const histChars = historyPairs(messages, budgets.historyMsgChars)
+      .slice(-budgets.maxHistoryMsgs)
+      .reduce((n, m) => n + m.content.length, 0);
+    const attachOverhead = attached.length * 1500;
+    const totalChars = 6000 + histChars + activeChars + input.length + attachOverhead;
+    return Math.ceil(totalChars / 4);
+  }, [messages, input, attached.length, budgets.historyMsgChars, budgets.maxHistoryMsgs, onGetTarget]);
 
   const sendChat = async (raw: string, baseOverride?: ChatMessage[], attachOverride?: string[]) => {
     if (!ai || !state.ai.enabled || busy) return;
-    const text = raw.trim();
-    if (!text) return;
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+
+    // Dispatch composer slash commands.
+    if (trimmed === '/clear') {
+      setInput('');
+      newConversation();
+      return;
+    }
+    const slashMatch = /^\/(fix|explain|refactor|generate)\b([\s\S]*)$/i.exec(trimmed);
+    if (slashMatch) {
+      const cmd = slashMatch[1].toLowerCase();
+      const arg = slashMatch[2].trim();
+      setInput('');
+      if (cmd === 'fix') {
+        if (activeDiagnostics.length) fixProblems();
+        else onToast('No diagnostics in this file. Save (Ctrl+S) first.', 'info');
+      } else if (cmd === 'explain') {
+        runExplain(arg);
+      } else if (cmd === 'refactor') {
+        runCodeTask('refactor', arg);
+      } else if (cmd === 'generate') {
+        runCodeTask('generate', arg);
+      }
+      return;
+    }
+
+    const text = trimmed;
     setInput('');
-    // Attachments ride with the turn that used them, then the composer clears:
-    // a chip that survives a send silently re-attaches to the next question.
     const files = (attachOverride ?? attached).slice();
     if (files.length) setAttached([]);
-    /**
-     * Editing an earlier message replaces that turn and everything after it.
-     * Replaying history from the *truncated* list matters: sending the old
-     * answers as context would have the model defend a reply the user has just
-     * asked it to redo.
-     */
+
     const base =
       baseOverride ?? (editingIndex === null ? messages : messages.slice(0, editingIndex));
     if (editingIndex !== null) {
-      /**
-       * Truncating the transcript used to leave the AI's file changes dangling:
-       * the turns that justified them were gone, but the edits stayed on disk
-       * and the journal kept pointing at them. Ask once, name the files, and
-       * revert by default — the user asked for a different answer, not for the
-       * consequences of the old one.
-       */
-      const changes = onListAiChanges();
-      if (changes.length) {
-        const files = changes.map((c) => c.path).slice(0, 6).join(', ');
-        const more = changes.length > 6 ? ` and ${changes.length - 6} more` : '';
+      const droppedSlice = messages.slice(editingIndex);
+      const scopedPaths = collectChangedPathsInMessages(droppedSlice);
+      if (scopedPaths.length) {
+        const list = scopedPaths.slice(0, 6).join(', ');
+        const more = scopedPaths.length > 6 ? ` and ${scopedPaths.length - 6} more` : '';
         const revert = window.confirm(
-          `This message is being replaced, so ${changes.length} applied AI change${changes.length === 1 ? '' : 's'} to ${files}${more} would be left behind.\n\nRevert them as well? (Cancel keeps the changes and still re-asks the question.)`
+          `This message is being replaced, affecting AI changes to ${list}${more}.\n\nRevert those changes? (Cancel keeps the changes and still re-asks.)`
         );
         if (revert) {
-          for (const c of changes) await onRevertChange(c.path);
+          for (const p of scopedPaths) await onRevertChange(p);
         }
       }
       setMessages(base);
       setEditingIndex(null);
     }
-    // Build strictly alternating (user, assistant) history pairs from settled
-    // turns so Jinja chat templates never reject mismatched roles.
-    const history = historyPairs(base);
-    // Sized for the 32 K window the bundled model now runs with. The old
-    // 6×2,000 bound was chosen for an 8 K window and made the assistant forget
-    // what was said two exchanges ago in any long review session; 12 messages
-    // of 3,000 chars is ~9 K tokens, which still leaves room for the open
-    // buffer and a 12 K-token answer. Cost: a longer prefill, so first token
-    // arrives a few seconds later on a deep conversation.
-    const boundedHistory = history.slice(-12);
+    const history = historyPairs(base, budgets.historyMsgChars);
+    const boundedHistory = history.slice(-budgets.maxHistoryMsgs);
     const knownPaths = collectKnownPaths(
       state.tree,
       state.tabs.map((t) => t.path)
     );
     const targetMsgIdx = base.length + 1;
     begin(text, undefined, { kind: 'chat', prompt: text, attached: files.length ? files : undefined }, files);
-    /**
-     * The attachment contents are read HERE, not when the chip was added: a
-     * file edited between attaching and sending must be attached as it is now,
-     * or the answer is grounded in bytes the user cannot see anywhere.
-     */
-    const attachmentBlock = await buildAttachmentBlock(files);
-    const message = attachmentBlock ? `${text}\n\n${attachmentBlock}` : text;
-    // Ground the question in what the user is looking at: the selection when
-    // there is one, otherwise the open buffer, plus the project index when the
-    // toggle is on. Without this the chat answered from thin air while the
-    // Generate/Refactor path had real context.
+
     const target = onGetTarget();
     const selection = onGetSelection() ?? '';
+    const diagnosticsText = activeDiagnostics.length
+      ? activeDiagnostics
+          .slice(0, 12)
+          .map((d) => `${d.severity.toUpperCase()} ${d.code} L${d.line}:${d.col} ${d.message}`)
+          .join('\n')
+      : '';
+    const terminalText = state.output.length
+      ? state.output
+          .slice(-30)
+          .map((o) => o.text)
+          .join('')
+          .slice(-4000)
+      : '';
+    const attachmentBlock = await buildAttachmentBlock(files, {
+      budgets,
+      diagnosticsText,
+      selectionText: selection,
+      terminalText,
+    });
+    const message = attachmentBlock ? `${text}\n\n${attachmentBlock}` : text;
     cancelRef.current = ai.chat(
       {
         message,
@@ -1101,20 +1271,10 @@ export function AIPane({
         text: selection.trim() ? undefined : target?.text,
         selection: selection.trim() ? selection : undefined,
         project: state.ai.projectContext,
-        // No maxTokens here on purpose: the server's config owns the budget
-        // (maxTokensChat + continuation). A client-side number silently
-        // overrode it and cut answers at 1,024 tokens no matter what the
-        // server was set to.
       },
       {
         onToken: appendToken,
         onDone: (result) => {
-          /**
-           * Never present a cut-off reply as a finished one. `incomplete` means
-           * the engine hit its ceiling and every continuation round was spent,
-           * so the text ends mid-thought; the marker is what turns a silent
-           * half-answer into something the user can act on (Continue).
-           */
           const body = result.text.trim() || '(empty response)';
           const replyText = result.incomplete
             ? `${body}\n\n[incomplete — the reply hit the token limit]`
@@ -1129,20 +1289,12 @@ export function AIPane({
           finishMessage({
             content: replyText,
             permissions: permissions.length > 0 ? permissions : undefined,
-            // Say so when the answer only exists because the bridge resumed a
-            // cut-off reply — a silently stitched answer reads as one pass.
-            // A plain chat reply carries no tag at all: the role row already
-            // says who is speaking, and VS Code does not label its replies.
             meta: [
               result.continuations ? `continued ${result.continuations}×` : '',
               result.genTokPerSec ? `${result.genTokPerSec} tok/s` : '',
             ]
               .filter(Boolean)
               .join(' · ') || undefined,
-            // Every turn carries what produced it, so it can be regenerated or
-            // its prompt edited without retyping the question. The attachment
-            // list is part of that record: replaying the question without the
-            // files would silently ask a different one.
             retry: { kind: 'chat', prompt: text, attached: files.length ? files : undefined },
           });
           for (const item of permissions) {
@@ -1153,7 +1305,11 @@ export function AIPane({
           settle();
         },
         onError: (message) => {
-          finishMessage({ content: message, error: true, retry: { kind: 'chat', prompt: text } });
+          finishMessage({
+            content: message,
+            error: true,
+            retry: { kind: 'chat', prompt: text, attached: files.length ? files : undefined },
+          });
           settle();
         },
         onCancelled: () => {
@@ -1375,13 +1531,17 @@ export function AIPane({
   };
 
   const applyAgentProposal = (index: number, p: AgentProposal) => {
-    void onUpdateFile(p.path, p.text ?? p.proposed, p).then((ok) => {
+    const fn = p.isNewFile ? onCreateFile(p.path, p.proposed) : onUpdateFile(p.path, p.text ?? p.proposed, p);
+    void fn.then((ok) => {
       setMessages((prev) =>
         prev.map((m, i) =>
           i === index ? { ...m, agentStatus: { ...(m.agentStatus ?? {}), [p.path]: ok ? 'applied' : 'rejected' } } : m
         )
       );
-      onToast(ok ? `Updated ${p.path}` : `Could not update ${p.path}`, ok ? 'success' : 'error');
+      onToast(
+        ok ? `${p.isNewFile ? 'Created' : 'Updated'} ${p.path}` : `Could not ${p.isNewFile ? 'create' : 'update'} ${p.path}`,
+        ok ? 'success' : 'error'
+      );
     });
   };
 
@@ -1395,16 +1555,22 @@ export function AIPane({
 
   // ------------------------------------------------------------ autonomous dual-master mission
 
-  const runMission = (instruction: string) => {
+  const runMission = (instruction: string, skipConfirm = false) => {
     if (!ai || !state.ai.enabled || busy) return;
     const text = instruction.trim();
     if (!text) {
       onToast('Describe the engineering mission in the prompt box first.', 'warning');
       return;
     }
+    if (!skipConfirm) {
+      const proceed = window.confirm(
+        'Autonomous Mission will plan, edit workspace files, and run compiler checks with checkpoint rollback.\n\nStart autonomous mission?'
+      );
+      if (!proceed) return;
+    }
     setInput('');
     const target = onGetTarget();
-    begin(text, 'mission · Bonsai 9B + Qwen2.5 7B', { kind: 'agent', prompt: text });
+    begin(text, 'mission · Bonsai 9B + Qwen2.5 7B', { kind: 'mission', prompt: text });
     setMissionState({
       active: true,
       runId: null,
@@ -1441,6 +1607,13 @@ export function AIPane({
         onDone: (result) => {
           const all = result.proposals ?? [];
           const usable = all.filter((p) => !p.error);
+          if (onRecordAiChange) {
+            for (const p of usable) {
+              if (p.path && p.original !== undefined && (p.text ?? p.proposed) !== undefined) {
+                onRecordAiChange(p.path, p.original, p.text ?? p.proposed, 'mission', result.runId ?? undefined);
+              }
+            }
+          }
           setMissionState((prev) =>
             prev
               ? {
@@ -1457,12 +1630,13 @@ export function AIPane({
             agentProposals: all.length ? all : undefined,
             agentStatus: Object.fromEntries(usable.map((p) => [p.path, 'applied' as ProposalStatus])),
             meta: `mission · ${usable.length} verified file${usable.length === 1 ? '' : 's'}`,
+            retry: { kind: 'mission', prompt: text },
           });
           settle();
         },
         onError: (message) => {
           setMissionState((prev) => (prev ? { ...prev, active: false, status: 'error', message } : prev));
-          finishMessage({ content: message, error: true });
+          finishMessage({ content: message, error: true, retry: { kind: 'mission', prompt: text } });
           settle();
         },
         onCancelled: () => {
@@ -1734,7 +1908,9 @@ export function AIPane({
       const status = messages[index]?.agentStatus?.[p.path];
       if (status !== 'pending') continue;
       // eslint-disable-next-line no-await-in-loop
-      await onUpdateFile(p.path, p.text ?? p.proposed, p).then((ok) => {
+      const op = p.isNewFile ? onCreateFile(p.path, p.proposed) : onUpdateFile(p.path, p.text ?? p.proposed, p);
+      // eslint-disable-next-line no-await-in-loop
+      await op.then((ok) => {
         setMessages((prev) =>
           prev.map((m, i) =>
             i === index
@@ -1748,21 +1924,14 @@ export function AIPane({
 
   const retryMessage = (retry: NonNullable<ChatMessage['retry']>) => {
     if (busy) return;
-    if (retry.kind === 'chat') sendChat(retry.prompt);
+    if (retry.kind === 'chat') sendChat(retry.prompt, undefined, retry.attached);
     else if (retry.kind === 'explain') runExplain(retry.prompt);
     else if (retry.kind === 'diagnose' && retry.diagnostics) runDiagnose(retry.diagnostics, retry.path, retry.text);
     else if (retry.kind === 'agent') runAgent(retry.prompt);
+    else if (retry.kind === 'mission') runMission(retry.prompt, true);
     else if (retry.kind === 'generate' || retry.kind === 'refactor') runCodeTask(retry.kind, retry.prompt);
   };
 
-  /**
-   * Asks again for the same turn.
-   *
-   * The previous answer is dropped rather than kept beside the new one: two
-   * answers to one question is how a transcript stops being readable, and the
-   * user asked for a different answer, not a second one. The question is
-   * re-added by the replay itself, so the turn stays balanced.
-   */
   const regenerate = (index: number) => {
     if (busy) return;
     const replay = messages[index]?.retry;
@@ -1774,21 +1943,18 @@ export function AIPane({
     setMessages(keep);
     if (replay.kind === 'chat') sendChat(replay.prompt, keep, replay.attached);
     else if (replay.kind === 'agent') runAgent(replay.prompt);
+    else if (replay.kind === 'mission') runMission(replay.prompt, true);
     else if (replay.kind === 'explain') runExplain(replay.prompt);
     else if (replay.kind === 'diagnose' && replay.diagnostics) runDiagnose(replay.diagnostics, replay.path, replay.text);
     else if (replay.kind === 'generate' || replay.kind === 'refactor') runCodeTask(replay.kind, replay.prompt);
   };
 
-  /**
-   * Puts an earlier question back in the composer. Sending then replaces that
-   * turn and everything after it, so a mistyped question is corrected in place
-   * instead of being answered a second time underneath.
-   */
   const editPrompt = (index: number) => {
     const msg = messages[index];
     if (!msg || msg.role !== 'user' || busy) return;
     setEditingIndex(index);
     setInput(msg.content);
+    setAttached(msg.attached ? [...msg.attached] : []);
     requestAnimationFrame(() => {
       const ta = taRef.current;
       if (!ta) return;
@@ -1842,12 +2008,15 @@ export function AIPane({
     if (!ai || !state.ai.enabled || busy) return;
     const msg = messages[index];
     if (!msg || msg.role !== 'assistant') return;
-    const partial = msg.content.replace(/\n*\[stopped\]$/, '').trimEnd();
+    const partial = msg.content
+      .replace(/\n*\[stopped\]$/, '')
+      .replace(/\n*\[incomplete[^\]]*\]$/, '')
+      .trimEnd();
     if (!partial) {
       onToast('There is nothing to continue — this reply is empty.', 'info');
       return;
     }
-    const history = historyPairs(messages.slice(0, index));
+    const history = historyPairs(messages.slice(0, index), budgets.historyMsgChars);
     const prompt = msg.retry?.prompt ?? '';
     const question = prompt || 'Continue.';
     setMessages((prev) =>
@@ -1860,8 +2029,8 @@ export function AIPane({
         message: 'Continue from exactly where you stopped.',
         messages: [
           ...history,
-          { role: 'user', content: clipForReplay(question) },
-          { role: 'assistant', content: clipForReplay(partial) },
+          { role: 'user', content: clipForReplay(question, budgets.historyMsgChars) },
+          { role: 'assistant', content: clipForReplay(partial, budgets.historyMsgChars) },
           {
             role: 'user',
             content:
@@ -1875,15 +2044,13 @@ export function AIPane({
         onToken: (delta) =>
           setMessages((prev) => prev.map((m, i) => (i === index ? { ...m, content: m.content + delta } : m))),
         onDone: (result) => {
+          let newPerms: PermissionItem[] = [];
           setMessages((prev) =>
             prev.map((m, i) => {
               if (i !== index) return m;
               const full = m.content;
-              // A continuation that completes a code block must offer the same
-              // approval path as a normal reply — otherwise the user finishes a
-              // long answer and finds no way to apply it.
               const proposed = extractProposedActions(question, full, onGetTarget()?.path ?? state.activePath, collectKnownPaths(state.tree, state.tabs.map((t) => t.path)));
-              const permissions: PermissionItem[] = proposed.map((act) => ({
+              newPerms = proposed.map((act) => ({
                 id: act.id,
                 action: act,
                 editablePath: act.kind === 'write_file' ? act.path : undefined,
@@ -1892,13 +2059,18 @@ export function AIPane({
               return {
                 ...m,
                 streaming: false,
-                permissions: permissions.length ? permissions : m.permissions,
+                permissions: newPerms.length ? newPerms : m.permissions,
                 meta: [m.meta, result.genTokPerSec ? `${result.genTokPerSec} tok/s` : '']
                   .filter(Boolean)
                   .join(' · '),
               };
             })
           );
+          for (const item of newPerms) {
+            if (item.action.kind === 'write_file' || item.action.kind === 'edit_file') {
+              void previewPermissionDiff(index, item);
+            }
+          }
           settle();
         },
         onError: (message) => {
@@ -2004,13 +2176,21 @@ export function AIPane({
    * otherwise, because the only other route (the "AI: Model Setup" palette
    * entry) is undiscoverable from a grayed row.
    */
-  const missingModelIds = Array.from(
-    new Set([
-      ...(chatModel && !chatModel.present ? [chatModel.id] : []),
-      ...(codeModel && !codeModel.present ? [codeModel.id] : []),
-      ...chatCandidates.filter((m) => !(m.usable !== false && m.present)).map((m) => m.id),
-    ])
-  );
+  const hasUsableChatModel = chatCandidates.some((m) => m.usable !== false && m.present);
+  const missingModelIds = hasUsableChatModel
+    ? []
+    : Array.from(
+        new Set([
+          ...(chatModel && !chatModel.present ? [chatModel.id] : []),
+          ...(codeModel && !codeModel.present ? [codeModel.id] : []),
+          ...chatCandidates.filter((m) => !(m.usable !== false && m.present)).map((m) => m.id),
+        ])
+      );
+  const activeTarget = onGetTarget();
+  const selectionTextNow = activeTarget?.selectionText ?? '';
+  const hasFileOrSelection = Boolean(activeTarget && (activeTarget.text.trim() || selectionTextNow.trim()));
+  const canCodeViaActive = !activeIsRemote || (activeModel?.tasks ?? []).includes('code') || Boolean(codeModel?.present);
+  const journalChanges = onListAiChanges();
   const switching = switchingModel !== null;
   const switchModel = (modelId: string) => {
     if (!ai || switching) return;
@@ -2078,15 +2258,22 @@ export function AIPane({
         <div style={{ flex: 1 }} />
         <button
           className="mini"
+          onClick={() => onOpenSetup()}
+          title="Manage local AI models, download weights, and tune runtime settings"
+        >
+          Models
+        </button>
+        <button
+          className="mini"
           onClick={onOpenProviders}
-          title="Add your own OpenAI-compatible API. Chat and Explain can run on it; inline completion and Generate stay local."
+          title="Add or manage OpenAI-compatible Custom API providers"
         >
           + API
         </button>
         <button
           className={`iconbtn${state.ai.projectContext ? ' iconbtn--active' : ''}`}
           onClick={() => dispatch({ type: 'toggleAiProjectContext' })}
-          title="Project context: include a real index of this project's .matrix files in every request, chat included (plan §5F: only when permitted). The open file and any selection are always sent."
+          title="Project context: include a real index of workspace .matrix files in AI requests"
           aria-pressed={state.ai.projectContext}
         >
           <Codicon name="book" size={14} />
@@ -2165,13 +2352,14 @@ export function AIPane({
             <Codicon name="pencil" size={13} />
           </button>
           <button
-            className="iconbtn iconbtn--sm"
+            className={confirmDeleteThread ? 'mini' : 'iconbtn iconbtn--sm'}
+            style={confirmDeleteThread ? { color: 'var(--error)' } : undefined}
             disabled={busy}
             onClick={deleteConversation}
-            title="Delete this conversation (undoable for a few seconds)"
-            aria-label="Delete conversation"
+            title={confirmDeleteThread ? 'Click again to delete this conversation' : 'Delete this conversation'}
+            aria-label={confirmDeleteThread ? 'Confirm delete conversation' : 'Delete conversation'}
           >
-            <Codicon name="trash" size={13} />
+            {confirmDeleteThread ? 'Confirm delete' : <Codicon name="trash" size={13} />}
           </button>
           {deleted && (
             <button
@@ -2254,7 +2442,7 @@ export function AIPane({
           {missionState && (
             <div className="aipane__mission" data-testid="ai-mission-timeline">
               <div className="aipane__mission-head">
-                <span className="aipane__mission-badge">{missionState.state}</span>
+                <span className="aipane__mission-badge">{formatMissionState(missionState.state)}</span>
                 <span className="aipane__mission-actor">
                   {missionState.actor === 'ternary-bonsai-2-9b-q2_0'
                     ? 'Bonsai 9B'
@@ -2301,7 +2489,7 @@ export function AIPane({
                 <div className="aipane__mission-steps">
                   {missionState.events.slice(-6).map((evt, idx) => (
                     <div key={`${evt.ts ?? idx}-${evt.state}`} className="aipane__mission-step">
-                      <span className="aipane__mission-step-state">{evt.state}</span>
+                      <span className="aipane__mission-step-state">{formatMissionState(evt.state)}</span>
                       <span className="aipane__mission-step-msg">{evt.message}</span>
                     </div>
                   ))}
@@ -2506,6 +2694,7 @@ export function AIPane({
                           key={`${p.path}-${p.strategy ?? 'edit'}-${k}`}
                           proposal={p}
                           status={m.agentStatus?.[p.path] ?? 'pending'}
+                          isNewFile={Boolean(p.isNewFile)}
                           writesToDisk
                           onApprove={() => applyAgentProposal(i, p)}
                           onReject={() => rejectAgentProposal(i, p)}
@@ -2523,9 +2712,20 @@ export function AIPane({
                       <PermissionCard
                         key={perm.id}
                         item={perm}
-                        onPathChange={(nextPath) =>
-                          updatePermission(i, perm.id, (cur) => ({ ...cur, editablePath: nextPath }))
-                        }
+                        onPathChange={(nextPath) => {
+                          updatePermission(i, perm.id, (cur) => ({
+                            ...cur,
+                            editablePath: nextPath,
+                            proposal: null,
+                            proposeError: undefined,
+                          }));
+                          if (pathPreviewTimersRef.current[perm.id]) {
+                            window.clearTimeout(pathPreviewTimersRef.current[perm.id]);
+                          }
+                          pathPreviewTimersRef.current[perm.id] = window.setTimeout(() => {
+                            void previewPermissionDiff(i, { ...perm, editablePath: nextPath });
+                          }, 350);
+                        }}
                         onAllow={() => void approvePermission(i, perm)}
                         onDeny={() => denyPermission(i, perm.id)}
                         onRunAfterFile={(filePath) => {
@@ -2555,7 +2755,7 @@ export function AIPane({
                         Retry
                       </button>
                     )}
-                    {!m.error && !m.proposal && code && asNewFile && (
+                    {!m.error && !m.proposal && !m.permissions?.length && code && asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
@@ -2565,7 +2765,7 @@ export function AIPane({
                         {proposing === i ? 'Checking…' : `Create ${named}`}
                       </button>
                     )}
-                    {!m.error && !m.proposal && code && !asNewFile && (
+                    {!m.error && !m.proposal && !m.permissions?.length && code && !asNewFile && (
                       <button
                         className="mini"
                         disabled={proposing === i}
@@ -2650,57 +2850,119 @@ export function AIPane({
             )}
           </div>
 
+          {journalOpen && onListJournalStacks && (
+            <div className="aipane__journal" data-testid="ai-journal-drawer">
+              <div className="aipane__journal-head">
+                <span>AI Change Journal</span>
+                <button className="mini" onClick={() => setJournalOpen(false)}>Close</button>
+              </div>
+              {(() => {
+                const stacks = onListJournalStacks();
+                if (!stacks.length) return <div className="empty" style={{ padding: 8 }}>No AI edits recorded in this chat.</div>;
+                return stacks.map((st) => (
+                  <div key={st.path} className="aipane__journal-row">
+                    <span className="aipane__journal-path" title={st.path}>
+                      {st.path} ({st.cursor}/{st.entries.length})
+                    </span>
+                    <div className="aipane__journal-actions">
+                      <button className="mini" disabled={st.cursor === 0} onClick={() => void onUndoChange(st.path)}>Undo</button>
+                      <button className="mini" disabled={st.cursor >= st.entries.length} onClick={() => void onRedoChange(st.path)}>Redo</button>
+                      <button className="mini" disabled={st.cursor === 0} onClick={() => void onRevertChange(st.path)}>Revert</button>
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          )}
+
           <div className="aipane__quick">
             <button
               className="mini"
-              disabled={busy}
+              disabled={busy || !activeTarget || !canCodeViaActive || (!activeTarget.text.trim() && !input.trim())}
               onClick={() => runCodeTask('generate', input)}
-              title="Replace the selection (or the whole file) with code generated from the instruction"
+              title={
+                !activeTarget
+                  ? 'Open a file first'
+                  : !canCodeViaActive
+                    ? 'Active Custom API does not have code tasks enabled (enable in Custom API or download local weights)'
+                    : 'Replace the selection (or the whole file) with code generated from the instruction'
+              }
             >
               <Codicon name="wand" size={14} />
               <span>Generate</span>
             </button>
             <button
               className="mini"
-              disabled={busy}
+              disabled={busy || !selectionTextNow.trim() || !canCodeViaActive}
               onClick={() => runCodeTask('refactor', input)}
-              title="Refactor the selection (or the whole file) — shown as a diff first"
+              title={
+                !selectionTextNow.trim()
+                  ? 'Select code in the editor to refactor'
+                  : !canCodeViaActive
+                    ? 'Active Custom API does not have code tasks enabled'
+                    : 'Refactor the selected code — shown as a diff first'
+              }
             >
               <Codicon name="lightbulb" size={14} />
               <span>Refactor</span>
             </button>
             <button
               className="mini"
-              disabled={busy}
+              disabled={busy || !input.trim() || !canCodeViaActive}
               onClick={() => runAgent(input)}
-              title="Change several files from one instruction — each file arrives as its own diff, compiler-checked"
+              title={
+                !input.trim()
+                  ? 'Type a multi-file instruction in the prompt box first'
+                  : !canCodeViaActive
+                    ? 'Active Custom API does not have code tasks enabled'
+                    : 'Change several files from one instruction — each file arrives as its own diff, compiler-checked'
+              }
             >
               <Codicon name="files" size={14} />
               <span>Multi-file</span>
             </button>
             <button
               className="mini"
-              disabled={busy}
+              disabled={busy || !input.trim()}
               data-testid="ai-mission-btn"
               onClick={() => runMission(input)}
-              title="Run 9-state Never-Give-Up Dual-Master Mission (Bonsai 9B planner/critic + Qwen2.5 7B coder + checkpoints)"
+              title={
+                !input.trim()
+                  ? 'Describe the engineering goal in the prompt box first'
+                  : 'Run Autonomous Dual-Master Mission with checkpoint rollback'
+              }
             >
               <Codicon name="rocket" size={14} />
               <span>Mission</span>
             </button>
-            <button className="mini" disabled={busy} onClick={() => runExplain(input)} title="Explain the selected code">
+            <button
+              className="mini"
+              disabled={busy || !hasFileOrSelection}
+              onClick={() => runExplain(input)}
+              title={!hasFileOrSelection ? 'Open a file or select code first' : 'Explain the selected code or active file'}
+            >
               <Codicon name="comment-discussion" size={14} />
               <span>Explain</span>
             </button>
             <button
               className="mini"
-              disabled={busy}
+              disabled={busy || problemCount === 0}
               onClick={fixProblems}
-              title="Fix problems — send this file's compiler diagnostics to the assistant"
+              title={problemCount === 0 ? 'No diagnostics in the active file — save (Ctrl+S) to check' : 'Fix problems — send this file\'s compiler diagnostics to the assistant'}
             >
               <Codicon name="tools" size={14} />
               <span>Fix{problemCount ? ` (${problemCount})` : ''}</span>
             </button>
+            {journalChanges.length > 0 && (
+              <button
+                className={`mini${journalOpen ? ' mini--primary' : ''}`}
+                onClick={() => setJournalOpen((v) => !v)}
+                data-testid="ai-journal-btn"
+                title="View, undo, redo, or revert AI changes in this conversation"
+              >
+                <span>Journal ({journalChanges.length})</span>
+              </button>
+            )}
             {busy && (
               <button className="mini" onClick={stopGeneration}>
                 <Codicon name="debug-stop" size={14} />
@@ -2784,28 +3046,43 @@ export function AIPane({
                 ))}
               </div>
             )}
+            {slashQuery !== null && slashCandidates.length > 0 && atQuery === null && (
+              <div className="aipane__at" data-testid="ai-slash-picker" role="listbox" aria-label="Slash commands">
+                {slashCandidates.map((item, i) => (
+                  <button
+                    key={item.cmd}
+                    role="option"
+                    aria-selected={i === slashIndex}
+                    className={`aipane__at-item${i === slashIndex ? ' is-active' : ''}`}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setInput(item.cmd === '/clear' ? '/clear' : `${item.cmd} `);
+                      setSlashIndex(0);
+                      taRef.current?.focus();
+                    }}
+                  >
+                    <strong>{item.cmd}</strong> — {item.desc}
+                  </button>
+                ))}
+              </div>
+            )}
             <div className="aipane__input">
               <textarea
                 ref={taRef}
                 value={input}
-                placeholder={busy ? 'Generating… (you can draft the next message)' : 'Ask about Spid3r, or describe a change…'}
-                title="Enter to send · Shift+Enter for a new line · drag the top edge to make this box bigger"
-                // Deliberately NOT disabled while a reply streams: drafting the
-                // next message during generation is normal in every chat UI,
-                // and the send button already guards on `busy`.
+                placeholder={busy ? 'Generating… (you can draft the next message)' : 'Ask about Spid3r, use @context or /fix…'}
+                title="Enter to send · Shift+Enter for a new line · @ to attach files/context · / for commands"
                 onChange={(e) => {
                   const value = e.target.value;
+                  const caret = e.target.selectionStart ?? value.length;
                   setInput(value);
-                  // A trailing `@word` is a file reference being typed. Only the
-                  // end of the box counts — an `@` mid-sentence is just an
-                  // at-sign, and opening a picker there fights the user.
-                  const hit = /(^|\s)@([\w./-]*)$/.exec(value);
-                  setAtQuery(hit ? hit[2] : null);
+                  const hit = atTokenAtCaret(value, caret);
+                  atSpanRef.current = hit ? { start: hit.start, end: hit.end } : null;
+                  setAtQuery(hit ? hit.query : null);
                   setAtIndex(0);
+                  setSlashIndex(0);
                 }}
                 onKeyDown={(e) => {
-                  // The picker owns the keyboard while it is open, or Enter
-                  // would send "@src/ma" instead of completing the filename.
                   if (atQuery !== null && atCandidates.length > 0) {
                     if (e.key === 'ArrowDown') {
                       e.preventDefault();
@@ -2828,11 +3105,28 @@ export function AIPane({
                       return;
                     }
                   }
+                  if (slashQuery !== null && slashCandidates.length > 0) {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i + 1) % slashCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i - 1 + slashCandidates.length) % slashCandidates.length);
+                      return;
+                    }
+                    if (e.key === 'Tab') {
+                      e.preventDefault();
+                      const chosen = slashCandidates[slashIndex] ?? slashCandidates[0];
+                      setInput(chosen.cmd === '/clear' ? '/clear' : `${chosen.cmd} `);
+                      return;
+                    }
+                  }
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     sendChat(input);
                   }
-                  // Esc leaves the composer in edit mode without sending.
                   if (e.key === 'Escape' && editingIndex !== null && !busy) {
                     setEditingIndex(null);
                     setInput('');
@@ -2859,14 +3153,40 @@ export function AIPane({
               <button
                 type="button"
                 className="iconbtn iconbtn--sm"
-                title="Add Context (@)"
+                title="Add Context (@file, @problems, @selection, @terminal)"
                 onClick={() => {
-                  setInput((v) => (v && !v.endsWith(' ') ? `${v} @` : `${v}@`));
+                  const ta = taRef.current;
+                  const caret = ta?.selectionStart ?? input.length;
+                  const before = input.slice(0, caret);
+                  const after = input.slice(caret);
+                  const pad = before && !/\s$/.test(before) ? ' @' : '@';
+                  const next = `${before}${pad}${after}`;
+                  const nextPos = before.length + pad.length;
+                  atSpanRef.current = { start: nextPos - 1, end: nextPos };
+                  setInput(next);
                   setAtQuery('');
-                  requestAnimationFrame(() => taRef.current?.focus());
+                  requestAnimationFrame(() => {
+                    if (!taRef.current) return;
+                    taRef.current.focus();
+                    taRef.current.setSelectionRange(nextPos, nextPos);
+                  });
                 }}
               >
                 <Codicon name="mention" size={14} />
+              </button>
+              <button
+                type="button"
+                className={`mini${fimEnabled ? ' mini--primary' : ''}`}
+                data-testid="ai-fim-toggle"
+                onClick={() => {
+                  const next = !fimEnabled;
+                  setFimEnabled(next);
+                  setInlineCompletionEnabled(state.ai.enabled && next, true);
+                  onToast(`Inline ghost-text completions ${next ? 'enabled' : 'disabled'}.`, 'info');
+                }}
+                title="Toggle inline ghost-text completions in the editor"
+              >
+                {fimEnabled ? 'FIM On' : 'FIM Off'}
               </button>
               {chatCandidates.length > 0 ? (
                 <select
@@ -2959,7 +3279,7 @@ function PermissionCard({
   // An edit with no located region has nothing safe to write. The bridge says
   // why in `proposeError`; until it answers, the card is "locating…" and Allow
   // stays disabled rather than falling back to a whole-file overwrite.
-  const cannotLocate = action.kind === 'edit_file' && !item.proposal;
+  const cannotLocate = (action.kind === 'edit_file' || (action.kind === 'write_file' && /\.(matrix|mt|json)$/i.test(effectivePath.trim()))) && !item.proposal;
   const locating = cannotLocate && !item.proposeError;
   const allowDisabled = item.status !== 'pending' || parseBlocked || cmdInvalid || cannotLocate;
 
@@ -3103,6 +3423,28 @@ function PermissionCard({
  * re-runs `parseChatSegments` + `tokenizeCode` on every token. Measured as the
  * main source of typing jank in a long thread.
  */
+function renderInlineRuns(runs: InlineRun[]) {
+  return runs.map((run, rIdx) => {
+    if (run.kind === 'code') {
+      return (
+        <code key={rIdx} className="aipane__inline-code">
+          {run.text}
+        </code>
+      );
+    }
+    if (run.kind === 'bold') return <strong key={rIdx}>{run.text}</strong>;
+    if (run.kind === 'italic') return <em key={rIdx}>{run.text}</em>;
+    if (run.kind === 'link') {
+      return (
+        <a key={rIdx} className="aipane__link" href={run.href} target="_blank" rel="noreferrer noopener">
+          {run.text}
+        </a>
+      );
+    }
+    return <span key={rIdx}>{run.text}</span>;
+  });
+}
+
 const FormattedReply = memo(function FormattedReply({
   content,
   streaming,
@@ -3125,27 +3467,73 @@ const FormattedReply = memo(function FormattedReply({
     <>
       {segments.map((seg, idx) => {
         if (seg.kind === 'text') {
-          const runs = parseInlineRuns(seg.text);
+          const blocks = parseMarkdownBlocks(seg.text);
           return (
             <div key={idx} className="aipane__prose">
-              {runs.map((run, rIdx) => {
-                if (run.kind === 'code') {
+              {blocks.map((blk, bIdx) => {
+                if (blk.kind === 'heading') {
                   return (
-                    <code key={rIdx} className="aipane__inline-code">
-                      {run.text}
-                    </code>
+                    <div key={bIdx} className={`aipane__md-h aipane__md-h${blk.level}`}>
+                      {renderInlineRuns(parseInlineRuns(blk.text))}
+                    </div>
                   );
                 }
-                if (run.kind === 'bold') {
-                  return <strong key={rIdx}>{run.text}</strong>;
+                if (blk.kind === 'ul') {
+                  return (
+                    <ul key={bIdx} className="aipane__md-list">
+                      {blk.items.map((item, k) => (
+                        <li key={k}>{renderInlineRuns(parseInlineRuns(item))}</li>
+                      ))}
+                    </ul>
+                  );
                 }
-                return <span key={rIdx}>{run.text}</span>;
+                if (blk.kind === 'ol') {
+                  return (
+                    <ol key={bIdx} className="aipane__md-list">
+                      {blk.items.map((item, k) => (
+                        <li key={k}>{renderInlineRuns(parseInlineRuns(item))}</li>
+                      ))}
+                    </ol>
+                  );
+                }
+                if (blk.kind === 'blockquote') {
+                  return (
+                    <blockquote key={bIdx} className="aipane__md-quote">
+                      {blk.lines.map((line, k) => (
+                        <div key={k}>{renderInlineRuns(parseInlineRuns(line))}</div>
+                      ))}
+                    </blockquote>
+                  );
+                }
+                if (blk.kind === 'table') {
+                  return (
+                    <table key={bIdx} className="aipane__md-table">
+                      <thead>
+                        <tr>
+                          {blk.headers.map((h, k) => (
+                            <th key={k}>{renderInlineRuns(parseInlineRuns(h))}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {blk.rows.map((row, rk) => (
+                          <tr key={rk}>
+                            {row.map((cell, ck) => (
+                              <td key={ck}>{renderInlineRuns(parseInlineRuns(cell))}</td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  );
+                }
+                return <p key={bIdx} className="aipane__md-p">{renderInlineRuns(parseInlineRuns(blk.text))}</p>;
               })}
             </div>
           );
         }
 
-        const tokens = tokenizeCode(seg.code);
+        const tokens = tokenizeCode(seg.code, seg.lang);
         return (
           <div key={idx} className="aipane__codeblock" data-lang={seg.lang || 'code'}>
             <div className="aipane__codeblock-head">

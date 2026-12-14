@@ -95,7 +95,7 @@ export function hardwareInfo() {
      * unverified promise plan §8 forbids.
      */
     backend: 'cpu',
-    gpu: 'none usable — bundled llama.cpp build is CPU-only (plan §8 R4)',
+    gpu: 'CPU-only (bundled llama.cpp build)',
   };
 }
 

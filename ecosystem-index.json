@@ -12,6 +12,11 @@
         "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-windows-x64.zip",
         "sha256": ""
       },
+      "win32-arm64": {
+        "version": "1.7.1",
+        "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-windows-arm64.zip",
+        "sha256": ""
+      },
       "darwin-arm64": {
         "version": "1.7.1",
         "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-macos-arm64.tar.gz",
@@ -25,6 +30,11 @@
       "linux-x64": {
         "version": "1.7.1",
         "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-linux-x64.tar.gz",
+        "sha256": ""
+      },
+      "linux-arm64": {
+        "version": "1.7.1",
+        "archiveUrl": "https://github.com/needyamin/spid3r/releases/latest/download/spid3r-linux-arm64.tar.gz",
         "sha256": ""
       }
     }

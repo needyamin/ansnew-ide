@@ -24,11 +24,23 @@ export interface ExecResult {
   argv: string[];
 }
 
+async function parseJsonResponse<T extends { ok?: boolean; error?: string }>(res: Response, fallbackMsg: string): Promise<T> {
+  const text = await res.text();
+  let json: T;
+  try {
+    json = JSON.parse(text) as T;
+  } catch {
+    throw new Error(`${fallbackMsg} (HTTP ${res.status} ${res.statusText || 'error'})`);
+  }
+  if (!res.ok || json.ok === false) {
+    throw new Error(json.error || `${fallbackMsg} (HTTP ${res.status})`);
+  }
+  return json;
+}
+
 async function get<T>(url: string): Promise<T> {
   const res = await fetch(url);
-  const json = await res.json();
-  if (!json.ok) throw new Error(json.error || `request failed: ${url}`);
-  return json as T;
+  return parseJsonResponse<T & { ok?: boolean; error?: string }>(res, `request failed: ${url}`);
 }
 
 async function post<T>(url: string, body: unknown): Promise<T> {
@@ -37,9 +49,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  const json = await res.json();
-  if (!json.ok) throw new Error(json.error || `request failed: ${url}`);
-  return json as T;
+  return parseJsonResponse<T & { ok?: boolean; error?: string }>(res, `request failed: ${url}`);
 }
 
 export type EcosystemMode = 'mobile' | 'native' | 'web' | 'combined' | 'blank' | 'workspace';
@@ -103,7 +113,7 @@ export interface SdkManagerState {
 export interface SdkInstallResponse {
   ok: boolean;
   id: 'appstudio' | 'spid3r_web';
-  installed?: { version: string; path: string; sha256: string };
+  installed?: { version: string; path: string; sha256: string; sha256Verified?: boolean };
   state: SdkManagerState;
 }
 
@@ -229,6 +239,7 @@ export interface SearchMatch {
 
 export interface EcosystemActionResponse {
   ok: boolean;
+  commandOk?: boolean;
   code: number;
   stdout: string;
   stderr: string;
@@ -250,8 +261,15 @@ export interface EcosystemServerResponse {
 export const api = {
   info: () => get<InfoResponse>('/api/info'),
 
-  listDir: (path: string) =>
-    get<{ ok: boolean; path: string; items: FsEntry[] }>(`/api/fs/list?path=${encodeURIComponent(path)}`),
+  listDir: (path: string, showHidden = false) =>
+    get<{ ok: boolean; path: string; items: FsEntry[] }>(
+      `/api/fs/list?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=1' : ''}`
+    ),
+
+  listFiles: (showHidden = false) =>
+    get<{ ok: boolean; files: Array<{ path: string; name: string }>; truncated?: boolean }>(
+      `/api/fs/files${showHidden ? '?showHidden=1' : ''}`
+    ),
 
   readFile: (path: string) =>
     get<{ ok: boolean; path: string; content: string }>(`/api/fs/read?path=${encodeURIComponent(path)}`),
@@ -264,14 +282,47 @@ export const api = {
 
   remove: (path: string) => post<{ ok: boolean }>('/api/fs/delete', { path }),
 
-  search: (q: string) =>
-    get<{ ok: boolean; query: string; matches: SearchMatch[] }>(`/api/fs/search?q=${encodeURIComponent(q)}`),
+  search: (
+    q: string,
+    opts?: { caseSensitive?: boolean; wholeWord?: boolean; regex?: boolean; include?: string; exclude?: string }
+  ) => {
+    const params = new URLSearchParams({ q });
+    if (opts?.caseSensitive) params.set('case', '1');
+    if (opts?.wholeWord) params.set('word', '1');
+    if (opts?.regex) params.set('regex', '1');
+    if (opts?.include) params.set('include', opts.include);
+    if (opts?.exclude) params.set('exclude', opts.exclude);
+    return get<{ ok: boolean; query: string; matches: SearchMatch[]; truncated?: boolean }>(
+      `/api/fs/search?${params.toString()}`
+    );
+  },
+
+  replace: (body: {
+    query: string;
+    replacement: string;
+    caseSensitive?: boolean;
+    wholeWord?: boolean;
+    regex?: boolean;
+    include?: string;
+    exclude?: string;
+    paths?: string[];
+  }) =>
+    post<{ ok: boolean; filesChanged: number; replacements: number; updatedPaths: string[] }>(
+      '/api/fs/replace',
+      body
+    ),
 
   revealPath: (path: string) =>
     post<{ ok: boolean; path: string; abs: string }>('/api/fs/reveal', { path }),
 
-  exec: (body: { action: string; file?: string; engine?: string; jit?: string; extra?: string[] }) =>
-    post<ExecResult>('/api/exec', body),
+  exec: (body: {
+    action: string;
+    file?: string;
+    engine?: string;
+    jit?: string;
+    extra?: string[];
+    env?: Record<string, string>;
+  }) => post<ExecResult>('/api/exec', body),
 
   ecosystemStatus: () => get<EcosystemStatusResponse>('/api/ecosystem/status'),
 
@@ -279,6 +330,30 @@ export const api = {
     post<EcosystemSwitchResponse>('/api/ecosystem/create', body),
 
   ecosystemSelect: (body: { slug: string }) => post<EcosystemSwitchResponse>('/api/ecosystem/select', body),
+
+  ecosystemDelete: (slug: string) =>
+    post<{
+      ok: boolean;
+      deletedSlug: string;
+      switchedToDefault: boolean;
+      projects?: EcosystemProjectMeta[];
+      workspace?: string;
+      project?: EcosystemProjectMeta;
+      openFiles?: string[];
+      activeFile?: string | null;
+    }>('/api/ecosystem/delete', { slug }),
+
+  ecosystemRename: (body: { slug: string; newName: string }) =>
+    post<{
+      ok: boolean;
+      renamedActive: boolean;
+      workspace: string;
+      project: EcosystemProjectMeta;
+      projects: EcosystemProjectMeta[];
+    }>('/api/ecosystem/rename', body),
+
+  ecosystemOpenFolder: (folderPath: string) =>
+    post<EcosystemSwitchResponse>('/api/ecosystem/open-folder', { folderPath }),
 
   ecosystemAction: (body: {
     action: string;
@@ -290,6 +365,11 @@ export const api = {
 
   ecosystemServer: (body: { target: 'web' | 'mobile-preview'; action: 'start' | 'stop'; port?: number }) =>
     post<EcosystemServerResponse>('/api/ecosystem/server', body),
+
+  ecosystemServerLogs: (target: 'web' | 'mobile-preview') =>
+    get<{ ok: boolean; target: 'web' | 'mobile-preview'; running: boolean; logs: string }>(
+      `/api/ecosystem/server/logs?target=${encodeURIComponent(target)}`
+    ),
 
   ecosystemSdkStatus: () => get<SdkManagerState>('/api/ecosystem/sdk/status'),
 
@@ -307,18 +387,18 @@ export const api = {
   ecosystemSdkUpgradeProject: () =>
     post<SdkUpgradeProjectResponse>('/api/ecosystem/sdk/upgrade-project', {}),
 
+  ecosystemSdkRestoreBackup: () =>
+    post<{ ok: boolean; restored: string[] }>('/api/ecosystem/sdk/restore-backup', {}),
+
   ecosystemSdkUpload: async (body: { id: 'appstudio' | 'spid3r_web'; file: File; version?: string }) => {
     const qs = new URLSearchParams({ id: body.id, filename: body.file.name });
     if (body.version?.trim()) qs.set('version', body.version.trim());
-    const buf = await body.file.arrayBuffer();
     const res = await fetch(`/api/ecosystem/sdk/upload?${qs.toString()}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
-      body: buf,
+      body: body.file,
     });
-    const json = await res.json();
-    if (!json.ok) throw new Error(json.error || 'SDK upload failed');
-    return json as SdkInstallResponse;
+    return parseJsonResponse<SdkInstallResponse>(res, 'SDK upload failed');
   },
 
   ecosystemSdkLink: (body: { id: 'appstudio' | 'spid3r_web'; target: string; version?: string }) =>
@@ -361,23 +441,27 @@ export const api = {
   toolchainUpload: async (body: { file: File; version?: string }) => {
     const qs = new URLSearchParams({ filename: body.file.name });
     if (body.version?.trim()) qs.set('version', body.version.trim());
-    const buf = await body.file.arrayBuffer();
     const res = await fetch(`/api/toolchain/upload?${qs.toString()}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
-      body: buf,
+      body: body.file,
     });
-    const json = await res.json();
-    if (!json.ok) throw new Error(json.error || 'Toolchain upload failed');
-    return json as ToolchainActionResponse;
+    return parseJsonResponse<ToolchainActionResponse>(res, 'Toolchain upload failed');
   },
 
   toolchainLink: (targetPath: string) => post<ToolchainActionResponse>('/api/toolchain/link', { targetPath }),
+
+  toolchainSwitch: (version: string) => post<ToolchainActionResponse>('/api/toolchain/switch', { version }),
 
   toolchainDelete: (version?: string) => post<ToolchainActionResponse>('/api/toolchain/delete', { version }),
 
   deleteAiProvider: (providerId: string) =>
     post<{ ok: boolean; providers?: Array<Record<string, unknown>> }>('/api/ai/providers/delete', { providerId }),
+
+  aiSettings: () => get<{ ok: boolean; settings: Record<string, unknown> }>('/api/ai/settings'),
+
+  saveAiSettings: (patch: Record<string, unknown>) =>
+    post<{ ok: boolean; settings: Record<string, unknown> }>('/api/ai/settings', patch),
 
   aiPatch: async (body: { baseline: string; proposed: string; hintStart?: number; hintEnd?: number; mode?: string }) => {
     const res = await fetch('/api/ai/patch', {
@@ -385,18 +469,74 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    return (await res.json()) as {
-      ok: boolean;
-      text?: string;
-      start?: number;
-      end?: number;
-      original?: string;
-      replacement?: string;
-      strategy?: string;
-      error?: string;
-    };
+    const text = await res.text();
+    try {
+      return JSON.parse(text) as {
+        ok: boolean;
+        text?: string;
+        start?: number;
+        end?: number;
+        original?: string;
+        replacement?: string;
+        strategy?: string;
+        error?: string;
+      };
+    } catch {
+      throw new Error(`Patch failed (HTTP ${res.status} ${res.statusText || 'error'})`);
+    }
   },
+
+  gitStatus: () => get<GitStatusResponse>('/api/git/status'),
+
+  gitDiff: (path: string, staged = false) =>
+    get<GitDiffResponse>(`/api/git/diff?path=${encodeURIComponent(path)}&staged=${staged ? '1' : '0'}`),
+
+  gitStage: (paths?: string | string[], all = false) =>
+    post<GitStatusResponse>('/api/git/stage', { paths, all }),
+
+  gitUnstage: (paths?: string | string[], all = false) =>
+    post<GitStatusResponse>('/api/git/unstage', { paths, all }),
+
+  gitDiscard: (path: string) =>
+    post<GitStatusResponse>('/api/git/discard', { path }),
+
+  gitCommit: (message: string) =>
+    post<GitStatusResponse>('/api/git/commit', { message }),
+
+  gitInit: () =>
+    post<GitStatusResponse>('/api/git/init', {}),
 };
+
+export interface GitFileEntry {
+  path: string;
+  code: string;
+  x: string;
+  y: string;
+}
+
+export interface GitStatusResponse {
+  ok: boolean;
+  isRepo: boolean;
+  gitAvailable: boolean;
+  branch: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  staged: GitFileEntry[];
+  unstaged: GitFileEntry[];
+  untracked: GitFileEntry[];
+  totalChanges: number;
+  output?: string;
+}
+
+export interface GitDiffResponse {
+  ok: boolean;
+  path: string;
+  staged: boolean;
+  original: string;
+  modified: string;
+  diff: string;
+}
 
 /** WebSocket URL for a bridge endpoint, matching the page's host. */
 export function wsUrl(path: string): string {
@@ -414,7 +554,14 @@ export interface StreamHandlers {
 
 /** Streaming execution with cancellation, for long-running programs. */
 export function streamExec(
-  request: { action: string; file: string; engine?: string; jit?: string; extra?: string[] },
+  request: {
+    action: string;
+    file: string;
+    engine?: string;
+    jit?: string;
+    extra?: string[];
+    env?: Record<string, string>;
+  },
   handlers: StreamHandlers
 ): { kill: () => void; close: () => void } {
   const ws = new WebSocket(wsUrl('/exec'));

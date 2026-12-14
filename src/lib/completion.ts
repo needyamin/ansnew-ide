@@ -18,8 +18,22 @@ import type { AiClient } from './ai';
 import { uriToPath } from './uri';
 
 const DEBOUNCE_MS = 300;
+const FIM_PREF_KEY = 'spid3r.ai.fimEnabled';
 let registered = false;
 let enabled = true;
+
+try {
+  if (typeof localStorage !== 'undefined') {
+    const saved = localStorage.getItem(FIM_PREF_KEY);
+    if (saved === '0' || saved === 'false') enabled = false;
+  }
+} catch {
+  /* storage unavailable */
+}
+
+export function isInlineCompletionEnabled(): boolean {
+  return enabled;
+}
 
 // ---------------------------------------------------------- §10 telemetry
 //
@@ -69,8 +83,15 @@ export function getAiAcceptanceTelemetry(): Telemetry {
   return { ...telemetry };
 }
 
-export function setInlineCompletionEnabled(value: boolean): void {
+export function setInlineCompletionEnabled(value: boolean, persist = false): void {
   enabled = value;
+  if (persist) {
+    try {
+      localStorage.setItem(FIM_PREF_KEY, value ? '1' : '0');
+    } catch {
+      /* storage unavailable */
+    }
+  }
 }
 
 export function registerSpid3rInlineCompletion(
@@ -95,19 +116,38 @@ export function registerSpid3rInlineCompletion(
       const offset = model.getOffsetAt(position);
       const path = uriToPath(model.uri.toString());
 
-      // Debounce: wait for the pause, then bail if a newer keystroke
-      // superseded this call or Monaco cancelled it.
+      // Debounce: wait for the pause, then bail immediately if Monaco cancels.
       const myCall = ++sequence;
-      await new Promise((r) => setTimeout(r, DEBOUNCE_MS));
-      if (myCall !== sequence || token.isCancellationRequested) return { items: [] };
-
-      let result;
+      const ac = new AbortController();
+      const disp = token.onCancellationRequested(() => ac.abort());
       try {
-        result = await client.completeAsync({ text, cursorOffset: offset, fileKey: path, maxTokens: 96 });
-      } catch {
-        return { items: [] };
-      }
-      if (token.isCancellationRequested || myCall !== sequence) return { items: [] };
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, DEBOUNCE_MS);
+          ac.signal.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+        if (myCall !== sequence || token.isCancellationRequested || ac.signal.aborted) {
+          return { items: [] };
+        }
+
+        let result;
+        try {
+          result = await client.completeAsync(
+            { text, cursorOffset: offset, fileKey: path, maxTokens: 96 },
+            ac.signal
+          );
+        } catch {
+          return { items: [] };
+        }
+        if (token.isCancellationRequested || ac.signal.aborted || myCall !== sequence) {
+          return { items: [] };
+        }
 
       // Not parse-valid (server-side check) or nothing useful generated.
       if (!result.valid || !result.text || result.text.trim().length === 0) return { items: [] };
@@ -129,6 +169,9 @@ export function registerSpid3rInlineCompletion(
         ],
         enableForwardStability: true,
       };
+      } finally {
+        disp.dispose();
+      }
     },
 
     handleItemDidShow() {

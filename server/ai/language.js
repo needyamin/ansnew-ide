@@ -48,114 +48,68 @@ import { declSpans } from './patch.js';
  *     `main` is wrong even though the grammar shows both keywords.
  */
 export const LANGUAGE_CONTRACT = [
-  'Spid3r language facts — every line verified against the real compiler. Follow them exactly.',
+  'Spid3r language facts — verified against the compiler:',
 
   'SHAPE',
-  '- Files end in .matrix or .mt. A runnable program is `fn main() { … return 0; }`; a bare top-level statement is not a program.',
-  '- Blocks use braces, statements end with `;`. `//` line comment, `/* */` block comment.',
-  '- Parameters and `let` bindings may omit the type: `fn add(a, b)` and `let x = 1;` are valid.',
-  // Verified against v1.7.1: `let x: int = 1;` compiles, but `let x = 1: int;`
-  // is E1027 "expected ; after let, found Colon". A model that has seen too much
-  // TypeScript and Rust puts the annotation after the value, so the *position*
-  // has to be stated, not just the fact that a type is allowed.
-  '- When you DO give a `let` a type, the colon goes BEFORE the `=`: `let x: int = 1;`. Never write `let x = 1: int;` — a colon after the value is E1027 "expected ; after let, found Colon". There is no type ascription on an expression; to convert a value use a cast instead: `let x = 1 as int;`.',
-  '- A destructuring `let` takes no annotation at all: `let (a, b) = (1, 2);`. `let (a, b): (int, int) = (1, 2);` is E1027.',
-  // The two mistakes the live model made most often, both measured: it wrote
-  // Rust (`i32`, `str`) and it wrote Rust's implicit return. Both are hard
-  // errors here (E1304 and E1027), and neither was in the primer.
-  '- A function that returns a value must write `return expr;`. There is NO implicit last-expression return — a bare trailing expression is E1027, `expected ; after expression`.',
-  '- Type names are exactly `int`, `float`, `bool`, `string`, `any`, `null` (plus `list<…>`, `map<…>`, `T?`). `i32`, `i64`, `u32`, `f64`, `str`, `void` are NOT types here — E1304 "unknown type".',
+  '- Files: .matrix / .mt. Runnable entry: `fn main() { … return 0; }` (bare top-level statements are invalid).',
+  '- Braces `{}` wrap blocks; statements end with `;`. Comments: `// line`, `/* block */`.',
+  '- Type annotations on params/`let` are optional: `fn add(a, b)` and `let x = 1;`.',
+  '- Typed `let`: put `: Type` BEFORE `=`: `let x: int = 1;` (`let x = 1: int;` is E1027). Cast via `x as int`. Destructuring takes no annotation: `let (a, b) = (1, 2);`.',
+  '- Explicit `return expr;` is required — no implicit trailing-expression return (E1027).',
+  '- Types: `int`, `float`, `bool`, `string`, `any`, `null`, `list<T>`, `map<K, V>`, `T?`, unions `int | string`. Avoid `i32`, `i64`, `u32`, `f64`, `str`, `void` (E1304).',
 
   'MODULES',
-  '- `import { add, Box } from "lib";` imports named symbols; `import "lib" as lib;` binds a namespace used as `lib.add(…)`.',
-  '- The specifier may be `"lib"`, `"lib.matrix"` or `"./lib.matrix"` — all resolve to the same file.',
-  '- A symbol can only be imported if its declaration is `public`. A plain `fn helper` is private and importing it fails with E1300.',
-  '- Do not invent module names; if the file you need is not in the context, say so instead of guessing.',
-  // Measured: asked for a GUI, one model wrote `import { gui_set_html } from "gui"`
-  // — a plausible-looking line that fails E1300 "module not found". Builtins are
-  // globals; there is no module that provides them, and no import is ever needed
-  // for `println`, `len`, `gui_*` or anything in STDLIB.
-  '- Builtins are GLOBAL — call them directly and NEVER import them. `import { gui_set_html } from "gui"` is E1300 "module \'gui\' not found"; `println`, `len`, `gui_set_html`, `gui_title` and every STDLIB name are always in scope.',
+  '- `import { add, Box } from "lib";` or `import "lib" as lib;` (`"lib"`, `"lib.matrix"`, `"./lib.matrix"` all resolve).',
+  '- Exported symbols need `public`; a non-public `fn helper` is private (E1300).',
+  '- Builtins (`println`, `len`, `gui_*`, STDLIB) are global — do NOT import them.',
 
   'FUNCTIONS AND TYPES',
-  '- `fn name(a, b) -> int { … }`. Return annotations are optional. Methods take `self` first: `public fn show(self) -> string`.',
-  '- Constructors are `fn new(...)`; instantiate with `new Name(args)`.',
-  '- Types: `int`, `float`, `bool`, `string`, `null`, `any`, `list<T>`, `map<K, V>`, `T?` (nullable), and unions `int | string`.',
-  '- Do NOT annotate a parameter or return with a function type — `fn(int) -> int` is a parse error in this compiler.',
+  '- `fn name(a, b) -> int { … }`. Methods take `self` first: `public fn show(self) -> string`. Constructors: `fn new(...)`; invoke `new Name(args)`.',
+  '- Do NOT use function types (`fn(int) -> int`) in annotations (parse error).',
 
   'CONTROL FLOW',
-  '- `if cond { … } elif cond { … } else { … }`; `while cond { … }`; `break;` `continue;`.',
-  '- `for x in xs { … }`; maps: `for (k, v) in m { … }`; C-style: `for let i = 0; i < 3; i += 1 { … }`.',
-  '- `match(x) { 1 => "one", 2 => "two", _ => "other" }` — the parentheses around the subject are required.',
-  '- `try { … } catch (e) { … } finally { … }`; `throw value;`. `catch e` without parentheses is also accepted.',
+  '- `if cond { … } elif cond { … } else { … }`, `while cond { … }`, `break;`, `continue;`.',
+  '- `for x in xs { … }`, `for (k, v) in m { … }`, `for let i = 0; i < 3; i += 1 { … }`.',
+  '- `match(x) { 1 => "one", _ => "other" }` (parentheses around subject required). `try { … } catch (e) { … } finally { … }`; `throw value;`.',
 
   'VALUES AND OPERATORS',
-  '- `option`: `some(v)` / `none`; `result`: `ok(v)` / `err(e)`. Methods: `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(d)`.',
-  '- `??` coalesces NULL only: `none ?? x` is still `none` — use `.unwrap_or(x)` for options.',
-  '- `?.` is a null-safe field read. `x as int` / `as float` / `as string` / `as bool` cast.',
-  // Corrected against v1.7.1: a double-quoted string MAY span lines. The old
-  // wording ("open and close on the SAME line") was false and actively harmful
-  // — it pushed the model away from the natural way to write an HTML document,
-  // and `gui_set_html` needs exactly that. Verified: a multi-line "…" compiles
-  // and `spid3r gui --dry-run` emits it into #spid3r-root unchanged.
-  '- Strings use double quotes and MAY span lines — a multi-line `"…"` is legal and is the easiest way to write HTML. Single quotes (`\'Hello\'`) are a lexer error, and so is a quote still open at end of file. Interpolation: `"hi {name}"`, `"n={self.count}"`, `"v={c.bump()}"` — no spaces inside the braces.',
-  '- Literals: `[1, 2, 3]` is a list; `(1, 2)` is a tuple; `let (a, b) = (1, 2);` destructures.',
-  '- Truthiness: `false`, `null`, `0`, `0.0`, `""` and `none` are falsy. Empty lists/maps are TRUTHY.',
-  '- Integer division or modulo by zero THROWS at runtime — guard it.',
+  '- Option/Result: `some(v)`/`none`, `ok(v)`/`err(e)`, `.is_ok()`, `.is_err()`, `.unwrap()`, `.unwrap_or(d)`.',
+  '- `??` coalesces `null` only (`none ?? x` stays `none`). `?.` is null-safe field read. Casts: `as int`/`float`/`string`/`bool`.',
+  '- Double-quoted strings `"…"` may span lines (multi-line HTML ok); single quotes `\'x\'` are lexer errors. Interpolation: `"hi {name}"`, `"n={self.n}"`.',
+  '- Lists `[1, 2]`, tuples `(1, 2)`. Falsy: `false`, `null`, `0`, `0.0`, `""`, `none`; empty lists/maps are truthy. `/0` or `%0` throws.',
 
   'CLASSES AND ENUMS',
-  '- `class Name extends Base implements Iface { public let field; fn new(v) { self.field = v; } public fn m(self) { … } }`.',
-  '- A class member with no `public` is PRIVATE — including an override of a public parent method. Mark every member you call from outside.',
-  '- `super(args)` runs the parent constructor; `super.name(args)` calls the parent method.',
-  '- `interface Name { fn area(self) -> float; }` declares methods only.',
-  '- `enum Color { Red, Green, Blue }`; use `Color.Red` or construct payload variants `Shape.Circle(2.0)`.',
-  '- Do NOT use decorators: `@anything` is an unknown name (E1301).',
+  '- `class Name extends Base implements Iface { public let f; fn new(v) { self.f = v; } public fn m(self) { … } }`. Members are private unless `public` (even overrides).',
+  '- `super(args)` / `super.m(args)`. `interface I { fn a(self) -> float; }`. `enum Color { Red, Green }` (`Color.Red` or `Shape.Circle(2.0)`). No `@decorators` (E1301).',
 
   'CONCURRENCY',
-  '- `spawn f;` starts a task; `await t;` joins it — but `await` is only legal inside an `async fn`, never in plain `main`.',
-  '- `channel()` / `channel(n)`; `ch.send(v);` `ch.recv();` `ch.close();`.',
+  '- `spawn f;` + `await t;` (`await` only inside `async fn`, not plain `main`). `channel()` / `channel(n)`, `.send(v)`, `.recv()`, `.close()`.',
 
-  // Verified against v1.7.1 (`spid3r check` on each call, and `spid3r gui
-  // --dry-run` to confirm the page target). This section exists because a model
-  // asked for "a GUI" reached for Python and Tkinter: it had been told what
-  // Spid3r's syntax is, never that Spid3r has a window of its own.
-  'GUI — a Spid3r program CAN open a window. NEVER answer a GUI request with Python, Tkinter, Electron, or HTML alone.',
-  '- `gui_set_html("<h1>hi</h1>");` fills the window. It is a webview whose root div is `#spid3r-root`, so build the markup as a string and pass it. `gui_title("…");` sets the title, `gui_size(900, 600);` the size.',
-  '- `gui_on("name", handler);` receives a message from the page; `gui_emit("name", value);` sends one to it; `gui_eval("js");` runs JavaScript. Also `gui_close`, `gui_message_dialog`, `gui_open_url`.',
-  '- Run a GUI program with `spid3r gui app.matrix` — not `run`.',
+  'GUI — native window built in (do NOT suggest Python/Tkinter/Electron/bare HTML):',
+  '- `gui_set_html("<h1>hi</h1>");` (`#spid3r-root`), `gui_title("…");`, `gui_size(900, 600);`, `gui_on("ev", fn);`, `gui_emit("ev", val);`, `gui_eval("js");`, `gui_close()`, `gui_message_dialog`, `gui_open_url`. Run with `spid3r gui app.matrix`.',
 
-  'CANONICAL EXAMPLE (compiles and runs on this compiler)',
+  'CANONICAL EXAMPLE',
   '```matrix',
   '// lib.matrix',
-  'public fn greet(name) -> string {',
-  '    return "hi " + name;',
-  '}',
+  'public fn greet(name) -> string { return "hi " + name; }',
   '// main.matrix',
   'import { greet } from "lib";',
-  '',
   'class Counter {',
   '    private let n;',
   '    fn new(start) { self.n = start; }',
-  '    public fn bump(self) -> int {',
-  '        self.n = self.n + 1;',
-  '        return self.n;',
-  '    }',
+  '    public fn bump(self) -> int { self.n = self.n + 1; return self.n; }',
   '}',
-  '',
   'fn main() {',
   '    let c = new Counter(0);',
   '    println(greet("world"));',
   '    println("count={c.bump()}");',
-  '    let xs = list(1, 2, 3);',
-  '    for x in xs { println(x); }',
+  '    for x in list(1, 2, 3) { println(x); }',
   '    return 0;',
   '}',
   '```',
 
-  'STDLIB (global functions that exist — do not invent others)',
-  '`print`, `println`, `eprint`, `len`, `int`, `float`, `string`, `bool`, `abs`, `sqrt`, `pow`, `min`, `max`, `read_file`, `write_file`, `file_exists`, `json_parse`, `json_write`, `sleep_ms`, `now`, `env`, `args`, `random_int`.',
-  'Collection verbs shared everywhere: `len`, `is_empty`, `clear`, `push`, `pop`, `peek`, `get`, `remove`, `contains`.',
-  'If you need a function that is not in this list and not declared in the context, do not call it.',
+  'STDLIB (globals only — do not invent others)',
+  '`print`, `println`, `eprint`, `len`, `int`, `float`, `string`, `bool`, `abs`, `sqrt`, `pow`, `min`, `max`, `read_file`, `write_file`, `file_exists`, `json_parse`, `json_write`, `sleep_ms`, `now`, `env`, `args`, `random_int`. Verbs: `len`, `is_empty`, `clear`, `push`, `pop`, `peek`, `get`, `remove`, `contains`.',
 ];
 
 /** The contract as one string, for a system message. */

@@ -98,6 +98,35 @@ const ok = (name) => {
   const conflicted = withUserEdit.replace('return x * 2 + 10;', 'return x * 3 + 10;');
   const conflictRes = surgicalRevert(conflicted, before, after);
   assert.equal(conflictRes.ok, false);
+  // Pure-deletion AI hunk surrounded by unrelated user edits elsewhere
+  const delBefore = [
+    'fn top() -> int {',
+    '    return 1;',
+    '}',
+    '',
+    'fn deadCode() -> int {',
+    '    return 7;',
+    '}',
+    '',
+    'fn main() {',
+    '    println(top());',
+    '}',
+  ].join('\n');
+  const delAfter = [
+    'fn top() -> int {',
+    '    return 1;',
+    '}',
+    '',
+    'fn main() {',
+    '    println(top());',
+    '}',
+  ].join('\n');
+  const delEdited = delAfter.replace('return 1;', 'return 88;');
+  const delRevert = surgicalRevert(delEdited, delBefore, delAfter);
+  assert.equal(delRevert.ok, true);
+  assert.ok(delRevert.text.includes('fn deadCode()'), 'Deleted function must be restored');
+  assert.ok(delRevert.text.includes('return 88;'), 'User edit outside deleted hunk must survive');
+
   ok('surgicalRevert preserves unrelated user edits & refuses inside-hunk conflicts');
 }
 

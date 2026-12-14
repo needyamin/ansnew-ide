@@ -6,15 +6,30 @@
  */
 import * as monaco from 'monaco-editor';
 import EditorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
+import JsonWorker from 'monaco-editor/esm/vs/language/json/json.worker?worker';
+import CssWorker from 'monaco-editor/esm/vs/language/css/css.worker?worker';
+import HtmlWorker from 'monaco-editor/esm/vs/language/html/html.worker?worker';
+import TsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 import grammarJson from '../grammar/spid3r.tmLanguage.json';
 import languageConfig from '../grammar/language-configuration.json';
 import snippets from '../grammar/snippets.json';
 import { registerTextMateLanguage, fallbackMonarch } from './textmate';
 
 (self as any).MonacoEnvironment = {
-  getWorker() {
+  getWorker(_workerId: string, label: string) {
+    if (label === 'json') return new JsonWorker();
+    if (label === 'css' || label === 'scss' || label === 'less') return new CssWorker();
+    if (label === 'html' || label === 'handlebars' || label === 'razor') return new HtmlWorker();
+    if (label === 'typescript' || label === 'javascript') return new TsWorker();
     return new EditorWorker();
   },
+};
+
+const INDENT_ACTION_MAP: Record<string, monaco.languages.IndentAction> = {
+  none: monaco.languages.IndentAction.None,
+  indent: monaco.languages.IndentAction.Indent,
+  indentOutdent: monaco.languages.IndentAction.IndentOutdent,
+  outdent: monaco.languages.IndentAction.Outdent,
 };
 
 export const SPID3R_LANGUAGE = 'spid3r';
@@ -162,21 +177,39 @@ export async function setupMonaco(): Promise<void> {
     onEnterRules: (languageConfig.onEnterRules as any[]).map((rule: any) => ({
       beforeText: new RegExp(rule.beforeText),
       afterText: rule.afterText ? new RegExp(rule.afterText) : undefined,
-      action: rule.action,
+      action: {
+        indentAction: INDENT_ACTION_MAP[rule.action?.indent] ?? monaco.languages.IndentAction.None,
+        appendText: rule.action?.appendText,
+        removeText: rule.action?.removeText,
+      },
     })),
+    folding: (languageConfig as any).folding?.markers
+      ? {
+          markers: {
+            start: new RegExp((languageConfig as any).folding.markers.start),
+            end: new RegExp((languageConfig as any).folding.markers.end),
+          },
+        }
+      : undefined,
   });
 
   // Snippets are offered alongside LSP completions. Monaco merges providers, so
   // these appear even when the language server is down.
-  const snippetItems = Object.entries((snippets as any).snippets || {}).map(([label, s]: [string, any]) => ({
-    label,
-    kind: monaco.languages.CompletionItemKind.Snippet,
-    insertText: s.body,
-    insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
-    documentation: s.description,
-    detail: 'snippet',
-    range: undefined as any,
-  }));
+  const rawSnippets = (snippets as any).snippets || snippets || {};
+  const snippetItems = Object.entries(rawSnippets as Record<string, any>).flatMap(([name, s]) => {
+    const prefixes = Array.isArray(s.prefix) ? s.prefix : [s.prefix || name];
+    const insertText = Array.isArray(s.body) ? s.body.join('\n') : String(s.body ?? '');
+    if (!insertText) return [];
+    return prefixes.map((prefix: string) => ({
+      label: prefix,
+      kind: monaco.languages.CompletionItemKind.Snippet,
+      insertText,
+      insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet,
+      documentation: s.description ? `${s.description}\n\n${insertText}` : insertText,
+      detail: s.description || name,
+      range: undefined as any,
+    }));
+  });
 
   monaco.languages.registerCompletionItemProvider(SPID3R_LANGUAGE, {
     provideCompletionItems: (model, position) => {

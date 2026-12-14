@@ -107,6 +107,8 @@ const DEFAULTS = {
    * neighbouring line it had no business touching.
    */
   temperatureCode: 0.05,
+  /** GPU layers offloaded (`-ngl`); 0 uses CPU-only mode. */
+  gpuLayers: 0,
   /**
    * One automatic repair round when the compiler rejects a generate/refactor
    * result with a structural error. Off costs a disabled card and a manual

@@ -9,11 +9,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { getActiveSdkDir } from './storage-manager.js';
-
-const execFileAsync = promisify(execFile);
+import { extractArchiveSafely } from './archive-utils.js';
 
 const VALID_SDK_IDS = new Set(['appstudio', 'spid3r_web']);
 const VALID_CHANNELS = new Set(['stable', 'beta']);
@@ -136,29 +133,6 @@ async function copyDirFiltered(src, dst, skipNames = new Set(['.git', 'node_modu
     await fs.mkdir(path.dirname(dst), { recursive: true });
     await fs.copyFile(src, dst);
   }
-}
-
-async function verifyTreeNoTraversalOrLinks(rootDir) {
-  const realRoot = await fs.realpath(rootDir);
-  async function walk(current) {
-    const entries = await fs.readdir(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      const lstat = await fs.lstat(full);
-      if (lstat.isSymbolicLink()) {
-        throw new Error(`Refusing archive containing symbolic link: ${entry.name}`);
-      }
-      const resolved = await fs.realpath(full);
-      const rel = path.relative(realRoot, resolved);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-        throw new Error(`Archive entry escapes target directory: ${entry.name}`);
-      }
-      if (lstat.isDirectory()) {
-        await walk(full);
-      }
-    }
-  }
-  await walk(rootDir);
 }
 
 export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, sdkHome: explicitSdkHome } = {}) {
@@ -456,12 +430,15 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
 
     const digest = hasher.digest('hex').toLowerCase();
     const expected = String(expectedSha256 || '').trim().toLowerCase();
+    if (!expected && process.env.SPID3R_REQUIRE_OTA_SHA256 === '1') {
+      throw new Error('OTA update requires a non-empty SHA-256 checksum.');
+    }
     if (expected && digest !== expected) {
       throw new Error(`SHA-256 checksum mismatch (expected ${expected.slice(0, 12)}..., got ${digest.slice(0, 12)}...)`);
     }
 
     await fs.writeFile(destFile, Buffer.concat(chunks));
-    return digest;
+    return { digest, sha256Verified: Boolean(expected) };
   }
 
   async function unwrapSingleRootDir(dir) {
@@ -483,17 +460,11 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
     source = 'ota',
     commit = '',
     shaDigest = '',
+    sha256Verified = false,
     channel = 'stable',
     releaseNotes = '',
   }) {
-    // Run tar with cwd + relative paths to avoid Windows drive-letter colon misparsing in tar.
-    await execFileAsync('tar', ['-xf', archiveName, '-C', 'extracted'], {
-      cwd: stagingDir,
-      windowsHide: true,
-      timeout: 120000,
-    });
-
-    await verifyTreeNoTraversalOrLinks(extractedDir);
+    await extractArchiveSafely({ stagingDir, archiveName, extractedDir, timeoutMs: 120000 });
 
     let payloadRoot = extractedDir;
     if (!validateSdkTree(id, payloadRoot)) {
@@ -530,6 +501,7 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
         path: versionDir,
         source,
         sha256: shaDigest,
+        sha256Verified,
         installedAt: new Date().toISOString(),
         channel,
         releaseNotes,
@@ -593,7 +565,11 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
     const archivePath = path.join(stagingDir, archiveName);
 
     try {
-      const shaDigest = await downloadArchive(releaseInfo.archiveUrl, archivePath, releaseInfo.sha256);
+      const { digest: shaDigest, sha256Verified } = await downloadArchive(
+        releaseInfo.archiveUrl,
+        archivePath,
+        releaseInfo.sha256
+      );
       return await extractAndInstallArchive({
         id,
         stagingDir,
@@ -603,6 +579,7 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
         source: 'ota',
         commit: releaseInfo.commit || '',
         shaDigest,
+        sha256Verified,
         channel,
         releaseNotes: releaseInfo.releaseNotes || '',
       });
@@ -611,14 +588,14 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
     }
   }
 
-  async function installUploadedArchive({ id, filename = 'sdk.tar.gz', buffer, version } = {}) {
+  async function installUploadedArchive({ id, filename = 'sdk.tar.gz', buffer, filePath, sha256, version } = {}) {
     if (!VALID_SDK_IDS.has(id)) {
       throw new Error(`Unknown SDK id: ${id}`);
     }
-    if (!buffer || buffer.length === 0) {
+    if (!filePath && (!buffer || buffer.length === 0)) {
       throw new Error('Uploaded archive is empty.');
     }
-    if (buffer.length > MAX_ARCHIVE_BYTES) {
+    if (buffer && buffer.length > MAX_ARCHIVE_BYTES) {
       throw new Error(`Uploaded archive exceeds limit (${MAX_ARCHIVE_BYTES} bytes).`);
     }
 
@@ -639,8 +616,24 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
     await fs.mkdir(extractedDir, { recursive: true });
 
     try {
-      const shaDigest = crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase();
-      await fs.writeFile(path.join(stagingDir, archiveName), buffer);
+      let shaDigest = sha256 || '';
+      const stagedFile = path.join(stagingDir, archiveName);
+      if (filePath) {
+        const st = await fs.stat(filePath);
+        if (st.size === 0) throw new Error('Uploaded archive is empty.');
+        if (st.size > MAX_ARCHIVE_BYTES) throw new Error(`Uploaded archive exceeds limit (${MAX_ARCHIVE_BYTES} bytes).`);
+        try {
+          await fs.rename(filePath, stagedFile);
+        } catch {
+          await fs.copyFile(filePath, stagedFile);
+        }
+        if (!shaDigest) {
+          shaDigest = crypto.createHash('sha256').update(await fs.readFile(stagedFile)).digest('hex').toLowerCase();
+        }
+      } else {
+        shaDigest = crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase();
+        await fs.writeFile(stagedFile, buffer);
+      }
       return await extractAndInstallArchive({
         id,
         stagingDir,
@@ -650,6 +643,7 @@ export function createSdkManager({ projectRoot, ideVersion: explicitIdeVersion, 
         source: 'uploaded',
         commit: '',
         shaDigest,
+        sha256Verified: true,
         channel: 'custom',
         releaseNotes: `Uploaded via IDE (${path.basename(filename)})`,
       });

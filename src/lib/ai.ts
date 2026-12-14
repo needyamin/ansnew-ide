@@ -107,10 +107,35 @@ export interface ProviderInfo {
   baseUrl: string;
   model: string;
   contextTokens: number;
+  supportsCode?: boolean;
   addedAt: number | null;
   hasKey: boolean;
   /** `fdec…0c5` — recognisable, not usable. */
   keyHint: string;
+}
+
+export interface ActiveDownloadInfo {
+  id: string;
+  modelId: string;
+  phase: 'downloading' | 'verifying' | 'done';
+  receivedBytes: number;
+  totalBytes: number;
+}
+
+export interface DiskSpaceInfo {
+  dir: string;
+  freeBytes: number | null;
+  totalBytes: number | null;
+}
+
+export interface AiSettings {
+  threads: number | null;
+  contextTokens: number;
+  temperatureChat: number;
+  temperatureCode: number;
+  gpuLayers: number;
+  idleStopMinutes: number;
+  autoRepair: boolean;
 }
 
 /** Verdict from a one-token probe of an endpoint. */
@@ -165,6 +190,8 @@ export interface Proposal {
 export interface AgentProposal extends Proposal {
   /** The complete candidate file, for a path that is not open in a tab. */
   text?: string;
+  /** Set when creating a file that did not exist yet. */
+  isNewFile?: boolean;
   /** Set when this file could not be patched at all. */
   error?: string;
 }
@@ -213,6 +240,8 @@ export interface CompletionResult {
   provider?: ProviderInfo;
   /** Present on a `providerTest` reply. */
   probe?: ProbeResult;
+  /** Present on a `providerModels` reply. */
+  advertisedModels?: string[];
   /** Autonomous Mission Orchestrator results (Phases 5-6). */
   runId?: string;
   missionStatus?: string;
@@ -445,6 +474,7 @@ export class AiClient {
       providers: msg.providers,
       provider: msg.provider,
       probe: msg.probe,
+      advertisedModels: msg.advertisedModels,
       runId: msg.runId,
       missionStatus: msg.missionStatus,
       checkpointId: msg.checkpointId,
@@ -1102,27 +1132,30 @@ export class AiClient {
   /** One-shot workspace index — the real file list the model is grounded in. */
   static fetchProject(): Promise<{ files: ProjectFile[]; truncated: boolean }> {
     return new Promise((resolve, reject) => {
+      let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
-      const timeout = setTimeout(() => {
-        ws.close();
-        reject(new Error('project index request timed out'));
-      }, 15000);
+      const done = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        try {
+          ws.close();
+        } catch {
+          /* already gone */
+        }
+        fn();
+      };
+      const timeout = setTimeout(() => done(() => reject(new Error('project index request timed out'))), 15000);
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'project') {
-          clearTimeout(timeout);
-          resolve({ files: msg.files ?? [], truncated: Boolean(msg.truncated) });
-          ws.close();
+          done(() => resolve({ files: msg.files ?? [], truncated: Boolean(msg.truncated) }));
         } else if (msg.type === 'error') {
-          clearTimeout(timeout);
-          reject(new Error(msg.message));
-          ws.close();
+          done(() => reject(new Error(msg.message)));
         }
       };
-      ws.onerror = () => {
-        clearTimeout(timeout);
-        reject(new Error('cannot reach the AI bridge'));
-      };
+      ws.onerror = () => done(() => reject(new Error('cannot reach the AI bridge')));
+      ws.onclose = () => done(() => reject(new Error('project index connection closed')));
       ws.onopen = () => ws.send(JSON.stringify({ type: 'project' }));
     });
   }
@@ -1141,9 +1174,14 @@ export class AiClient {
     this.send({ type: 'download', id, modelId });
     return {
       cancel: () => {
-        this.send({ type: 'downloadCancel', id });
+        this.send({ type: 'downloadCancel', id, modelId });
       },
     };
+  }
+
+  /** Cancels any active transfer for `modelId`, even started on an earlier modal mount. */
+  cancelDownloadByModel(modelId: string): void {
+    this.send({ type: 'downloadCancel', modelId });
   }
 
   /**
@@ -1182,7 +1220,14 @@ export class AiClient {
    * at an empty list ("No models in the manifest" was exactly that failure
    * mode, measured in the field on 2026-12-10).
    */
-  static async fetchModels(): Promise<{ models: AiModelInfo[]; dir: string; providers: ProviderInfo[] }> {
+  static async fetchModels(): Promise<{
+    models: AiModelInfo[];
+    dir: string;
+    providers: ProviderInfo[];
+    activeDownloads?: ActiveDownloadInfo[];
+    diskSpace?: DiskSpaceInfo;
+    settings?: AiSettings;
+  }> {
     try {
       return await AiClient.wsModelsOnce(8000);
     } catch {
@@ -1191,19 +1236,28 @@ export class AiClient {
       if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
       const body = await res.json();
       if (!body?.ok || !Array.isArray(body?.models)) throw new Error('REST status payload malformed');
-      return { models: body.models as AiModelInfo[], dir: body.dir ?? '', providers: (body.providers ?? []) as ProviderInfo[] };
+      return {
+        models: body.models as AiModelInfo[],
+        dir: body.dir ?? '',
+        providers: (body.providers ?? []) as ProviderInfo[],
+        activeDownloads: (body.activeDownloads ?? []) as ActiveDownloadInfo[],
+        diskSpace: body.diskSpace as DiskSpaceInfo | undefined,
+        settings: body.settings as AiSettings | undefined,
+      };
     }
   }
 
   /** One WebSocket models attempt: open → ask → answer, bounded. */
-  private static wsModelsOnce(timeoutMs: number): Promise<{ models: AiModelInfo[]; dir: string; providers: ProviderInfo[] }> {
+  private static wsModelsOnce(timeoutMs: number): Promise<{
+    models: AiModelInfo[];
+    dir: string;
+    providers: ProviderInfo[];
+    activeDownloads?: ActiveDownloadInfo[];
+    diskSpace?: DiskSpaceInfo;
+  }> {
     return new Promise((resolve, reject) => {
       let settled = false;
       const ws = new WebSocket(wsUrl('/ai'));
-      const timeout = setTimeout(() => {
-        ws.close();
-        reject(new Error('model inventory request timed out'));
-      }, timeoutMs);
       const done = (fn: () => void) => {
         if (settled) return;
         settled = true;
@@ -1215,12 +1269,23 @@ export class AiClient {
         }
         fn();
       };
+      const timeout = setTimeout(() => done(() => reject(new Error('model inventory request timed out'))), timeoutMs);
       ws.onmessage = (ev) => {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'models') done(() => resolve({ models: msg.models ?? [], dir: msg.dir ?? '', providers: msg.providers ?? [] }));
+        if (msg.type === 'models')
+          done(() =>
+            resolve({
+              models: msg.models ?? [],
+              dir: msg.dir ?? '',
+              providers: msg.providers ?? [],
+              activeDownloads: msg.activeDownloads ?? [],
+              diskSpace: msg.diskSpace,
+            })
+          );
         else if (msg.type === 'error') done(() => reject(new Error(msg.message)));
       };
       ws.onerror = () => done(() => reject(new Error('cannot reach the AI bridge')));
+      ws.onclose = () => done(() => reject(new Error('AI models connection closed')));
       ws.onopen = () => ws.send(JSON.stringify({ type: 'models' }));
     });
   }
@@ -1418,18 +1483,41 @@ export class AiClient {
    * validate the suggestion; resolves with the text to insert (empty when
    * the suggestion failed validation or the model had nothing).
    */
-  completeAsync(request: {
-    text: string;
-    cursorOffset: number;
-    fileKey?: string;
-    maxTokens?: number;
-  }): Promise<CompletionResult> {
+  completeAsync(
+    request: {
+      text: string;
+      cursorOffset: number;
+      fileKey?: string;
+      maxTokens?: number;
+    },
+    signal?: AbortSignal
+  ): Promise<CompletionResult> {
     return new Promise((resolve, reject) => {
       const id = `inline-${this.nextId++}`;
+      const empty = (): CompletionResult => ({ text: '', ttfbMs: null, totalMs: 0, valid: false });
+      if (signal?.aborted) {
+        resolve(empty());
+        return;
+      }
+      const onAbort = () => {
+        this.cancel(id);
+        resolve(empty());
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      const cleanup = () => signal?.removeEventListener('abort', onAbort);
       this.pending.set(id, {
-        onDone: (result) => resolve(result),
-        onError: (message) => reject(new Error(message)),
-        onCancelled: () => resolve({ text: '', ttfbMs: null, totalMs: 0, valid: false }),
+        onDone: (result) => {
+          cleanup();
+          resolve(result);
+        },
+        onError: (message) => {
+          cleanup();
+          reject(new Error(message));
+        },
+        onCancelled: () => {
+          cleanup();
+          resolve(empty());
+        },
       });
       this.armWatchdog(id);
       const message = { type: 'complete', id, task: 'completion', ...request };
@@ -1468,10 +1556,26 @@ export class AiClient {
    * succeed without a reachable endpoint — Test is the verb that checks.
    */
   saveProvider(
-    request: { providerId?: string; label: string; baseUrl: string; apiKey?: string; model: string },
+    request: {
+      providerId?: string;
+      label: string;
+      baseUrl: string;
+      apiKey?: string;
+      model: string;
+      contextTokens?: number;
+      supportsCode?: boolean;
+    },
     handlers: CompleteHandlers
   ): { cancel: () => void } {
     return this.request('providerSave', request, handlers);
+  }
+
+  /** Fetches the advertised models from a draft or saved custom endpoint. */
+  fetchProviderModels(
+    request: { providerId?: string; baseUrl?: string; apiKey?: string },
+    handlers: CompleteHandlers
+  ): { cancel: () => void } {
+    return this.request('providerModels', request, handlers);
   }
 
   /** Removes an endpoint. Refused while it is the resident chat engine? No —

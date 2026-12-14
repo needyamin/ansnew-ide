@@ -170,17 +170,9 @@ export const IconTerminal = ({ size = 14 }: Props) => (
 );
 
 export const IconError = ({ size = 14 }: Props) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="currentColor">
-    <path d="M8 1.4 15 14H1z" opacity="0.18" />
-    <path
-      d="M8 2.6 13.8 13H2.2z"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.3"
-      strokeLinejoin="round"
-    />
-    <path d="M8 6v3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-    <circle cx="8" cy="11.2" r="0.75" fill="currentColor" />
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor">
+    <circle cx="8" cy="8" r="6.2" strokeWidth="1.3" />
+    <path d="M5.5 5.5 10.5 10.5M10.5 5.5 5.5 10.5" strokeWidth="1.4" strokeLinecap="round" />
   </svg>
 );
 

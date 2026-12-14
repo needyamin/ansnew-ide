@@ -16,7 +16,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createSdkManager } from './sdk-manager.js';
-import { resolveSpid3rBin, runSpid3rBuffered } from './spid3r-bin.js';
+import { buildManagedPathEnv, resolveSpid3rBin, runSpid3rBuffered } from './spid3r-bin.js';
 import { createStorageManager } from './storage-manager.js';
 
 export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
@@ -63,6 +63,12 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       return 'my-spid3r-app';
     }
     return cleaned;
+  }
+
+  function buildBundleId(slug, fallback = 'spid3rapp') {
+    let seg = String(slug || '').toLowerCase().replace(/[^a-z0-9]/g, '') || fallback;
+    if (/^[0-9]/.test(seg)) seg = `app${seg}`;
+    return `com.spid3r.${seg}`;
   }
 
   function defaultNameForMode(mode) {
@@ -126,6 +132,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       }
     }
     return {
+      ...buildManagedPathEnv(),
       SPID3R_PATH: resolved.join(path.delimiter),
       APPSTUDIO_HOME: process.env.APPSTUDIO_HOME || appStudioSdk,
       SPID3R_DB_DRIVER: process.env.SPID3R_DB_DRIVER || 'sqlite',
@@ -238,7 +245,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     await fs.mkdir(path.join(destDir, 'assets'), { recursive: true });
     await vendorStudioRuntime(destDir);
 
-    const bundleId = `com.spid3r.${slug.replace(/[^a-z0-9]/g, '') || 'mobileapp'}`;
+    const bundleId = buildBundleId(slug, 'mobileapp');
     const vars = {
       APP_NAME: name,
       BUNDLE_ID: bundleId,
@@ -271,8 +278,8 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       }
       if (dstRel === 'views/HomeView.mt') {
         rendered = rendered.replace(
-          'ui.navbar(',
-          'ui.card_text("Mobile App — Android & iOS", "AppStudio Mobile SDK · Gradle APK & SwiftPM .ipa"),\n        ui.spacer(8),\n        ui.navbar('
+          /(ui\.navbar\([^\n]*\n)/,
+          '$1        ui.spacer(8),\n        ui.card_text("Mobile App — Android & iOS", "AppStudio Mobile SDK · Gradle & SwiftPM"),\n'
         );
       }
       const outPath = path.join(destDir, dstRel);
@@ -304,15 +311,16 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     await fs.mkdir(path.join(destDir, 'storage'), { recursive: true });
     await vendorStudioRuntime(destDir);
 
+    const bundleId = buildBundleId(slug, 'nativeapp');
     const cfgPath = path.join(destDir, 'config', 'AppConfig.mt');
     if (existsSync(cfgPath)) {
       let cfg = await fs.readFile(cfgPath, 'utf8');
       cfg = cfg.replace('"Studio Demo"', JSON.stringify(name));
+      cfg = cfg.replace('"sh.appstudio.demo"', JSON.stringify(bundleId));
       cfg = cfg.replace('"workspace/demo/storage"', '"storage"');
       await fs.writeFile(cfgPath, cfg, 'utf8');
     }
 
-    const bundleId = `com.spid3r.${slug.replace(/[^a-z0-9]/g, '') || 'nativeapp'}`;
     await fs.writeFile(
       path.join(destDir, 'studio.json'),
       JSON.stringify(
@@ -354,7 +362,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     }
   }
 
-  async function scaffoldProject({ mode, name }) {
+  async function scaffoldProject({ mode, name, overwrite = false }) {
     const validModes = new Set(['mobile', 'native', 'web', 'combined', 'blank']);
     const chosenMode = validModes.has(mode) ? mode : 'blank';
     const displayName = String(name || '').trim() || defaultNameForMode(chosenMode);
@@ -363,8 +371,17 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     const dest = path.join(PROJECTS_ROOT, slug);
     assertInsideProjects(dest);
 
-    await stopAllEcosystemServers();
-    await fs.rm(dest, { recursive: true, force: true });
+    if (existsSync(dest)) {
+      if (!overwrite) {
+        const err = new Error(`Project "${slug}" already exists. Choose a different folder name or enable overwrite.`);
+        err.statusCode = 409;
+        throw err;
+      }
+      await stopAllEcosystemServers();
+      await fs.rm(dest, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+    } else {
+      await stopAllEcosystemServers();
+    }
     await fs.mkdir(dest, { recursive: true });
 
     let openFiles = [];
@@ -484,6 +501,140 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     };
   }
 
+  async function deleteProject(slug) {
+    const cleanSlug = sanitizeSlug(slug);
+    if (!slug || cleanSlug === 'default') {
+      throw new Error('Default workspace cannot be deleted.');
+    }
+    const targetDir = path.join(PROJECTS_ROOT, cleanSlug);
+    assertInsideProjects(targetDir);
+    if (!existsSync(targetDir)) {
+      throw new Error(`Project "${cleanSlug}" does not exist.`);
+    }
+    const deletingActive = realpathNearest(activeWorkspaceRoot) === realpathNearest(targetDir);
+    if (deletingActive) {
+      await stopAllEcosystemServers();
+      setWorkspaceRoot(defaultWorkspaceRoot);
+    }
+    await fs.rm(targetDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
+    if (deletingActive) {
+      return {
+        ...(await selectProject('default')),
+        deletedSlug: cleanSlug,
+        switchedToDefault: true,
+      };
+    }
+    return {
+      ok: true,
+      deletedSlug: cleanSlug,
+      switchedToDefault: false,
+      projects: await listProjects(),
+    };
+  }
+
+  async function renameProject({ slug, newName }) {
+    const cleanSlug = sanitizeSlug(slug);
+    if (!slug || cleanSlug === 'default') {
+      throw new Error('Default workspace cannot be renamed.');
+    }
+    const displayName = String(newName || '').trim();
+    if (!displayName) throw new Error('New project name is required.');
+    const nextSlug = sanitizeSlug(displayName);
+    const oldDir = path.join(PROJECTS_ROOT, cleanSlug);
+    const newDir = path.join(PROJECTS_ROOT, nextSlug);
+    assertInsideProjects(oldDir);
+    assertInsideProjects(newDir);
+    if (!existsSync(oldDir)) {
+      throw new Error(`Project "${cleanSlug}" does not exist.`);
+    }
+    if (nextSlug !== cleanSlug && existsSync(newDir)) {
+      const err = new Error(`Project "${nextSlug}" already exists.`);
+      err.statusCode = 409;
+      throw err;
+    }
+
+    const renamingActive = realpathNearest(activeWorkspaceRoot) === realpathNearest(oldDir);
+    if (renamingActive && nextSlug !== cleanSlug) {
+      await stopAllEcosystemServers();
+    }
+    if (nextSlug !== cleanSlug) {
+      let renamed = false;
+      for (let attempt = 0; attempt < 8; attempt += 1) {
+        try {
+          await fs.rename(oldDir, newDir);
+          renamed = true;
+          break;
+        } catch (err) {
+          if ((err?.code === 'EPERM' || err?.code === 'EBUSY') && attempt < 7) {
+            await new Promise((r) => setTimeout(r, 120));
+            continue;
+          }
+          throw err;
+        }
+      }
+      if (!renamed) await fs.rename(oldDir, newDir);
+    }
+    const ecoPath = path.join(newDir, 'ecosystem.json');
+    const ecoJson = (await readJsonSafe(ecoPath)) || {};
+    ecoJson.name = displayName;
+    ecoJson.slug = nextSlug;
+    await fs.writeFile(ecoPath, JSON.stringify(ecoJson, null, 2) + '\n', 'utf8');
+
+    if (renamingActive) {
+      setWorkspaceRoot(newDir);
+    }
+    const updatedMeta = await detectProjectMeta(newDir);
+    return {
+      ok: true,
+      renamedActive: renamingActive,
+      workspace: newDir,
+      project: updatedMeta,
+      projects: await listProjects(),
+    };
+  }
+
+  async function openExternalFolder(folderPath) {
+    const raw = String(folderPath || '').trim();
+    if (!raw || !path.isAbsolute(raw)) {
+      throw new Error('Absolute folder path is required.');
+    }
+    const resolved = realpathNearest(path.resolve(raw));
+    const parsed = path.parse(resolved);
+    if (resolved === parsed.root) {
+      throw new Error(`Refusing to open filesystem root (${parsed.root}). Pick a project subfolder.`);
+    }
+    if (!existsSync(resolved)) {
+      throw new Error(`Folder not found: ${resolved}`);
+    }
+    const st = await fs.stat(resolved);
+    if (!st.isDirectory()) {
+      throw new Error(`Not a directory: ${resolved}`);
+    }
+    await stopAllEcosystemServers();
+    setWorkspaceRoot(resolved);
+    const meta = await detectProjectMeta(resolved);
+    let openFiles = [];
+    if (meta.mode === 'combined') openFiles = ['app/app.mt', 'web/routes/web.mt'];
+    else if (meta.mode === 'web') openFiles = ['routes/web.mt', 'server.mt'];
+    else if (meta.mode === 'mobile' || meta.mode === 'native') openFiles = ['app.mt', 'views/HomeView.mt'];
+    else {
+      for (const candidate of ['main.mt', 'hello.matrix', 'README.md']) {
+        if (existsSync(path.join(resolved, candidate))) {
+          openFiles.push(candidate);
+          break;
+        }
+      }
+    }
+    openFiles = openFiles.filter((rel) => existsSync(path.join(resolved, rel)));
+    return {
+      ok: true,
+      workspace: resolved,
+      project: meta,
+      openFiles,
+      activeFile: openFiles[0] || null,
+    };
+  }
+
   async function resolveDirs() {
     const ws = getWorkspaceRoot();
     const meta = await detectProjectMeta(ws);
@@ -504,7 +655,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
         env,
         timeout: 120000,
       });
-      return { ok: r.code === 0, ...r };
+      return { ok: true, commandOk: r.code === 0, ...r };
     }
 
     if (action === 'studio-build') {
@@ -521,33 +672,79 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       const artifactAbs = candidates.find((p) => existsSync(p)) || candidates[0];
       const rel = path.relative(ws, artifactAbs).split(path.sep).join('/');
       const artifactDir = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : artifactAbs;
-      return { ok: r.code === 0, ...r, artifactDir, artifactAbs };
+      return { ok: true, commandOk: r.code === 0, ...r, artifactDir, artifactAbs };
     }
 
     if (action === 'studio-run-desktop' || action === 'studio-gui') {
       const { bin } = resolveSpid3rBin();
       if (!bin) throw new Error('spid3r executable not found.');
+      const label = action === 'studio-gui' ? 'AppStudio Control Panel' : 'Native Desktop App';
       const args = action === 'studio-gui' ? ['run', studioMt, 'gui', appAbs] : ['run', studioMt, 'run', appAbs];
       const child = spawn(bin, args, {
         cwd: appStudioSdk,
         env: { ...process.env, NO_COLOR: '1', ...env },
         detached: true,
-        stdio: 'ignore',
+        stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: false,
       });
-      child.unref();
-      return {
-        ok: true,
-        code: 0,
-        launched: true,
-        stdout: `Launched ${action === 'studio-gui' ? 'AppStudio Control Panel' : 'Native Desktop App'} for ${appAbs}`,
-        stderr: '',
-      };
+      let outBuf = '';
+      let errBuf = '';
+      child.stdout?.on('data', (d) => {
+        if (outBuf.length < 16384) outBuf += d.toString();
+      });
+      child.stderr?.on('data', (d) => {
+        if (errBuf.length < 16384) errBuf += d.toString();
+      });
+
+      const outcome = await new Promise((resolve) => {
+        let settled = false;
+        const finish = (res) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(res);
+        };
+        const timer = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          child.unref();
+          finish({
+            ok: true,
+            commandOk: true,
+            code: 0,
+            launched: true,
+            stdout: outBuf || `Launched ${label} for ${appAbs}`,
+            stderr: errBuf,
+          });
+        }, 1200);
+        child.once('error', (err) => {
+          finish({
+            ok: true,
+            commandOk: false,
+            code: 1,
+            launched: false,
+            stdout: outBuf,
+            stderr: errBuf || err.message,
+          });
+        });
+        child.once('exit', (code) => {
+          const exitCode = typeof code === 'number' ? code : 1;
+          finish({
+            ok: true,
+            commandOk: exitCode === 0,
+            code: exitCode,
+            launched: exitCode === 0,
+            stdout: outBuf || (exitCode === 0 ? `${label} exited cleanly.` : ''),
+            stderr: errBuf || (exitCode !== 0 ? `${label} exited with code ${exitCode}.` : ''),
+          });
+        });
+      });
+      return outcome;
     }
 
     if (action === 'studio-doctor') {
       const r = await runSpid3rBuffered(['run', studioMt, 'doctor'], { cwd: appStudioSdk, env, timeout: 60000 });
-      return { ok: r.code === 0, ...r };
+      return { ok: true, commandOk: r.code === 0, ...r };
     }
 
     if (action === 'magic-cmd') {
@@ -572,9 +769,9 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
         const artifactAbs = candidates.find((p) => existsSync(p)) || candidates[0];
         const rel = path.relative(ws, artifactAbs).split(path.sep).join('/');
         const artifactDir = rel && !rel.startsWith('..') && !path.isAbsolute(rel) ? rel : artifactAbs;
-        return { ok: r.code === 0, ...r, artifactDir, artifactAbs };
+        return { ok: true, commandOk: r.code === 0, ...r, artifactDir, artifactAbs };
       }
-      return { ok: r.code === 0, ...r };
+      return { ok: true, commandOk: r.code === 0, ...r };
     }
 
     if (action === 'magic-make') {
@@ -596,7 +793,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       const args = ['run', 'magic', subcommand, cleanName];
       if (subcommand === 'make:model') args.push('-m');
       const r = await runSpid3rBuffered(args, { cwd: webAbs, env, timeout: 60000 });
-      return { ok: r.code === 0, ...r };
+      return { ok: true, commandOk: r.code === 0, ...r };
     }
 
     if (action === 'magic-task-demo') {
@@ -605,7 +802,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
         env,
         timeout: 60000,
       });
-      return { ok: r.code === 0, ...r };
+      return { ok: true, commandOk: r.code === 0, ...r };
     }
 
     throw new Error(`Unknown ecosystem action: ${action}`);
@@ -633,6 +830,15 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     '.json': 'application/json; charset=utf-8',
     '.svg': 'image/svg+xml',
     '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+    '.woff': 'font/woff',
+    '.woff2': 'font/woff2',
+    '.ttf': 'font/ttf',
+    '.map': 'application/json; charset=utf-8',
+    '.txt': 'text/plain; charset=utf-8',
     '.wasm': 'application/wasm',
     '.ico': 'image/x-icon',
   };
@@ -675,14 +881,23 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       }
       const port = await findFreePort(Number(wantedPort) || 8000);
       const logs = [];
+      const pushLog = (chunk) => {
+        logs.push(chunk);
+        if (logs.length > 400) logs.shift();
+      };
       const child = spawn(bin, ['run', 'server.mt', '--host', '127.0.0.1', '--port', String(port)], {
         cwd: webAbs,
         windowsHide: true,
         env: { ...process.env, NO_COLOR: '1', ...env },
       });
-      child.stdout.on('data', (d) => logs.push(d.toString()));
-      child.stderr.on('data', (d) => logs.push(d.toString()));
+      child.stdout.on('data', (d) => pushLog(d.toString()));
+      child.stderr.on('data', (d) => pushLog(d.toString()));
       let exited = false;
+      child.on('error', (err) => {
+        pushLog(`spawn error: ${err.message}\n`);
+        exited = true;
+        if (servers.web?.child === child) servers.web = null;
+      });
       child.on('exit', () => {
         exited = true;
         if (servers.web?.child === child) servers.web = null;
@@ -693,10 +908,18 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       let ready = false;
       while (Date.now() < deadline && !exited) {
         try {
-          const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(800) });
-          if (res.ok) {
+          const healthRes = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(800) });
+          if (healthRes.ok) {
             ready = true;
             break;
+          }
+          // Fall back to GET / if user removed /health route (UX-16)
+          if (healthRes.status === 404) {
+            const rootRes = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(800) });
+            if (rootRes.status < 500) {
+              ready = true;
+              break;
+            }
           }
         } catch {
           /* binding */
@@ -725,6 +948,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
 
     const port = await findFreePort(Number(wantedPort) || 8090);
     const realDist = realpathNearest(distDir);
+    const logs = [buildRes.stdout || 'Preview server started.'];
     const httpServer = http.createServer(async (req, res) => {
       try {
         const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
@@ -735,7 +959,14 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
           res.writeHead(403).end('Forbidden');
           return;
         }
-        const targetFile = existsSync(abs) && (await fs.stat(abs)).isFile() ? abs : path.join(realDist, 'index.html');
+        const existsFile = existsSync(abs) && (await fs.stat(abs)).isFile();
+        const reqExt = path.extname(rel).toLowerCase();
+        // Missing static assets (.js/.css/.wasm/etc.) must return 404, not index.html
+        if (!existsFile && reqExt && reqExt !== '.html') {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('Not found');
+          return;
+        }
+        const targetFile = existsFile ? abs : path.join(realDist, 'index.html');
         const ext = path.extname(targetFile).toLowerCase();
         const data = await fs.readFile(targetFile);
         res.writeHead(200, { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-store' });
@@ -750,7 +981,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       httpServer.listen(port, '127.0.0.1', resolve);
     });
     const url = `http://127.0.0.1:${port}`;
-    servers['mobile-preview'] = { httpServer, port, url };
+    servers['mobile-preview'] = { httpServer, port, url, logs };
     return {
       ok: true,
       running: true,
@@ -791,6 +1022,70 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     return sdkManager.upgradeProjectSdk({ projectDir: ws, meta });
   }
 
+  function getServerLogs(target = 'web') {
+    const entry = target === 'mobile-preview' ? servers['mobile-preview'] : servers.web;
+    return {
+      ok: true,
+      target: target === 'mobile-preview' ? 'mobile-preview' : 'web',
+      running: Boolean(entry),
+      logs: entry?.logs ? entry.logs.join('') : '',
+    };
+  }
+
+  async function restoreSdkBackup() {
+    const { ws, meta, appAbs, webAbs } = await resolveDirs();
+    const restored = [];
+    const roots = [];
+    if (meta.hasAppStudio) roots.push({ kind: 'appstudio', dir: appAbs });
+    if (meta.hasSpid3rWeb) roots.push({ kind: 'spid3r_web', dir: webAbs });
+    if (roots.length === 0) roots.push({ kind: 'workspace', dir: ws });
+
+    for (const item of roots) {
+      const backupBase = path.join(item.dir, '.sdk-backup');
+      if (!existsSync(backupBase)) continue;
+      const entries = (await fs.readdir(backupBase, { withFileTypes: true }))
+        .filter((e) => e.isDirectory())
+        .map((e) => e.name)
+        .sort()
+        .reverse();
+      if (entries.length === 0) continue;
+      const latest = entries[0];
+      const latestDir = path.join(backupBase, latest);
+
+      if (existsSync(path.join(latestDir, 'vendor-studio'))) {
+        const dst = path.join(item.dir, 'vendor', 'studio');
+        await fs.rm(dst, { recursive: true, force: true });
+        await copyDirFiltered(path.join(latestDir, 'vendor-studio'), dst);
+        restored.push(`${item.kind}:vendor/studio (${latest})`);
+      }
+      if (existsSync(path.join(latestDir, 'targets', 'host.html'))) {
+        await fs.mkdir(path.join(item.dir, 'targets'), { recursive: true });
+        await fs.copyFile(path.join(latestDir, 'targets', 'host.html'), path.join(item.dir, 'targets', 'host.html'));
+        restored.push(`${item.kind}:targets/host.html (${latest})`);
+      }
+      if (existsSync(path.join(latestDir, 'framework'))) {
+        const dst = path.join(item.dir, 'framework');
+        await fs.rm(dst, { recursive: true, force: true });
+        await copyDirFiltered(path.join(latestDir, 'framework'), dst);
+        restored.push(`${item.kind}:framework (${latest})`);
+      }
+      for (const relFile of ['magic', 'server.mt']) {
+        const bFile = path.join(latestDir, relFile);
+        if (existsSync(bFile)) {
+          await fs.copyFile(bFile, path.join(item.dir, relFile));
+          restored.push(`${item.kind}:${relFile} (${latest})`);
+        }
+      }
+    }
+
+    if (restored.length === 0) {
+      const err = new Error('No .sdk-backup/ snapshot found for the active project.');
+      err.statusCode = 404;
+      throw err;
+    }
+    return { ok: true, restored };
+  }
+
   return {
     getWorkspaceRoot,
     setWorkspaceRoot,
@@ -798,11 +1093,16 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     getStatus,
     scaffoldProject,
     selectProject,
+    deleteProject,
+    renameProject,
+    openExternalFolder,
     runEcosystemAction,
     startEcosystemServer,
     stopEcosystemServer,
     stopAllEcosystemServers,
     getServerStatuses,
+    getServerLogs,
+    restoreSdkBackup,
     getSdkStatus: () => sdkManager.getSdkState(),
     checkSdkUpdates: (opts) => sdkManager.checkForUpdates(opts),
     installSdkUpdate: (opts) => sdkManager.installUpdate(opts),

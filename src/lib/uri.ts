@@ -20,13 +20,35 @@ export function pathToUri(path: string): string {
   );
 }
 
-/** Inverse of pathToUri — decodes a file URI back into a workspace path. */
-export function uriToPath(uri: string): string {
-  let p = uri.replace(/^file:\/\//, '');
+/**
+ * Inverse of pathToUri — decodes a file URI back into a workspace-relative path.
+ * When `rootPath` is given, absolute workspace URIs returned by `spid3r lsp`
+ * (e.g. `file:///C:/repo/workspace/src/main.mt`) are stripped down to `src/main.mt`.
+ */
+export function uriToPath(uri: string, rootPath?: string): string {
+  let p = uri.replace(/^file:\/\//i, '');
   try {
     p = decodeURIComponent(p);
   } catch {
     /* leave as-is */
   }
-  return p.replace(/^\/([A-Za-z]:)/, '$1').replace(/\\/g, '/');
+  p = p.replace(/\\/g, '/').replace(/^\/+([A-Za-z]:\/)/, '$1');
+
+  if (rootPath) {
+    const rootNorm = rootPath.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (rootNorm) {
+      const isWinDrive = /^[A-Za-z]:\//.test(rootNorm);
+      const cmpPath = isWinDrive ? p.toLowerCase() : p;
+      const cmpRoot = isWinDrive ? rootNorm.toLowerCase() : rootNorm;
+      if (cmpPath === cmpRoot) return '';
+      if (cmpPath.startsWith(`${cmpRoot}/`)) {
+        return p.slice(rootNorm.length + 1);
+      }
+    }
+  }
+
+  if (!/^[A-Za-z]:\//.test(p)) {
+    p = p.replace(/^\/+/, '');
+  }
+  return p;
 }

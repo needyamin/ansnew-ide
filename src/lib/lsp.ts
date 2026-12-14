@@ -6,6 +6,7 @@
  * document sync, and the registration of every Monaco provider.
  */
 import * as monaco from 'monaco-editor';
+import { pathToUri } from './uri';
 
 type Json = any;
 
@@ -69,6 +70,7 @@ export interface LspClientOptions {
   onDiagnostics: (uri: string, markers: monaco.editor.IMarkerData[]) => void;
   onLog: (message: string) => void;
   onStatusChange: (status: 'connecting' | 'ready' | 'error' | 'stopped') => void;
+  getRootPath?: () => string;
   /**
    * Surfaces a user-visible message when a navigation request cannot be
    * answered. The reviewer's rule was explicit: never a silent no-op. Without
@@ -89,7 +91,46 @@ const ENABLE_SEMANTIC_TOKENS = false;
  * server. Implementation lives in `lib/uri.ts` so the editor's model URI and
  * the LSP's document URI can never drift apart.
  */
-export { pathToUri } from './uri';
+function collectWorkspaceEdits(workspaceEdit: Json): monaco.languages.IWorkspaceTextEdit[] {
+  const edits: monaco.languages.IWorkspaceTextEdit[] = [];
+  if (!workspaceEdit) return edits;
+  for (const [uri, textEdits] of Object.entries(workspaceEdit.changes || {})) {
+    for (const e of textEdits as Json[]) {
+      edits.push({
+        resource: monaco.Uri.parse(uri),
+        textEdit: { range: fromLspRange(e.range), text: e.newText },
+        versionId: undefined,
+      });
+    }
+  }
+  for (const dc of (workspaceEdit.documentChanges || []) as Json[]) {
+    if (dc?.textDocument?.uri && Array.isArray(dc.edits)) {
+      for (const e of dc.edits) {
+        edits.push({
+          resource: monaco.Uri.parse(dc.textDocument.uri),
+          textEdit: { range: fromLspRange(e.range), text: e.newText },
+          versionId: undefined,
+        });
+      }
+    }
+  }
+  return edits;
+}
+
+function mapMarkerSeverityToLsp(severity: monaco.MarkerSeverity): number {
+  switch (severity) {
+    case monaco.MarkerSeverity.Warning:
+      return 2;
+    case monaco.MarkerSeverity.Info:
+      return 3;
+    case monaco.MarkerSeverity.Hint:
+      return 4;
+    default:
+      return 1;
+  }
+}
+
+export { pathToUri };
 
 export class LspClient {
   private ws: WebSocket | null = null;
@@ -145,6 +186,7 @@ export class LspClient {
       // A superseded socket (from restart) must not trigger a reconnect, or we
       // end up with two language servers racing on the same documents.
       if (gen !== this.generation) return;
+      this.initialized = false;
       this.opts.onStatusChange('stopped');
       this.pending.forEach((p) => p.reject(new Error('language server disconnected')));
       this.pending.clear();
@@ -231,9 +273,11 @@ export class LspClient {
 
   private async initialize(): Promise<void> {
     try {
+      const rootPath = this.opts.getRootPath?.() || '';
+      const rootUri = rootPath ? pathToUri(rootPath) : null;
       await this.request('initialize', {
         processId: null,
-        rootUri: null,
+        rootUri,
         capabilities: {
           textDocument: {
             synchronization: { dynamicRegistration: false },
@@ -339,8 +383,10 @@ export class LspClient {
       monaco.languages.registerHoverProvider(lang, {
         provideHover: async (model, position) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/hover', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               position: toLspPosition(position),
             });
             if (!res?.contents) return null;
@@ -359,17 +405,19 @@ export class LspClient {
       monaco.languages.registerDefinitionProvider(lang, {
         provideDefinition: async (model, position) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/definition', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               position: toLspPosition(position),
             });
-            if (!res) {
+            const locs = !res ? [] : Array.isArray(res) ? res : [res];
+            if (locs.length === 0) {
               this.notifyUser(
-                'No definition found. The spid3r language server resolves symbols within the open file only.'
+                'No definition found. Make sure the symbol is declared in the open file or imported module.'
               );
               return null;
             }
-            const locs = Array.isArray(res) ? res : [res];
             return locs.map((l: Json) => ({
               uri: monaco.Uri.parse(l.uri),
               range: fromLspRange(l.range),
@@ -386,8 +434,10 @@ export class LspClient {
       monaco.languages.registerReferenceProvider(lang, {
         provideReferences: async (model, position, context) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/references', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               position: toLspPosition(position),
               context: { includeDeclaration: context.includeDeclaration },
             });
@@ -414,23 +464,21 @@ export class LspClient {
           };
         },
         provideRenameEdits: async (model, position, newName) => {
-          const res = await this.request('textDocument/rename', {
-            textDocument: { uri: model.uri.toString() },
-            position: toLspPosition(position),
-            newName,
-          });
-          if (!res) return null;
-          const edits: monaco.languages.IWorkspaceTextEdit[] = [];
-          for (const [uri, textEdits] of Object.entries(res.changes || {})) {
-            for (const e of textEdits as Json[]) {
-              edits.push({
-                resource: monaco.Uri.parse(uri),
-                textEdit: { range: fromLspRange(e.range), text: e.newText },
-                versionId: undefined,
-              });
-            }
+          try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
+            const res = await this.request('textDocument/rename', {
+              textDocument: { uri },
+              position: toLspPosition(position),
+              newName,
+            });
+            if (!res) return null;
+            const edits = collectWorkspaceEdits(res);
+            return edits.length > 0 ? { edits } : null;
+          } catch {
+            this.notifyUser('Rename failed — the language server could not rename this symbol.');
+            return null;
           }
-          return { edits };
         },
       })
     );
@@ -439,8 +487,10 @@ export class LspClient {
       monaco.languages.registerDocumentSymbolProvider(lang, {
         provideDocumentSymbols: async (model) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/documentSymbol', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
             });
             if (!res) return [];
             const convert = (items: Json[]): monaco.languages.DocumentSymbol[] =>
@@ -466,8 +516,10 @@ export class LspClient {
         triggerCharacters: ['.'],
         provideCompletionItems: async (model, position) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/completion', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               position: toLspPosition(position),
             });
             const items: Json[] = Array.isArray(res) ? res : res?.items || [];
@@ -489,6 +541,10 @@ export class LspClient {
                     : i.documentation.value
                   : undefined,
                 insertText: i.insertText || i.label,
+                insertTextRules:
+                  i.insertTextFormat === 2
+                    ? monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet
+                    : undefined,
                 range,
               })),
             };
@@ -503,8 +559,10 @@ export class LspClient {
       monaco.languages.registerDocumentFormattingEditProvider(lang, {
         provideDocumentFormattingEdits: async (model) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/formatting', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               options: { tabSize: 4, insertSpaces: true },
             });
             if (!res) return [];
@@ -520,8 +578,10 @@ export class LspClient {
       monaco.languages.registerCodeActionProvider(lang, {
         provideCodeActions: async (model, range, context) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/codeAction', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               range: toLspRange(range),
               context: {
                 diagnostics: context.markers.map((m) => ({
@@ -530,7 +590,7 @@ export class LspClient {
                     end: { line: m.endLineNumber - 1, character: m.endColumn - 1 },
                   },
                   message: m.message,
-                  severity: 1,
+                  severity: mapMarkerSeverityToLsp(m.severity),
                   code: m.code,
                 })),
               },
@@ -538,18 +598,22 @@ export class LspClient {
             if (!res) return { actions: [], dispose: () => {} };
             const actions: monaco.languages.CodeAction[] = [];
             for (const a of res) {
-              if (!a.edit?.changes) continue;
-              const edits: monaco.languages.IWorkspaceTextEdit[] = [];
-              for (const [uri, textEdits] of Object.entries(a.edit.changes)) {
-                for (const e of textEdits as Json[]) {
-                  edits.push({
-                    resource: monaco.Uri.parse(uri),
-                    textEdit: { range: fromLspRange(e.range), text: e.newText },
-                    versionId: undefined,
-                  });
-                }
-              }
-              actions.push({ title: a.title, kind: a.kind, edit: { edits } });
+              const edits = a.edit ? collectWorkspaceEdits(a.edit) : [];
+              if (edits.length === 0 && !a.command) continue;
+              actions.push({
+                title: a.title,
+                kind: a.kind,
+                ...(edits.length > 0 ? { edit: { edits } } : {}),
+                ...(a.command
+                  ? {
+                      command: {
+                        id: a.command.command || a.command.id,
+                        title: a.command.title || a.title,
+                        arguments: a.command.arguments,
+                      },
+                    }
+                  : {}),
+              });
             }
             return { actions, dispose: () => {} };
           } catch {
@@ -564,19 +628,21 @@ export class LspClient {
         signatureHelpTriggerCharacters: ['(', ','],
         provideSignatureHelp: async (model, position) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/signatureHelp', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               position: toLspPosition(position),
             });
             if (!res) return null;
             return {
               value: {
-                signatures: res.signatures.map((s: Json) => ({
+                signatures: (res.signatures || []).map((s: Json) => ({
                   label: s.label,
-                  documentation: s.documentation?.value,
+                  documentation: typeof s.documentation === 'string' ? s.documentation : s.documentation?.value,
                   parameters: (s.parameters || []).map((p: Json) => ({
                     label: p.label,
-                    documentation: p.documentation?.value,
+                    documentation: typeof p.documentation === 'string' ? p.documentation : p.documentation?.value,
                   })),
                 })),
                 activeSignature: res.activeSignature ?? 0,
@@ -595,8 +661,10 @@ export class LspClient {
       monaco.languages.registerInlayHintsProvider(lang, {
         provideInlayHints: async (model, range) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/inlayHint', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
               range: toLspRange(range),
             });
             if (!res) return { hints: [], dispose: () => {} };
@@ -639,8 +707,10 @@ export class LspClient {
         getLegend: () => ({ tokenTypes: TOKEN_TYPES, tokenModifiers: TOKEN_MODIFIERS }),
         provideDocumentSemanticTokens: async (model) => {
           try {
+            const uri = model.uri.toString();
+            this.flushChange(uri);
             const res = await this.request('textDocument/semanticTokens/full', {
-              textDocument: { uri: model.uri.toString() },
+              textDocument: { uri },
             });
             if (!res?.data) return null;
             return { data: new Uint32Array(res.data), resultId: undefined };
@@ -678,6 +748,7 @@ export class LspClient {
   /** Public symbol query for the Outline view. */
   async documentSymbols(uri: string): Promise<Array<{ name: string; kind: number; range: Json; children?: any[] }>> {
     try {
+      this.flushChange(uri);
       const res = await this.request('textDocument/documentSymbol', { textDocument: { uri } });
       return res || [];
     } catch {

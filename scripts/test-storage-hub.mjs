@@ -17,6 +17,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createStorageManager, getActiveModelsDir, getActiveSdkDir } from '../server/storage-manager.js';
 import { createSdkManager } from '../server/sdk-manager.js';
+import { createEcosystemManager } from '../server/ecosystem.js';
 
 const execFileAsync = promisify(execFile);
 const REAL_ROOT = path.resolve(import.meta.dirname, '..');
@@ -144,12 +145,57 @@ async function main() {
     assert.equal(delRes.state.sdks.appstudio.installedVersions.length, 0);
     ok('SDK switch to bundled & version deletion');
 
-    // 6. Clean uninstall purge removes all downloaded models & SDKs
-    const purgeRes = await storage.purgeAllIdeData({ includeModels: true, includeSdks: true, includeCache: true });
+    // 6. Selective purge keeps toolchain when includeToolchain: false
+    const fakeTcDir = path.join(fakeIdeRoot, '.spid3r-data', 'toolchain', 'versions', '1.7.1');
+    await fs.mkdir(fakeTcDir, { recursive: true });
+    await fs.writeFile(path.join(fakeTcDir, 'keep.txt'), 'keep-toolchain', 'utf8');
+
+    const selectivePurge = await storage.purgeAllIdeData({
+      includeModels: true,
+      includeSdks: true,
+      includeToolchain: false,
+      includeCache: true,
+    });
+    assert.equal(selectivePurge.purged.includes('toolchain'), false);
+    assert.equal(existsSync(path.join(fakeTcDir, 'keep.txt')), true);
+
+    const purgeRes = await storage.purgeAllIdeData({
+      includeModels: true,
+      includeSdks: true,
+      includeToolchain: true,
+      includeCache: true,
+    });
     assert.ok(purgeRes.freedBytes > 0);
     assert.equal(purgeRes.overview.sizes.total, 0);
     assert.equal(existsSync(path.join(fakeIdeRoot, '.spid3r-data', 'models', 'fake-qwen.gguf')), false);
-    ok('clean uninstall purgeAllIdeData leaves 0 leftover bytes');
+    assert.equal(existsSync(path.join(fakeTcDir, 'keep.txt')), false);
+    ok('selective & full purgeAllIdeData preserve or clean toolchain accurately');
+
+    // 7. Numeric bundleID enforcement + project rename/delete/openExternalFolder
+    const wsDefault = path.join(fakeIdeRoot, 'workspace');
+    await fs.mkdir(wsDefault, { recursive: true });
+    const eco = createEcosystemManager({ projectRoot: fakeIdeRoot, defaultWorkspaceRoot: wsDefault });
+    const createdNum = await eco.scaffoldProject({ mode: 'native', name: '2026-shop', overwrite: true });
+    const studioMeta = JSON.parse(await fs.readFile(path.join(createdNum.workspace, 'studio.json'), 'utf8'));
+    assert.equal(studioMeta.bundleID, 'com.spid3r.app2026shop');
+    const appCfg = await fs.readFile(path.join(createdNum.workspace, 'config', 'AppConfig.mt'), 'utf8');
+    assert.equal(appCfg.includes('sh.appstudio.demo'), false);
+    assert.equal(appCfg.includes('com.spid3r.app2026shop'), true);
+
+    const renamed = await eco.renameProject({ slug: '2026-shop', newName: '2026 Shop Renamed' });
+    assert.equal(renamed.project.slug, '2026-shop-renamed');
+    assert.equal(renamed.project.name, '2026 Shop Renamed');
+
+    const delResEco = await eco.deleteProject('2026-shop-renamed');
+    assert.equal(delResEco.switchedToDefault, true);
+    assert.equal(existsSync(renamed.workspace), false);
+
+    const extDir = path.join(tmpRoot, 'external-project');
+    await fs.mkdir(extDir, { recursive: true });
+    await fs.writeFile(path.join(extDir, 'main.mt'), 'fn main() -> int { return 0; }\n', 'utf8');
+    const extRes = await eco.openExternalFolder(extDir);
+    assert.equal(extRes.openFiles[0], 'main.mt');
+    ok('numeric bundleIDs, AppConfig.mt substitution, renameProject, deleteProject & openExternalFolder');
 
     console.log(`\n[test:storage] All ${passed} checks passed.`);
   } finally {

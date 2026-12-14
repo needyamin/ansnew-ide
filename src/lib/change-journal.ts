@@ -36,6 +36,7 @@ export interface ChangeRecord {
   before: string;
   after: string;
   at: number;
+  cardId?: string;
 }
 
 interface Stack {
@@ -102,7 +103,7 @@ export class ChangeJournal {
   // ----------------------------------------------------------------- writes
 
   /** Records an applied change. Drops any redo tail — it no longer applies. */
-  record(path: string, before: string, after: string, label: string): ChangeRecord | null {
+  record(path: string, before: string, after: string, label: string, cardId?: string): ChangeRecord | null {
     // A change that did not change anything is not a change. Recording it would
     // make Undo look broken ("nothing happened") on a no-op apply.
     if (before === after) return null;
@@ -118,6 +119,7 @@ export class ChangeJournal {
       before,
       after,
       at: Date.now(),
+      ...(cardId ? { cardId } : {}),
     };
     stack.entries.push(entry);
     if (stack.entries.length > MAX_PER_FILE) stack.entries.shift();
@@ -214,6 +216,20 @@ export class ChangeJournal {
     for (const [key, stack] of this.stacks) {
       if (stack.cursor === 0) continue;
       out.push({ path: this.pathOf(key), depth: stack.cursor });
+    }
+    return out;
+  }
+
+  /** Full stacks for the current scope, including undoable & redoable history. */
+  listStacks(): Array<{ path: string; entries: ChangeRecord[]; cursor: number }> {
+    const out: Array<{ path: string; entries: ChangeRecord[]; cursor: number }> = [];
+    for (const [key, stack] of this.stacks) {
+      if (!stack.entries.length) continue;
+      out.push({
+        path: this.pathOf(key),
+        entries: [...stack.entries],
+        cursor: stack.cursor,
+      });
     }
     return out;
   }

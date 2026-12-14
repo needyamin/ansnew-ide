@@ -94,14 +94,37 @@ export function maskKey(key) {
   return `…${k.slice(-3)}`;
 }
 
+/**
+ * Masks query-string secrets (e.g., `?api-key=...` or `?token=...`) before a
+ * provider URL crosses the socket or REST status surface to the renderer, while
+ * keeping benign routing params like `?api-version=2024-01`.
+ */
+export function sanitizePublicUrl(rawUrl) {
+  const text = String(rawUrl ?? '');
+  if (!text) return '';
+  try {
+    const url = new URL(text);
+    if (!url.search) return text;
+    for (const key of [...url.searchParams.keys()]) {
+      if (key.toLowerCase() !== 'api-version') {
+        url.searchParams.set(key, '***');
+      }
+    }
+    return url.toString();
+  } catch {
+    return text.replace(/([?&](?!api-version=)[^=&]+=)[^&#]*/gi, '$1***');
+  }
+}
+
 /** The only shape a key ever leaves this module in. */
 function publicProvider(p) {
   return {
     id: p.id,
     label: p.label,
-    baseUrl: p.baseUrl,
+    baseUrl: sanitizePublicUrl(p.baseUrl),
     model: p.model,
     contextTokens: p.contextTokens,
+    supportsCode: Boolean(p.supportsCode),
     addedAt: p.addedAt ?? null,
     hasKey: Boolean(p.apiKey),
     keyHint: maskKey(p.apiKey),
@@ -175,6 +198,8 @@ export function saveProvider(input = {}) {
     apiKey,
     model,
     contextTokens,
+    supportsCode:
+      typeof input.supportsCode === 'boolean' ? input.supportsCode : Boolean(existing?.supportsCode ?? false),
     addedAt: existing?.addedAt ?? Date.now(),
   };
 
@@ -217,7 +242,7 @@ export function remoteModelInfo(p) {
   return {
     id: p.id,
     task: 'chat',
-    tasks: ['chat'],
+    tasks: p.supportsCode ? ['chat', 'code'] : ['chat'],
     backend: 'remote',
     license: 'custom endpoint',
     quant: null,
@@ -231,8 +256,9 @@ export function remoteModelInfo(p) {
     verified: null,
     // Extra fields the renderer uses for display only.
     label: p.label,
-    baseUrl: p.baseUrl,
+    baseUrl: sanitizePublicUrl(p.baseUrl),
     model: p.model,
+    supportsCode: Boolean(p.supportsCode),
   };
 }
 
@@ -338,4 +364,35 @@ export async function probeProvider(provider, { timeoutMs = 20000 } = {}) {
     models: advertised,
     reply: body.choices[0]?.message?.content ?? null,
   };
+}
+
+/** Fetches the model list advertised at GET /models on a custom endpoint. */
+export async function fetchProviderModels(provider, { timeoutMs = 8000 } = {}) {
+  const host = hostOf(provider.baseUrl);
+  try {
+    const res = await fetch(endpointFor(provider, '/models'), {
+      headers: authHeaders(provider),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 160).replace(/\s+/g, ' ').trim();
+      return { ok: false, models: [], error: describeEndpointHttp(res.status, detail) };
+    }
+    const parsed = await res.json().catch(() => null);
+    const list = Array.isArray(parsed?.data)
+      ? parsed.data.map((m) => (typeof m === 'string' ? m : m?.id)).filter(Boolean)
+      : Array.isArray(parsed?.models)
+        ? parsed.models.map((m) => (typeof m === 'string' ? m : m?.id ?? m?.name)).filter(Boolean)
+        : [];
+    return { ok: true, models: list };
+  } catch (err) {
+    const timedOut = err?.name === 'TimeoutError' || err?.name === 'AbortError';
+    return {
+      ok: false,
+      models: [],
+      error: timedOut
+        ? `${host} did not answer /models within ${Math.round(timeoutMs / 1000)} s`
+        : `cannot reach ${host} (${err?.cause?.code || err?.message})`,
+    };
+  }
 }

@@ -13,14 +13,17 @@
  *          /term              line-based shell
  */
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { realpathSync, readdirSync, statSync, watch as fsWatch, existsSync } from 'node:fs';
+import { createWriteStream, realpathSync, readdirSync, statSync, watch as fsWatch, existsSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:http';
+import net from 'node:net';
 import { WebSocketServer } from 'ws';
 import { spawn } from 'node:child_process';
-import { resolveSpid3rBin, spid3rVersion, primeSpid3rVersion, spid3rVersionCached, runSpid3rBuffered } from './spid3r-bin.js';
+import { resolveSpid3rBin, spid3rVersion, primeSpid3rVersion, spid3rVersionCached, runSpid3rBuffered, resetSpid3rBinCache } from './spid3r-bin.js';
 import { attachJsonRpcProxy } from './proxy.js';
 import { AiRuntime } from './ai/runtime.js';
 import { DualModelPool } from './ai/model-pool.js';
@@ -33,6 +36,15 @@ import { applyPatch } from './ai/patch.js';
 import { invalidateWorkspaceSymbolGraph } from './ai/symbol-graph.js';
 import { createEcosystemManager } from './ecosystem.js';
 import { createToolchainManager } from './toolchain-manager.js';
+import {
+  getGitStatus,
+  getGitDiff,
+  gitStage,
+  gitUnstage,
+  gitDiscard,
+  gitCommit,
+  gitInit,
+} from './git.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..');
@@ -50,7 +62,13 @@ const ecosystem = createEcosystemManager({
 const toolchain = createToolchainManager({ projectRoot: PROJECT_ROOT });
 
 const app = express();
-app.use(express.json({ limit: '16mb' }));
+const jsonParser = express.json({ limit: '16mb' });
+app.use((req, res, next) => {
+  // Skip JSON re-serialization on reverse-proxied preview traffic so form POSTs
+  // and multipart uploads forward raw bytes with accurate headers.
+  if (req.path.startsWith('/eco-preview/')) return next();
+  return jsonParser(req, res, next);
+});
 
 /**
  * The bridge can write files, spawn processes and open a shell, so it must only
@@ -58,15 +76,19 @@ app.use(express.json({ limit: '16mb' }));
  * own: DNS rebinding lets a page on any domain resolve to 127.0.0.1 and then
  * talk to us with its own Host and Origin. Both are checked.
  */
-const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+const LOOPBACK = new Set(['127.0.0.1', 'localhost', '::1']);
 
 function hostOf(value) {
   if (!value) return null;
-  // Strip the port; handle bracketed IPv6.
-  const bracketed = /^\[([^\]]+)\]/.exec(value);
-  if (bracketed) return bracketed[1];
-  const idx = value.lastIndexOf(':');
-  return idx === -1 ? value : value.slice(0, idx);
+  const raw = String(value).trim().toLowerCase();
+  if (!raw) return null;
+  if (raw === '::1') return '::1';
+  if (raw.startsWith('[')) {
+    const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(raw);
+    return bracketed ? bracketed[1] : null;
+  }
+  const plain = /^([^:]+)(?::\d+)?$/.exec(raw);
+  return plain ? plain[1] : null;
 }
 
 function isLoopbackHost(hostHeader) {
@@ -134,14 +156,30 @@ function realpathNearest(target) {
   return target;
 }
 
+function canonicalWorkspaceRoot() {
+  return realpathNearest(ecosystem.getWorkspaceRoot());
+}
+
+function sameFsPath(a, b) {
+  const na = process.platform === 'win32' ? path.resolve(a).toLowerCase() : path.resolve(a);
+  const nb = process.platform === 'win32' ? path.resolve(b).toLowerCase() : path.resolve(b);
+  return na === nb;
+}
+
+function withStatus(message, statusCode) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
 function safeResolve(target) {
   const wsRoot = ecosystem.getWorkspaceRoot();
-  if (typeof target !== 'string') throw new Error('path must be a string');
-  if (target.includes('\0')) throw new Error('path contains a NUL byte');
+  if (typeof target !== 'string') throw withStatus('path must be a string', 400);
+  if (target.includes('\0')) throw withStatus('path contains a NUL byte', 403);
 
   // Drive-relative ("C:foo") and UNC ("\\\\host\\share") forms.
-  if (/^[a-zA-Z]:(?![\\/])/.test(target)) throw new Error('drive-relative paths are not allowed');
-  if (/^[\\/]{2}/.test(target)) throw new Error('UNC paths are not allowed');
+  if (/^[a-zA-Z]:(?![\\/])/.test(target)) throw withStatus('drive-relative paths are not allowed', 403);
+  if (/^[\\/]{2}/.test(target)) throw withStatus('UNC paths are not allowed', 403);
 
   const abs = path.resolve(wsRoot, target || '.');
 
@@ -152,39 +190,39 @@ function safeResolve(target) {
   const rel = path.relative(realRoot, realAbs);
   if (rel === '') return realAbs; // the workspace root itself
   if (rel.startsWith('..') || path.isAbsolute(rel)) {
-    throw new Error('path escapes workspace root');
+    throw withStatus('path escapes workspace root', 403);
   }
   return realAbs;
 }
 
 /**
- * Top-level directories the editor never writes into.
+ * Directories the editor never writes into (at root or nested inside subprojects).
  *
  * `.git` and `node_modules` are not project source. Writing
  * `.git/hooks/pre-commit` would turn "the model proposed a file" into code
- * execution on the next commit — a privilege no editor keystroke needs. The
- * tree already hides both, so nothing a user can click is affected.
+ * execution on the next commit — a privilege no editor keystroke needs.
  */
 const WRITE_DENY = new Set(['.git', 'node_modules']);
 
 /**
- * Refuses a write that lands inside a denied directory.
- *
- * Takes the already-resolved absolute path so the check runs on the same
- * canonical form `safeResolve` validated — a `..` segment or a symlinked
- * ancestor cannot smuggle the write past this.
+ * Refuses a write that lands inside a denied directory (case-insensitively on Windows
+ * and across nested subdirectories such as `app/node_modules` or `sub/.git`).
  */
 function assertWritable(abs) {
-  const rel = path.relative(realpathNearest(ecosystem.getWorkspaceRoot()), abs);
-  const first = rel.split(path.sep)[0];
-  if (rel !== '' && WRITE_DENY.has(first)) {
-    throw new Error(`${first} is read-only through the editor`);
+  const rel = path.relative(canonicalWorkspaceRoot(), abs);
+  if (!rel) return abs;
+  const segments = rel.split(/[\\/]+/).filter(Boolean);
+  for (const seg of segments) {
+    if (WRITE_DENY.has(seg.toLowerCase())) {
+      throw withStatus(`${seg} is read-only through the editor`, 403);
+    }
   }
   return abs;
 }
 
 function fail(res, err, code = 400) {
-  res.status(code).json({ ok: false, error: String(err?.message || err) });
+  const status = Number.isInteger(err?.statusCode) ? err.statusCode : code;
+  res.status(status).json({ ok: false, error: String(err?.message || err) });
 }
 
 // ---------------------------------------------------------------- info
@@ -223,11 +261,22 @@ app.get('/api/ecosystem/status', async (_req, res) => {
 
 app.post('/api/ecosystem/create', async (req, res) => {
   try {
-    const { mode, name } = req.body || {};
-    const out = await ecosystem.scaffoldProject({ mode, name });
+    const { mode, name, overwrite } = req.body || {};
+    closeWorkspaceWatcher();
+    if (overwrite) {
+      for (const dispose of [...activeDisposers]) {
+        try {
+          dispose();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    const out = await ecosystem.scaffoldProject({ mode, name, overwrite: Boolean(overwrite) });
     bindWorkspaceWatcher();
     res.json(out);
   } catch (err) {
+    bindWorkspaceWatcher();
     fail(res, err);
   }
 });
@@ -235,10 +284,72 @@ app.post('/api/ecosystem/create', async (req, res) => {
 app.post('/api/ecosystem/select', async (req, res) => {
   try {
     const { slug } = req.body || {};
+    closeWorkspaceWatcher();
     const out = await ecosystem.selectProject(slug);
     bindWorkspaceWatcher();
     res.json(out);
   } catch (err) {
+    bindWorkspaceWatcher();
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/delete', async (req, res) => {
+  try {
+    const { slug } = req.body || {};
+    closeWorkspaceWatcher();
+    for (const dispose of [...activeDisposers]) {
+      try {
+        dispose();
+      } catch {
+        /* ignore */
+      }
+    }
+    const out = await ecosystem.deleteProject(slug);
+    bindWorkspaceWatcher();
+    res.json(out);
+  } catch (err) {
+    bindWorkspaceWatcher();
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/rename', async (req, res) => {
+  try {
+    const { slug, newName } = req.body || {};
+    closeWorkspaceWatcher();
+    for (const dispose of [...activeDisposers]) {
+      try {
+        dispose();
+      } catch {
+        /* ignore */
+      }
+    }
+    const out = await ecosystem.renameProject({ slug, newName });
+    bindWorkspaceWatcher();
+    res.json(out);
+  } catch (err) {
+    bindWorkspaceWatcher();
+    fail(res, err);
+  }
+});
+
+app.post('/api/ecosystem/open-folder', async (req, res) => {
+  try {
+    const { folderPath } = req.body || {};
+    closeWorkspaceWatcher();
+    for (const dispose of [...activeDisposers]) {
+      try {
+        dispose();
+      } catch {
+        /* ignore */
+      }
+    }
+    const out = await ecosystem.openExternalFolder(folderPath);
+    bindWorkspaceWatcher();
+    res.json(out);
+  } catch (err) {
+    bindWorkspaceWatcher();
     fail(res, err);
   }
 });
@@ -259,6 +370,15 @@ app.post('/api/ecosystem/server', async (req, res) => {
     } else {
       res.json(await ecosystem.startEcosystemServer({ target, port }));
     }
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.get('/api/ecosystem/server/logs', (req, res) => {
+  try {
+    const target = req.query.target === 'mobile-preview' ? 'mobile-preview' : 'web';
+    res.json(ecosystem.getServerLogs(target));
   } catch (err) {
     fail(res, err);
   }
@@ -316,23 +436,82 @@ app.post('/api/ecosystem/sdk/upgrade-project', async (_req, res) => {
   }
 });
 
-app.post(
-  '/api/ecosystem/sdk/upload',
-  express.raw({ type: 'application/octet-stream', limit: '260mb' }),
-  async (req, res) => {
-    try {
-      const id = String(req.query.id || '');
-      const filename = String(req.query.filename || 'sdk.tar.gz');
-      const version = req.query.version ? String(req.query.version) : undefined;
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        return fail(res, new Error('Missing raw binary archive body (Content-Type: application/octet-stream).'));
-      }
-      res.json(await ecosystem.uploadSdkArchive({ id, filename, version, buffer: req.body }));
-    } catch (err) {
-      fail(res, err);
-    }
+app.post('/api/ecosystem/sdk/restore-backup', async (_req, res) => {
+  try {
+    res.json(await ecosystem.restoreSdkBackup());
+  } catch (err) {
+    fail(res, err);
   }
-);
+});
+
+async function streamUploadToFile(req, { ext, maxBytes }) {
+  const destDir = path.join(os.tmpdir(), 'spid3r-uploads');
+  await fs.mkdir(destDir, { recursive: true });
+  const tmpFile = path.join(destDir, `upload-${Date.now()}-${process.pid}-${Math.random().toString(36).slice(2)}.${ext}`);
+  const hasher = crypto.createHash('sha256');
+  let total = 0;
+  let aborted = false;
+
+  await new Promise((resolve, reject) => {
+    const out = createWriteStream(tmpFile);
+    const failStream = (err) => {
+      if (aborted) return;
+      aborted = true;
+      try {
+        out.destroy();
+      } catch {
+        /* ignore */
+      }
+      fs.rm(tmpFile, { force: true }).catch(() => {});
+      reject(err);
+    };
+    req.on('data', (chunk) => {
+      if (aborted) return;
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        failStream(withStatus(`Uploaded archive exceeds limit (${maxBytes} bytes).`, 413));
+        return;
+      }
+      hasher.update(chunk);
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once('drain', () => req.resume());
+      }
+    });
+    req.on('end', () => {
+      if (!aborted) out.end();
+    });
+    req.on('aborted', () => failStream(withStatus('Upload aborted by client.', 400)));
+    req.on('error', failStream);
+    out.on('error', failStream);
+    out.on('finish', () => {
+      if (!aborted) resolve();
+    });
+  });
+
+  if (total === 0) {
+    await fs.rm(tmpFile, { force: true }).catch(() => {});
+    throw withStatus('Missing raw binary archive body (Content-Type: application/octet-stream).', 400);
+  }
+  return { filePath: tmpFile, sha256: hasher.digest('hex').toLowerCase(), size: total };
+}
+
+app.post('/api/ecosystem/sdk/upload', async (req, res) => {
+  let staged = null;
+  try {
+    const id = String(req.query.id || '');
+    const filename = String(req.query.filename || 'sdk.tar.gz');
+    const version = req.query.version ? String(req.query.version) : undefined;
+    const ext = filename.toLowerCase().endsWith('.zip') ? 'zip' : 'tar.gz';
+    staged = await streamUploadToFile(req, { ext, maxBytes: 260 * 1024 * 1024 });
+    res.json(await ecosystem.uploadSdkArchive({ id, filename, version, filePath: staged.filePath, sha256: staged.sha256 }));
+  } catch (err) {
+    fail(res, err);
+  } finally {
+    if (staged?.filePath) await fs.rm(staged.filePath, { force: true }).catch(() => {});
+  }
+});
 
 app.post('/api/ecosystem/sdk/link', async (req, res) => {
   try {
@@ -376,8 +555,13 @@ app.post('/api/storage/relocate', async (req, res) => {
     const { targetRoot, target = 'all', moveFiles = true } = req.body || {};
     if (moveFiles && (target === 'all' || target === 'models')) {
       await aiRuntime.stop();
+      await aiPool.shutdown();
     }
-    res.json(await ecosystem.relocateStorage({ targetRoot, target, moveFiles }));
+    const result = await ecosystem.relocateStorage({ targetRoot, target, moveFiles });
+    if (target === 'all' || target === 'toolchain') {
+      resetSpid3rBinCache();
+    }
+    res.json(result);
   } catch (err) {
     fail(res, err);
   }
@@ -388,8 +572,11 @@ app.post('/api/storage/reset-inside-ide', async (req, res) => {
     const { moveFiles = true } = req.body || {};
     if (moveFiles) {
       await aiRuntime.stop();
+      await aiPool.shutdown();
     }
-    res.json(await ecosystem.resetStorageInsideIde({ moveFiles }));
+    const result = await ecosystem.resetStorageInsideIde({ moveFiles });
+    resetSpid3rBinCache();
+    res.json(result);
   } catch (err) {
     fail(res, err);
   }
@@ -400,6 +587,7 @@ app.post('/api/storage/migrate-legacy', async (req, res) => {
     const { deleteSource = false } = req.body || {};
     if (deleteSource) {
       await aiRuntime.stop();
+      await aiPool.shutdown();
     }
     res.json(await ecosystem.migrateLegacyModels({ deleteSource }));
   } catch (err) {
@@ -409,11 +597,16 @@ app.post('/api/storage/migrate-legacy', async (req, res) => {
 
 app.post('/api/storage/purge', async (req, res) => {
   try {
-    const { includeModels = true, includeSdks = true, includeToolchain = true, includeCache = true, includeLegacy = false } = req.body || {};
+    const { includeModels = true, includeSdks = true, includeToolchain = false, includeCache = true, includeLegacy = false } = req.body || {};
     if (includeModels) {
       await aiRuntime.stop();
+      await aiPool.shutdown();
     }
-    res.json(await ecosystem.purgeAllIdeData({ includeModels, includeSdks, includeToolchain, includeCache, includeLegacy }));
+    const result = await ecosystem.purgeAllIdeData({ includeModels, includeSdks, includeToolchain, includeCache, includeLegacy });
+    if (includeToolchain) {
+      resetSpid3rBinCache();
+    }
+    res.json(result);
   } catch (err) {
     fail(res, err);
   }
@@ -455,27 +648,34 @@ app.post('/api/toolchain/install', async (req, res) => {
   }
 });
 
-app.post(
-  '/api/toolchain/upload',
-  express.raw({ type: 'application/octet-stream', limit: '400mb' }),
-  async (req, res) => {
-    try {
-      const filename = String(req.query.filename || 'spid3r.tar.gz');
-      const version = req.query.version ? String(req.query.version) : undefined;
-      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
-        return fail(res, new Error('Missing raw binary archive body (Content-Type: application/octet-stream).'));
-      }
-      res.json(await toolchain.installUploadedArchive({ filename, version, buffer: req.body }));
-    } catch (err) {
-      fail(res, err);
-    }
+app.post('/api/toolchain/upload', async (req, res) => {
+  let staged = null;
+  try {
+    const filename = String(req.query.filename || 'spid3r.tar.gz');
+    const version = req.query.version ? String(req.query.version) : undefined;
+    const ext = filename.toLowerCase().endsWith('.zip') ? 'zip' : 'tar.gz';
+    staged = await streamUploadToFile(req, { ext, maxBytes: 400 * 1024 * 1024 });
+    res.json(await toolchain.installUploadedArchive({ filename, version, filePath: staged.filePath, sha256: staged.sha256 }));
+  } catch (err) {
+    fail(res, err);
+  } finally {
+    if (staged?.filePath) await fs.rm(staged.filePath, { force: true }).catch(() => {});
   }
-);
+});
 
 app.post('/api/toolchain/link', async (req, res) => {
   try {
     const { targetPath } = req.body || {};
     res.json(await toolchain.linkLocalBinary({ targetPath }));
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/toolchain/switch', async (req, res) => {
+  try {
+    const { version } = req.body || {};
+    res.json(await toolchain.switchVersion({ version }));
   } catch (err) {
     fail(res, err);
   }
@@ -490,59 +690,220 @@ app.post('/api/toolchain/delete', async (req, res) => {
   }
 });
 
+function readRawRequestBody(req, maxBytes = 32 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        reject(withStatus('Proxied request body too large.', 413));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+function rewritePreviewHtml(html, prefix) {
+  const baseTag = `<base href="${prefix}/">`;
+  let out = html.replace(
+    /(\b(?:href|src|action|poster)\s*=\s*["'])\/(?!\/|eco-preview\/)/gi,
+    `$1${prefix}/`
+  );
+  if (/<head\b[^>]*>/i.test(out)) {
+    out = out.replace(/<head\b[^>]*>/i, (m) => `${m}\n    ${baseTag}`);
+  } else {
+    out = `${baseTag}\n${out}`;
+  }
+  return out;
+}
+
+function rewritePreviewCss(css, prefix) {
+  return css.replace(/url\(\s*(['"]?)\/(?!\/|eco-preview\/)/gi, `url($1${prefix}/`);
+}
+
 // Same-origin iframe proxy for Live Preview so Spid3rWeb's `frame-ancestors 'none'`
 // security header stays intact in standalone mode while still rendering inside the IDE.
 app.use('/eco-preview/:target', async (req, res) => {
   try {
     const statuses = ecosystem.getServerStatuses();
     const target = req.params.target;
+    const prefix = `/eco-preview/${target}`;
+
+    // Never allow PWA Service Workers from mobile-preview to cache across IDE projects.
+    if (target === 'mobile-preview' && req.path === '/sw.js') {
+      return res
+        .status(200)
+        .type('application/javascript')
+        .set('Cache-Control', 'no-store')
+        .send(
+          'self.addEventListener("install",()=>self.skipWaiting());self.addEventListener("activate",e=>e.waitUntil(self.registration.unregister()));'
+        );
+    }
+
     const info = target === 'web' ? statuses.web : target === 'mobile-preview' ? statuses.mobilePreview : null;
     if (!info?.running || !info.port) {
       return res.status(503).type('html').send('<p style="font-family:sans-serif;padding:16px">Preview server is not running.</p>');
     }
-    const upstreamUrl = `http://127.0.0.1:${info.port}${req.url || '/'}`;
+    const upstreamPath = req.url && req.url.startsWith('/') ? req.url : `/${req.url || ''}`;
+    const upstreamUrl = `http://127.0.0.1:${info.port}${upstreamPath}`;
     const headers = { ...req.headers };
     delete headers.host;
     delete headers['accept-encoding'];
+    delete headers['content-length'];
+    delete headers.connection;
+    delete headers['transfer-encoding'];
+
     const init = {
       method: req.method,
       headers,
       redirect: 'manual',
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(15000),
     };
-    if (req.method !== 'GET' && req.method !== 'HEAD' && req.body && Object.keys(req.body).length > 0) {
-      init.body = JSON.stringify(req.body);
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const rawBody = await readRawRequestBody(req);
+      if (rawBody.length > 0) init.body = rawBody;
     }
+
     const up = await fetch(upstreamUrl, init);
     res.status(up.status);
     up.headers.forEach((val, key) => {
       const k = key.toLowerCase();
-      if (k === 'x-frame-options' || k === 'content-length' || k === 'content-encoding' || k === 'transfer-encoding') return;
+      if (
+        k === 'x-frame-options' ||
+        k === 'content-length' ||
+        k === 'content-encoding' ||
+        k === 'transfer-encoding' ||
+        k === 'cross-origin-opener-policy' ||
+        k === 'set-cookie'
+      ) {
+        return;
+      }
       if (k === 'content-security-policy') {
         const relaxed = val
           .replace(/frame-ancestors\s+'none'/gi, "frame-ancestors 'self'")
-          .replace(/cross-origin-opener-policy/gi, 'cross-origin-opener-policy');
+          .replace(/base-uri\s+'none'/gi, "base-uri 'self'")
+          .replace(/cross-origin-opener-policy[^;]*;?/gi, '');
         res.setHeader(key, relaxed);
         return;
       }
-      if (k === 'location' && val.startsWith('/')) {
-        res.setHeader(key, `/eco-preview/${target}${val}`);
+      if (k === 'location' && val.startsWith('/') && !val.startsWith('//') && !val.startsWith('/eco-preview/')) {
+        res.setHeader(key, `${prefix}${val}`);
         return;
       }
       res.setHeader(key, val);
     });
-    const buf = Buffer.from(await up.arrayBuffer());
-    res.send(buf);
+    const setCookies = typeof up.headers.getSetCookie === 'function' ? up.headers.getSetCookie() : [];
+    for (const cookie of setCookies) {
+      res.append('Set-Cookie', cookie);
+    }
+
+    const ctype = (up.headers.get('content-type') || '').toLowerCase();
+    const rawBuf = Buffer.from(await up.arrayBuffer());
+    if (ctype.includes('text/html')) {
+      const rewritten = rewritePreviewHtml(rawBuf.toString('utf8'), prefix);
+      res.send(Buffer.from(rewritten, 'utf8'));
+      return;
+    }
+    if (ctype.includes('text/css')) {
+      const rewritten = rewritePreviewCss(rawBuf.toString('utf8'), prefix);
+      res.send(Buffer.from(rewritten, 'utf8'));
+      return;
+    }
+    res.send(rawBuf);
   } catch (err) {
-    res.status(502).type('text').send(`Preview proxy error: ${err?.message || err}`);
+    res.status(err?.statusCode || 502).type('text').send(`Preview proxy error: ${err?.message || err}`);
   }
 });
 
 app.get('/api/ai/status', async (_req, res) => {
   try {
-    res.json({ ok: true, status: aiRuntime.status(), ...(await aiSummary()) });
+    res.json({ ok: true, status: aiRuntime.status(), pool: aiPool.status(), ...(await aiSummary()) });
   } catch (err) {
     fail(res, err);
+  }
+});
+
+app.get('/api/ai/settings', (_req, res) => {
+  try {
+    const cfg = getConfig();
+    res.json({
+      ok: true,
+      settings: {
+        threads: cfg.threads ?? null,
+        contextTokens: cfg.contextTokens,
+        temperatureChat: cfg.temperatureChat,
+        temperatureCode: cfg.temperatureCode,
+        gpuLayers: Number(cfg.gpuLayers ?? 0),
+        idleStopMinutes: cfg.idleStopMinutes,
+        autoRepair: cfg.autoRepair !== false,
+      },
+    });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/ai/settings', (req, res) => {
+  try {
+    const body = req.body || {};
+    const patch = {};
+    if ('threads' in body) {
+      if (body.threads === null || body.threads === '' || body.threads === 'auto') {
+        patch.threads = null;
+      } else {
+        const t = Math.round(Number(body.threads));
+        if (!Number.isFinite(t) || t < 1 || t > 64) throw new Error('threads must be between 1 and 64');
+        patch.threads = t;
+      }
+    }
+    if ('contextTokens' in body) {
+      const c = Math.round(Number(body.contextTokens));
+      if (!Number.isFinite(c) || c < 1024 || c > 131072) throw new Error('contextTokens must be between 1024 and 131072');
+      patch.contextTokens = c;
+    }
+    if ('temperatureChat' in body) {
+      const temp = Number(body.temperatureChat);
+      if (!Number.isFinite(temp) || temp < 0 || temp > 2) throw new Error('temperatureChat must be between 0 and 2');
+      patch.temperatureChat = Math.round(temp * 100) / 100;
+    }
+    if ('temperatureCode' in body) {
+      const temp = Number(body.temperatureCode);
+      if (!Number.isFinite(temp) || temp < 0 || temp > 2) throw new Error('temperatureCode must be between 0 and 2');
+      patch.temperatureCode = Math.round(temp * 100) / 100;
+    }
+    if ('gpuLayers' in body) {
+      const g = Math.round(Number(body.gpuLayers));
+      if (!Number.isFinite(g) || g < 0 || g > 256) throw new Error('gpuLayers must be between 0 and 256');
+      patch.gpuLayers = g;
+    }
+    if ('idleStopMinutes' in body) {
+      const m = Math.round(Number(body.idleStopMinutes));
+      if (!Number.isFinite(m) || m < 1 || m > 240) throw new Error('idleStopMinutes must be between 1 and 240');
+      patch.idleStopMinutes = m;
+    }
+    if ('autoRepair' in body) {
+      patch.autoRepair = Boolean(body.autoRepair);
+    }
+    const next = setConfigOverride(patch);
+    res.json({
+      ok: true,
+      settings: {
+        threads: next.threads ?? null,
+        contextTokens: next.contextTokens,
+        temperatureChat: next.temperatureChat,
+        temperatureCode: next.temperatureCode,
+        gpuLayers: Number(next.gpuLayers ?? 0),
+        idleStopMinutes: next.idleStopMinutes,
+        autoRepair: next.autoRepair !== false,
+      },
+    });
+  } catch (err) {
+    fail(res, err, 400);
   }
 });
 
@@ -564,7 +925,8 @@ app.post('/api/ai/providers/delete', async (req, res) => {
 app.post('/api/ai/patch', async (req, res) => {
   try {
     const { baseline, proposed, hintStart, hintEnd, mode } = req.body || {};
-    res.json(applyPatch(String(baseline ?? ''), String(proposed ?? ''), { hintStart, hintEnd, mode }));
+    const result = applyPatch(String(baseline ?? ''), String(proposed ?? ''), { hintStart, hintEnd, mode });
+    res.status(result.ok ? 200 : 422).json(result);
   } catch (err) {
     fail(res, err);
   }
@@ -574,11 +936,13 @@ app.post('/api/ai/patch', async (req, res) => {
 
 app.get('/api/fs/list', async (req, res) => {
   try {
+    const realRoot = canonicalWorkspaceRoot();
     const dir = safeResolve(req.query.path || '.');
+    const showHidden = req.query.showHidden === '1' || req.query.showHidden === 'true';
     const entries = await fs.readdir(dir, { withFileTypes: true });
     const items = await Promise.all(
       entries
-        .filter((e) => !e.name.startsWith('.') && e.name !== 'node_modules')
+        .filter((e) => e.name !== '.git' && e.name !== 'node_modules' && (showHidden || !e.name.startsWith('.')))
         .map(async (e) => {
           const full = path.join(dir, e.name);
           let size = 0;
@@ -592,7 +956,7 @@ app.get('/api/fs/list', async (req, res) => {
           }
           return {
             name: e.name,
-            path: path.relative(ecosystem.getWorkspaceRoot(), full).split(path.sep).join('/'),
+            path: path.relative(realRoot, full).split(path.sep).join('/'),
             isDir: e.isDirectory(),
             size,
             mtime,
@@ -600,7 +964,53 @@ app.get('/api/fs/list', async (req, res) => {
         })
     );
     items.sort((a, b) => (a.isDir === b.isDir ? a.name.localeCompare(b.name) : a.isDir ? -1 : 1));
-    res.json({ ok: true, path: path.relative(ecosystem.getWorkspaceRoot(), dir).split(path.sep).join('/'), items });
+    res.json({ ok: true, path: path.relative(realRoot, dir).split(path.sep).join('/'), items });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.get('/api/fs/files', async (req, res) => {
+  try {
+    const realRoot = canonicalWorkspaceRoot();
+    const showHidden = req.query.showHidden === '1' || req.query.showHidden === 'true';
+    const files = [];
+    const MAX_INDEX_FILES = 3000;
+    let truncated = false;
+
+    async function walk(dir) {
+      if (files.length >= MAX_INDEX_FILES) {
+        truncated = true;
+        return;
+      }
+      let entries;
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      entries.sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (files.length >= MAX_INDEX_FILES) {
+          truncated = true;
+          return;
+        }
+        if (SEARCH_SKIP_DIRS.has(entry.name)) continue;
+        if (entry.name.startsWith('.') && !showHidden && entry.name !== '.env' && entry.name !== '.env.example' && entry.name !== '.gitignore') {
+          if (entry.isDirectory() || entry.name.startsWith('.')) continue;
+        }
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full);
+        } else if (entry.isFile()) {
+          const relPath = path.relative(realRoot, full).split(path.sep).join('/');
+          files.push({ path: relPath, name: entry.name });
+        }
+      }
+    }
+
+    await walk(realRoot);
+    res.json({ ok: true, files, truncated });
   } catch (err) {
     fail(res, err);
   }
@@ -609,10 +1019,19 @@ app.get('/api/fs/list', async (req, res) => {
 app.get('/api/fs/read', async (req, res) => {
   try {
     const file = safeResolve(req.query.path);
-    const stat = await fs.stat(file);
-    if (stat.size > 8 * 1024 * 1024) throw new Error('file too large to open (>8 MB)');
-    const content = await fs.readFile(file, 'utf8');
-    res.json({ ok: true, path: req.query.path, content });
+    let stat;
+    try {
+      stat = await fs.stat(file);
+    } catch (err) {
+      if (err?.code === 'ENOENT') throw withStatus(`file not found: ${req.query.path}`, 404);
+      throw err;
+    }
+    if (!stat.isFile()) throw withStatus(`not a file: ${req.query.path}`, 400);
+    if (stat.size > 8 * 1024 * 1024) throw withStatus('file too large to open (>8 MB)', 413);
+    const buf = await fs.readFile(file);
+    const sample = buf.subarray(0, 8192);
+    if (sample.includes(0)) throw withStatus('binary files cannot be opened as UTF-8 text', 415);
+    res.json({ ok: true, path: req.query.path, content: buf.toString('utf8') });
   } catch (err) {
     fail(res, err, 404);
   }
@@ -620,9 +1039,10 @@ app.get('/api/fs/read', async (req, res) => {
 
 app.post('/api/fs/write', async (req, res) => {
   try {
-    const file = assertWritable(safeResolve(req.body.path));
+    const body = req.body || {};
+    const file = assertWritable(safeResolve(body.path));
     await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, req.body.content ?? '', 'utf8');
+    await fs.writeFile(file, body.content ?? '', 'utf8');
     res.json({ ok: true });
   } catch (err) {
     fail(res, err);
@@ -631,7 +1051,8 @@ app.post('/api/fs/write', async (req, res) => {
 
 app.post('/api/fs/mkdir', async (req, res) => {
   try {
-    await fs.mkdir(assertWritable(safeResolve(req.body.path)), { recursive: true });
+    const body = req.body || {};
+    await fs.mkdir(assertWritable(safeResolve(body.path)), { recursive: true });
     res.json({ ok: true });
   } catch (err) {
     fail(res, err);
@@ -640,8 +1061,9 @@ app.post('/api/fs/mkdir', async (req, res) => {
 
 app.post('/api/fs/rename', async (req, res) => {
   try {
-    const from = assertWritable(safeResolve(req.body.from));
-    const to = assertWritable(safeResolve(req.body.to));
+    const body = req.body || {};
+    const from = assertWritable(safeResolve(body.from));
+    const to = assertWritable(safeResolve(body.to));
     await fs.rename(from, to);
     res.json({ ok: true });
   } catch (err) {
@@ -651,10 +1073,11 @@ app.post('/api/fs/rename', async (req, res) => {
 
 app.post('/api/fs/delete', async (req, res) => {
   try {
-    const target = assertWritable(safeResolve(req.body.path));
+    const body = req.body || {};
+    const target = assertWritable(safeResolve(body.path));
     // Deleting the workspace root would take the whole project with it.
-    if (path.resolve(target) === path.resolve(ecosystem.getWorkspaceRoot())) {
-      throw new Error('refusing to delete the workspace root');
+    if (sameFsPath(target, canonicalWorkspaceRoot())) {
+      throw withStatus('refusing to delete the workspace root', 403);
     }
     await fs.rm(target, { recursive: true, force: false });
     res.json({ ok: true });
@@ -668,18 +1091,74 @@ const MAX_SEARCH_FILE_BYTES = 512 * 1024;
 const MAX_SEARCH_MATCHES = 200;
 const MAX_SEARCH_PER_FILE = 20;
 
+function globToRegExp(glob) {
+  const normalized = String(glob || '').trim().replace(/\\/g, '/');
+  if (!normalized) return null;
+  let re = '';
+  for (let i = 0; i < normalized.length; i += 1) {
+    const ch = normalized[i];
+    if (ch === '*') {
+      if (normalized[i + 1] === '*') {
+        re += '.*';
+        i += 1;
+        if (normalized[i + 1] === '/') i += 1;
+      } else {
+        re += '[^/]*';
+      }
+    } else if (ch === '?') {
+      re += '[^/]';
+    } else {
+      re += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return new RegExp(`(?:^|/)${re}$`, 'i');
+}
+
+function parseGlobList(raw) {
+  return String(raw || '')
+    .split(',')
+    .map((s) => globToRegExp(s))
+    .filter(Boolean);
+}
+
+function matchesSearchFilters(relPath, includeRes, excludeRes) {
+  if (includeRes.length > 0 && !includeRes.some((r) => r.test(relPath))) return false;
+  if (excludeRes.length > 0 && excludeRes.some((r) => r.test(relPath))) return false;
+  return true;
+}
+
+function buildSearchRegex(query, { caseSensitive = false, wholeWord = false, regex = false } = {}) {
+  const escaped = regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const wrapped = wholeWord ? `\\b(?:${escaped})\\b` : escaped;
+  try {
+    return new RegExp(wrapped, caseSensitive ? 'g' : 'gi');
+  } catch (err) {
+    throw withStatus(`invalid regular expression: ${err?.message || err}`, 400);
+  }
+}
+
 app.get('/api/fs/search', async (req, res) => {
   try {
     const query = String(req.query.q ?? '').trim();
     if (!query) {
-      return res.json({ ok: true, query: '', matches: [] });
+      return res.json({ ok: true, query: '', matches: [], truncated: false });
     }
-    const wsRoot = ecosystem.getWorkspaceRoot();
-    const needle = query.toLowerCase();
+    const caseSensitive = req.query.case === '1' || req.query.case === 'true';
+    const wholeWord = req.query.word === '1' || req.query.word === 'true';
+    const regex = req.query.regex === '1' || req.query.regex === 'true';
+    const includeRes = parseGlobList(req.query.include);
+    const excludeRes = parseGlobList(req.query.exclude);
+    const matcher = buildSearchRegex(query, { caseSensitive, wholeWord, regex });
+
+    const realRoot = canonicalWorkspaceRoot();
     const matches = [];
+    let truncated = false;
 
     async function walk(dir) {
-      if (matches.length >= MAX_SEARCH_MATCHES) return;
+      if (matches.length >= MAX_SEARCH_MATCHES) {
+        truncated = true;
+        return;
+      }
       let entries;
       try {
         entries = await fs.readdir(dir, { withFileTypes: true });
@@ -688,7 +1167,10 @@ app.get('/api/fs/search', async (req, res) => {
       }
       entries.sort((a, b) => a.name.localeCompare(b.name));
       for (const entry of entries) {
-        if (matches.length >= MAX_SEARCH_MATCHES) return;
+        if (matches.length >= MAX_SEARCH_MATCHES) {
+          truncated = true;
+          return;
+        }
         if (entry.name.startsWith('.') && entry.name !== '.env' && entry.name !== '.env.example') {
           if (SEARCH_SKIP_DIRS.has(entry.name) || entry.isDirectory()) continue;
         }
@@ -697,6 +1179,8 @@ app.get('/api/fs/search', async (req, res) => {
         if (entry.isDirectory()) {
           await walk(full);
         } else if (entry.isFile()) {
+          const relPath = path.relative(realRoot, full).split(path.sep).join('/');
+          if (!matchesSearchFilters(relPath, includeRes, excludeRes)) continue;
           let st;
           try {
             st = await fs.stat(full);
@@ -711,29 +1195,115 @@ app.get('/api/fs/search', async (req, res) => {
             continue;
           }
           if (buf.includes(0)) continue; // skip binary files
-          const relPath = path.relative(wsRoot, full).split(path.sep).join('/');
           const lines = buf.toString('utf8').split(/\r?\n/);
           let fileHits = 0;
           for (let i = 0; i < lines.length; i += 1) {
             const lineText = lines[i];
-            const idx = lineText.toLowerCase().indexOf(needle);
-            if (idx !== -1) {
+            matcher.lastIndex = 0;
+            const m = matcher.exec(lineText);
+            if (m && m[0].length > 0) {
               matches.push({
                 path: relPath,
                 line: i + 1,
-                col: idx + 1,
+                col: m.index + 1,
                 text: lineText.slice(0, 260),
               });
               fileHits += 1;
-              if (fileHits >= MAX_SEARCH_PER_FILE || matches.length >= MAX_SEARCH_MATCHES) break;
+              if (fileHits >= MAX_SEARCH_PER_FILE || matches.length >= MAX_SEARCH_MATCHES) {
+                truncated = true;
+                break;
+              }
             }
           }
         }
       }
     }
 
-    await walk(wsRoot);
-    res.json({ ok: true, query, matches });
+    await walk(realRoot);
+    res.json({ ok: true, query, matches, truncated });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/fs/replace', async (req, res) => {
+  try {
+    const body = req.body || {};
+    const query = String(body.query ?? '');
+    if (!query.trim()) throw withStatus('query is required', 400);
+    const replacement = String(body.replacement ?? '');
+    const caseSensitive = Boolean(body.caseSensitive);
+    const wholeWord = Boolean(body.wholeWord);
+    const regex = Boolean(body.regex);
+    const includeRes = parseGlobList(body.include);
+    const excludeRes = parseGlobList(body.exclude);
+    const matcher = buildSearchRegex(query, { caseSensitive, wholeWord, regex });
+
+    const realRoot = canonicalWorkspaceRoot();
+    const MAX_REPLACE_FILES = 500;
+    const updatedPaths = [];
+    let replacements = 0;
+
+    async function tryReplaceFile(full) {
+      if (updatedPaths.length >= MAX_REPLACE_FILES) return;
+      assertWritable(full);
+      const relPath = path.relative(realRoot, full).split(path.sep).join('/');
+      if (!matchesSearchFilters(relPath, includeRes, excludeRes)) return;
+      let st;
+      try {
+        st = await fs.stat(full);
+      } catch {
+        return;
+      }
+      if (!st.isFile() || st.size > MAX_SEARCH_FILE_BYTES) return;
+      const buf = await fs.readFile(full);
+      if (buf.includes(0)) return;
+      const original = buf.toString('utf8');
+      matcher.lastIndex = 0;
+      let fileCount = 0;
+      const updated = original.replace(matcher, (...args) => {
+        const matchStr = args[0];
+        if (!matchStr) return matchStr;
+        fileCount += 1;
+        return regex ? matchStr.replace(new RegExp(matcher.source, matcher.flags.replace('g', '')), replacement) : replacement;
+      });
+      if (fileCount > 0 && updated !== original) {
+        await fs.writeFile(full, updated, 'utf8');
+        replacements += fileCount;
+        updatedPaths.push(relPath);
+      }
+    }
+
+    if (Array.isArray(body.paths) && body.paths.length > 0) {
+      for (const rel of body.paths) {
+        if (updatedPaths.length >= MAX_REPLACE_FILES) break;
+        const full = assertWritable(safeResolve(rel));
+        await tryReplaceFile(full);
+      }
+    } else {
+      async function walk(dir) {
+        if (updatedPaths.length >= MAX_REPLACE_FILES) return;
+        let entries;
+        try {
+          entries = await fs.readdir(dir, { withFileTypes: true });
+        } catch {
+          return;
+        }
+        for (const entry of entries) {
+          if (updatedPaths.length >= MAX_REPLACE_FILES) return;
+          if (SEARCH_SKIP_DIRS.has(entry.name)) continue;
+          if (entry.name.startsWith('.') && entry.name !== '.env' && entry.name !== '.env.example') {
+            if (entry.isDirectory()) continue;
+          }
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) await walk(full);
+          else if (entry.isFile()) await tryReplaceFile(full);
+        }
+      }
+      await walk(realRoot);
+    }
+
+    res.json({ ok: true, filesChanged: updatedPaths.length, replacements, updatedPaths });
   } catch (err) {
     fail(res, err);
   }
@@ -742,7 +1312,7 @@ app.get('/api/fs/search', async (req, res) => {
 app.post('/api/fs/reveal', async (req, res) => {
   try {
     const abs = safeResolve(req.body?.path || '.');
-    const rel = path.relative(ecosystem.getWorkspaceRoot(), abs).split(path.sep).join('/') || '.';
+    const rel = path.relative(canonicalWorkspaceRoot(), abs).split(path.sep).join('/') || '.';
     if (process.env.SPID3R_NO_OPEN !== '1') {
       const target = existsSync(abs) ? abs : path.dirname(abs);
       if (process.platform === 'win32') {
@@ -768,7 +1338,8 @@ app.post('/api/fs/reveal', async (req, res) => {
  * Maps a logical action to real spid3r argv.
  * Order matters: options must precede the script path.
  */
-function buildArgs({ action, file, engine, jit, extra = [] }) {
+function buildArgs({ action, file, engine, jit, extra }) {
+  const safeExtra = Array.isArray(extra) ? extra.map(String) : [];
   const eng = engine || 'vm';
   // --jit is a VM-only modifier and is silently ignored under --prof/--coverage,
   // so it is only emitted for a plain run on the vm engine.
@@ -776,27 +1347,27 @@ function buildArgs({ action, file, engine, jit, extra = [] }) {
 
   switch (action) {
     case 'run':
-      return ['run', `--engine=${eng}`, ...jitFlag, ...extra, file];
+      return ['run', `--engine=${eng}`, ...jitFlag, ...safeExtra, file];
     case 'run-prof':
       // Opcode profiling requires the VM engine (--tree/--native do not emit opcode tables).
-      return ['run', '--engine=vm', '--prof', ...extra, file];
+      return ['run', '--engine=vm', '--prof', ...safeExtra, file];
     case 'run-coverage':
       // Line coverage is supported strictly by the VM engine.
-      return ['run', '--engine=vm', '--coverage', ...extra, file];
+      return ['run', '--engine=vm', '--coverage', ...safeExtra, file];
     case 'check':
       return ['check', file, '--json'];
     case 'fmt':
       return ['fmt', file];
     case 'build':
-      return ['build', file, '--release', ...extra];
+      return ['build', file, '--release', ...safeExtra];
     case 'compile':
-      return ['compile', file, ...extra];
+      return ['compile', file, ...safeExtra];
     case 'disasm':
       return ['disasm', file];
     case 'bundle-wasm':
-      return ['bundle', file, '--target', 'wasm', ...extra];
+      return ['bundle', file, '--target', 'wasm', ...safeExtra];
     case 'test':
-      return ['test', '--format', 'json'];
+      return ['test', '--format', 'json', ...safeExtra];
     case 'version':
       return ['--version'];
     default:
@@ -855,10 +1426,25 @@ function assertRunnableFile(abs) {
   throw new Error(`${path.relative(ecosystem.getWorkspaceRoot(), abs) || path.basename(abs)} does not exist.${hint}`);
 }
 
+const BLOCKED_USER_ENV = new Set(['PATH', 'COMSPEC', 'NODE_OPTIONS', 'SPID3R_BIN', 'LD_PRELOAD', 'LD_LIBRARY_PATH']);
+
+function sanitizeUserEnv(rawEnv) {
+  const out = {};
+  if (!rawEnv || typeof rawEnv !== 'object' || Array.isArray(rawEnv)) return out;
+  for (const [k, v] of Object.entries(rawEnv)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) continue;
+    if (BLOCKED_USER_ENV.has(k.toUpperCase())) continue;
+    if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+      out[k] = String(v);
+    }
+  }
+  return out;
+}
+
 app.post('/api/exec', async (req, res) => {
   try {
     const wsRoot = ecosystem.getWorkspaceRoot();
-    const { action, file, engine, jit, extra } = req.body || {};
+    const { action, file, engine, jit, extra, env } = req.body || {};
     if (!FILELESS_ACTIONS.has(action) && !file) throw new Error('file is required');
     const resolved = file ? safeResolve(file) : undefined;
     if (resolved && NEEDS_EXISTING_FILE.has(action)) assertRunnableFile(resolved);
@@ -866,10 +1452,80 @@ app.post('/api/exec', async (req, res) => {
     const started = Date.now();
     const result = await runSpid3rBuffered(args, {
       cwd: wsRoot,
-      env: ecosystem.buildSpid3rEnv(wsRoot),
+      env: { ...ecosystem.buildSpid3rEnv(wsRoot), ...sanitizeUserEnv(env) },
       timeout: 60000,
     });
     res.json({ ok: true, ...result, durationMs: Date.now() - started, argv: args });
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+// ---------------------------------------------------------------- git / source control
+
+app.get('/api/git/status', async (_req, res) => {
+  try {
+    const status = await getGitStatus(ecosystem.getWorkspaceRoot());
+    res.json(status);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.get('/api/git/diff', async (req, res) => {
+  try {
+    const relPath = String(req.query.path || '');
+    const staged = req.query.staged === '1' || req.query.staged === 'true';
+    const result = await getGitDiff(ecosystem.getWorkspaceRoot(), safeResolve, relPath, staged);
+    res.json(result);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/git/stage', async (req, res) => {
+  try {
+    const { paths, path: singlePath, all } = req.body || {};
+    const status = await gitStage(ecosystem.getWorkspaceRoot(), safeResolve, paths ?? singlePath, Boolean(all));
+    res.json(status);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/git/unstage', async (req, res) => {
+  try {
+    const { paths, path: singlePath, all } = req.body || {};
+    const status = await gitUnstage(ecosystem.getWorkspaceRoot(), safeResolve, paths ?? singlePath, Boolean(all));
+    res.json(status);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/git/discard', async (req, res) => {
+  try {
+    const target = req.body?.path;
+    const status = await gitDiscard(ecosystem.getWorkspaceRoot(), safeResolve, target);
+    res.json(status);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/git/commit', async (req, res) => {
+  try {
+    const status = await gitCommit(ecosystem.getWorkspaceRoot(), req.body?.message);
+    res.json(status);
+  } catch (err) {
+    fail(res, err);
+  }
+});
+
+app.post('/api/git/init', async (_req, res) => {
+  try {
+    const status = await gitInit(ecosystem.getWorkspaceRoot());
+    res.json(status);
   } catch (err) {
     fail(res, err);
   }
@@ -970,9 +1626,16 @@ const aiPool = new DualModelPool({ onLog: (msg) => console.log(msg) });
 // TerminateProcess bypasses all of them — that residual is recorded in
 // plan §14 Phase 9, and the graceful paths are what the launcher and tests use.
 const fsWatchClients = new Set();
+const activeDisposers = new Set();
+const pendingWatchPaths = new Set();
 let activeFsWatcher = null;
 let fsWatchTimer = null;
 let watchedRoot = '';
+
+function registerDisposer(fn) {
+  activeDisposers.add(fn);
+  return () => activeDisposers.delete(fn);
+}
 
 function shouldIgnoreWatchPath(relPath) {
   if (!relPath) return false;
@@ -996,9 +1659,12 @@ function broadcastFsChange(relPath) {
   }
 }
 
-function bindWorkspaceWatcher() {
-  const wsRoot = ecosystem.getWorkspaceRoot();
-  if (watchedRoot === wsRoot && activeFsWatcher) return;
+function closeWorkspaceWatcher() {
+  if (fsWatchTimer) {
+    clearTimeout(fsWatchTimer);
+    fsWatchTimer = null;
+  }
+  pendingWatchPaths.clear();
   if (activeFsWatcher) {
     try {
       activeFsWatcher.close();
@@ -1007,17 +1673,33 @@ function bindWorkspaceWatcher() {
     }
     activeFsWatcher = null;
   }
+  watchedRoot = '';
+}
+
+function bindWorkspaceWatcher() {
+  const wsRoot = ecosystem.getWorkspaceRoot();
+  if (watchedRoot === wsRoot && activeFsWatcher) return;
+  closeWorkspaceWatcher();
   watchedRoot = wsRoot;
   if (!existsSync(wsRoot)) return;
   try {
     activeFsWatcher = fsWatch(wsRoot, { recursive: true }, (_eventType, filename) => {
       const rel = filename ? String(filename).split(path.sep).join('/') : '';
       if (shouldIgnoreWatchPath(rel)) return;
+      pendingWatchPaths.add(rel);
       if (fsWatchTimer) clearTimeout(fsWatchTimer);
       fsWatchTimer = setTimeout(() => {
         fsWatchTimer = null;
-        broadcastFsChange(rel);
-        if (rel) void invalidateWorkspaceSymbolGraph(wsRoot, rel);
+        const batch = [...pendingWatchPaths];
+        pendingWatchPaths.clear();
+        if (batch.length === 0) {
+          broadcastFsChange('');
+          return;
+        }
+        for (const changed of batch) {
+          broadcastFsChange(changed);
+          if (changed) void invalidateWorkspaceSymbolGraph(wsRoot, changed);
+        }
       }, 250);
     });
     activeFsWatcher.on('error', () => {
@@ -1032,6 +1714,19 @@ const stopAi = () => {
   aiRuntime.shutdown();
   aiPool.shutdown();
   void ecosystem.stopAllEcosystemServers();
+  for (const dispose of [...activeDisposers]) {
+    try {
+      dispose();
+    } catch {
+      /* ignore */
+    }
+  }
+  activeDisposers.clear();
+  if (fsWatchTimer) {
+    clearTimeout(fsWatchTimer);
+    fsWatchTimer = null;
+  }
+  pendingWatchPaths.clear();
   if (activeFsWatcher) {
     try {
       activeFsWatcher.close();
@@ -1069,7 +1764,14 @@ process.on('SIGBREAK', () => {
 });
 
 server.on('upgrade', (req, socket, head) => {
-  const { pathname } = new URL(req.url, 'http://localhost');
+  let pathname = '';
+  try {
+    pathname = new URL(req.url || '/', 'http://localhost').pathname;
+  } catch {
+    socket.write('HTTP/1.1 400 Bad Request\r\n\r\n');
+    socket.destroy();
+    return;
+  }
 
   // Same trust boundary as the REST surface: a WebSocket that spawns a shell
   // must not be reachable from a page on another origin.
@@ -1077,6 +1779,70 @@ server.on('upgrade', (req, socket, head) => {
     console.warn(`[ws] rejected upgrade ${pathname}: host=${req.headers.host} origin=${req.headers.origin}`);
     socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
     socket.destroy();
+    return;
+  }
+
+  if (pathname.startsWith('/eco-preview/')) {
+    const match = /^\/eco-preview\/(web|mobile-preview)(?:\/(.*))?$/.exec(pathname);
+    if (!match) {
+      socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const target = match[1];
+    const statuses = ecosystem.getServerStatuses();
+    const info = target === 'web' ? statuses.web : statuses.mobilePreview;
+    if (!info?.running || !info.port) {
+      socket.write('HTTP/1.1 503 Service Unavailable\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const prefix = `/eco-preview/${target}`;
+    const rawUrl = req.url || '/';
+    const strippedUrl = rawUrl.startsWith(prefix) ? rawUrl.slice(prefix.length) || '/' : '/';
+    const upstreamPath = strippedUrl.startsWith('/') ? strippedUrl : `/${strippedUrl}`;
+
+    const upstream = net.connect(info.port, '127.0.0.1');
+    upstream.on('connect', () => {
+      const lines = [`${req.method || 'GET'} ${upstreamPath} HTTP/1.1`];
+      for (let i = 0; i < req.rawHeaders.length; i += 2) {
+        const name = req.rawHeaders[i];
+        const value = req.rawHeaders[i + 1];
+        if (name.toLowerCase() === 'host') {
+          lines.push(`${name}: 127.0.0.1:${info.port}`);
+        } else {
+          lines.push(`${name}: ${value}`);
+        }
+      }
+      lines.push('', '');
+      upstream.write(lines.join('\r\n'));
+      if (head && head.length) upstream.write(head);
+      socket.pipe(upstream);
+      upstream.pipe(socket);
+    });
+    const tearDown = () => {
+      try {
+        socket.destroy();
+      } catch {
+        /* ignore */
+      }
+      try {
+        upstream.destroy();
+      } catch {
+        /* ignore */
+      }
+    };
+    upstream.on('error', () => {
+      try {
+        socket.write('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      } catch {
+        /* ignore */
+      }
+      tearDown();
+    });
+    socket.on('error', tearDown);
+    socket.on('close', tearDown);
+    upstream.on('close', tearDown);
     return;
   }
 
@@ -1095,17 +1861,23 @@ wss.on('connection', (ws, req, pathname) => {
   const spid3rEnv = ecosystem.buildSpid3rEnv(wsRoot);
 
   if (pathname === '/lsp') {
-    attachJsonRpcProxy(ws, { bin, args: ['lsp'], cwd: wsRoot, env: spid3rEnv, label: 'lsp' });
+    const proxy = attachJsonRpcProxy(ws, { bin, args: ['lsp'], cwd: wsRoot, env: spid3rEnv, label: 'lsp' });
+    const unregister = registerDisposer(() => proxy.dispose());
+    ws.on('close', unregister);
+    ws.on('error', unregister);
     return;
   }
 
   if (pathname === '/dap') {
-    attachJsonRpcProxy(ws, { bin, args: ['debug', '--dap'], cwd: wsRoot, env: spid3rEnv, label: 'dap' });
+    const proxy = attachJsonRpcProxy(ws, { bin, args: ['debug', '--dap'], cwd: wsRoot, env: spid3rEnv, label: 'dap' });
+    const unregister = registerDisposer(() => proxy.dispose());
+    ws.on('close', unregister);
+    ws.on('error', unregister);
     return;
   }
 
   if (pathname === '/exec') {
-    handleExecSocket(ws, bin);
+    handleExecSocket(ws);
     return;
   }
 
@@ -1154,8 +1926,17 @@ function warmChatEngine() {
 }
 
 /** Streaming command execution with cancellation. */
-function handleExecSocket(ws, bin) {
+function handleExecSocket(ws) {
   let current = null;
+  const cleanup = () => {
+    try {
+      current?.kill();
+    } catch {
+      /* ignore */
+    }
+    current = null;
+  };
+  const unregister = registerDisposer(cleanup);
 
   ws.on('message', (raw) => {
     let msg;
@@ -1166,12 +1947,12 @@ function handleExecSocket(ws, bin) {
     }
 
     if (msg.type === 'kill') {
-      current?.kill();
-      current = null;
+      cleanup();
       return;
     }
 
     if (msg.type !== 'start') return;
+    const { bin } = resolveSpid3rBin();
     if (!bin) {
       ws.send(JSON.stringify({ type: 'stderr', data: 'spid3r executable not found.\n' }));
       ws.send(JSON.stringify({ type: 'exit', code: -1 }));
@@ -1180,6 +1961,9 @@ function handleExecSocket(ws, bin) {
 
     let args;
     try {
+      if (!FILELESS_ACTIONS.has(msg.action) && !msg.file) {
+        throw new Error('file is required');
+      }
       const resolved = msg.file ? safeResolve(msg.file) : undefined;
       if (resolved && NEEDS_EXISTING_FILE.has(msg.action)) assertRunnableFile(resolved);
       args = buildArgs({
@@ -1202,37 +1986,41 @@ function handleExecSocket(ws, bin) {
     // and leave the first child running with no handle to stop it — it would
     // keep writing to this socket and burn CPU until the process group died.
     // Kill the previous run first; the client treats that exit as stale.
-    if (current) {
-      current.kill();
-      current = null;
-    }
+    cleanup();
     ws.send(JSON.stringify({ type: 'start', argv: args }));
 
     const wsRoot = ecosystem.getWorkspaceRoot();
     const child = spawn(bin, args, {
       cwd: wsRoot,
       windowsHide: true,
-      env: { ...process.env, NO_COLOR: '1', ...ecosystem.buildSpid3rEnv(wsRoot) },
+      env: { ...process.env, NO_COLOR: '1', ...ecosystem.buildSpid3rEnv(wsRoot), ...sanitizeUserEnv(msg.env) },
     });
     current = child;
 
     child.stdout.on('data', (d) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'stdout', data: d.toString() })));
     child.stderr.on('data', (d) => ws.readyState === 1 && ws.send(JSON.stringify({ type: 'stderr', data: d.toString() })));
     child.on('error', (err) => {
+      if (current === child) current = null;
       ws.readyState === 1 && ws.send(JSON.stringify({ type: 'stderr', data: `spawn error: ${err.message}\n` }));
     });
     child.on('close', (code) => {
-      current = null;
+      if (current === child) current = null;
       if (ws.readyState === 1) {
         ws.send(JSON.stringify({ type: 'exit', code, durationMs: Date.now() - started }));
       }
     });
   });
 
-  ws.on('close', () => current?.kill());
+  ws.on('close', () => {
+    unregister();
+    cleanup();
+  });
   // Without an error listener, a socket reset becomes an unhandled 'error'
   // event and takes the bridge down with it.
-  ws.on('error', () => current?.kill());
+  ws.on('error', () => {
+    unregister();
+    cleanup();
+  });
 }
 
 /**
@@ -1251,9 +2039,8 @@ function resolveShellBinary(shellOpt) {
       const candidates = [
         'C:\\Program Files\\Git\\bin\\bash.exe',
         'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
-        'bash.exe',
       ];
-      return candidates.find((p) => p === 'bash.exe' || existsSync(p)) || defaultShell;
+      return candidates.find((p) => existsSync(p)) || defaultShell;
     }
     return defaultShell;
   }
@@ -1270,6 +2057,12 @@ async function handleTermSocket(ws, req) {
   try {
     const parsedUrl = new URL(req?.url || '/term', 'http://localhost');
     shellOpt = parsedUrl.searchParams.get('shell') || 'default';
+    const cwdParam = parsedUrl.searchParams.get('cwd');
+    if (cwdParam) {
+      const candidate = safeResolve(cwdParam);
+      const st = await fs.stat(candidate).catch(() => null);
+      if (st?.isDirectory()) cwd = candidate;
+    }
   } catch {
     shellOpt = 'default';
   }
@@ -1284,7 +2077,7 @@ async function handleTermSocket(ws, req) {
   }
 
   if (!pty) {
-    return handleLineShell(ws);
+    return handleLineShell(ws, shellOpt, cwd);
   }
 
   // The socket may have closed during the await above. Registering handlers on a
@@ -1315,21 +2108,22 @@ async function handleTermSocket(ws, req) {
         });
       } catch (err) {
         send({ type: 'stderr', data: `terminal unavailable: ${err.message}\n` });
-        send({ type: 'ready', cwd, pty: false });
-        return handleLineShell(ws);
+        return handleLineShell(ws, shellOpt, cwd);
       }
     } else {
       // A bad COMSPEC or a missing ConPTY must not take the whole bridge down.
       send({ type: 'stderr', data: `terminal unavailable: ${firstErr.message}\n` });
-      send({ type: 'ready', cwd, pty: false });
-      return handleLineShell(ws);
+      return handleLineShell(ws, shellOpt, cwd);
     }
   }
 
+  let exited = false;
+  let killed = false;
   send({ type: 'ready', cwd, pty: true });
 
   proc.onData((data) => send({ type: 'stdout', data }));
   proc.onExit(({ exitCode }) => {
+    exited = true;
     send({ type: 'exit', code: exitCode });
     try {
       ws.close();
@@ -1339,14 +2133,20 @@ async function handleTermSocket(ws, req) {
   });
 
   ws.on('message', (raw) => {
+    if (exited || killed) return;
     let msg;
     try {
       msg = JSON.parse(raw.toString());
     } catch {
       return;
     }
-    if (msg.type === 'input') proc.write(msg.data);
-    else if (msg.type === 'resize' && msg.cols > 0 && msg.rows > 0) {
+    if (msg.type === 'input' && typeof msg.data === 'string') {
+      try {
+        proc.write(msg.data);
+      } catch {
+        /* pty already gone */
+      }
+    } else if (msg.type === 'resize' && msg.cols > 0 && msg.rows > 0) {
       try {
         proc.resize(msg.cols, msg.rows);
       } catch {
@@ -1355,22 +2155,85 @@ async function handleTermSocket(ws, req) {
     }
   });
 
+  // Bypass node-pty's Win32 _getConsoleProcessList() fork (conpty_console_list_agent.js),
+  // which throws "Error: AttachConsole failed" on Node 26 / Windows when killing ConPTY.
   const killProc = () => {
-    try {
-      proc.kill();
-    } catch {
-      /* already dead */
+    if (killed) return;
+    killed = true;
+    if (process.platform === 'win32') {
+      if (!exited && proc.pid > 0) {
+        try {
+          const tk = spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+            windowsHide: true,
+            stdio: 'ignore',
+          });
+          tk.on('error', () => {});
+        } catch {
+          /* ignore */
+        }
+      }
+      const agent = proc._agent;
+      if (agent && agent._useConpty && !agent._useConptyDll) {
+        try {
+          agent._inSocket?.destroy?.();
+        } catch {}
+        try {
+          agent._outSocket?.destroy?.();
+        } catch {}
+        try {
+          agent._ptyNative?.kill?.(agent._pty, false);
+        } catch {}
+        try {
+          agent._conoutSocketWorker?.dispose?.();
+        } catch {}
+        return;
+      }
+    }
+    if (!exited) {
+      try {
+        proc.kill();
+      } catch {
+        /* already dead */
+      }
     }
   };
-  ws.on('close', killProc);
-  ws.on('error', killProc);
+  const unregister = registerDisposer(killProc);
+  ws.on('close', () => {
+    unregister();
+    killProc();
+  });
+  ws.on('error', () => {
+    unregister();
+    killProc();
+  });
 }
 
 /** Dependency-free fallback: one shell per command, no ANSI. */
-function handleLineShell(ws) {
-  let cwd = ecosystem.getWorkspaceRoot();
+function handleLineShell(ws, shellOpt = 'default', initialCwd = null) {
+  let cwd = initialCwd || ecosystem.getWorkspaceRoot();
   const isWin = process.platform === 'win32';
   const send = (obj) => ws.readyState === 1 && ws.send(JSON.stringify(obj));
+  const children = new Set();
+
+  const killChildren = () => {
+    for (const child of children) {
+      try {
+        child.kill();
+      } catch {
+        /* ignore */
+      }
+    }
+    children.clear();
+  };
+  const unregister = registerDisposer(killChildren);
+  ws.on('close', () => {
+    unregister();
+    killChildren();
+  });
+  ws.on('error', () => {
+    unregister();
+    killChildren();
+  });
 
   send({ type: 'ready', cwd, pty: false });
 
@@ -1406,14 +2269,27 @@ function handleLineShell(ws) {
       return;
     }
 
-    const shell = isWin ? process.env.COMSPEC || 'cmd.exe' : process.env.SHELL || '/bin/sh';
-    const args = isWin ? ['/d', '/s', '/c', line] : ['-c', line];
+    const resolved = resolveShellBinary(shellOpt);
+    const lower = resolved.toLowerCase();
+    let args;
+    if (isWin) {
+      if (lower.includes('powershell') || lower.endsWith('pwsh')) args = ['-NoProfile', '-Command', line];
+      else if (lower.includes('bash')) args = ['-c', line];
+      else args = ['/d', '/s', '/c', line];
+    } else {
+      args = ['-c', line];
+    }
 
-    const child = spawn(shell, args, { cwd, windowsHide: true, env: { ...process.env, ...ecosystem.buildSpid3rEnv(cwd) } });
+    const child = spawn(resolved, args, { cwd, windowsHide: true, env: { ...process.env, ...ecosystem.buildSpid3rEnv(cwd) } });
+    children.add(child);
     child.stdout.on('data', (d) => send({ type: 'stdout', data: d.toString() }));
     child.stderr.on('data', (d) => send({ type: 'stderr', data: d.toString() }));
-    child.on('error', (err) => send({ type: 'stderr', data: `${err.message}\n` }));
+    child.on('error', (err) => {
+      children.delete(child);
+      send({ type: 'stderr', data: `${err.message}\n` });
+    });
     child.on('close', (code) => {
+      children.delete(child);
       send({ type: 'exit', code });
       send({ type: 'prompt', cwd });
     });
@@ -1455,9 +2331,9 @@ server.listen(PORT, HOST, async () => {
   // Resolve the toolchain version once, in the background, so the health
   // endpoint never has to spawn anything (see /api/info).
   primeSpid3rVersion();
+  await fs.mkdir(DEFAULT_WORKSPACE_ROOT, { recursive: true }).catch(() => {});
   bindWorkspaceWatcher();
   const { bin, source } = resolveSpid3rBin();
-  await fs.mkdir(DEFAULT_WORKSPACE_ROOT, { recursive: true }).catch(() => {});
   console.log(`\n  Spid3r Studio bridge`);
   console.log(`  http://${HOST}:${PORT}`);
   console.log(`  workspace : ${ecosystem.getWorkspaceRoot()}`);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type ToolchainStatusResponse } from '../lib/api';
+import { useFocusTrap } from '../lib/useFocusTrap';
 import { Codicon } from './icons';
 
 interface Props {
@@ -22,7 +23,10 @@ export function ToolchainSetupModal({ onClose, onToast }: Props) {
   const [linkInput, setLinkInput] = useState('');
   const [customUrl, setCustomUrl] = useState('');
   const [uploadVer, setUploadVer] = useState('');
+  const [confirmDel, setConfirmDel] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(dialogRef);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -136,7 +140,27 @@ export function ToolchainSetupModal({ onClose, onToast }: Props) {
     }
   };
 
+  const handleSwitchVersion = async (version: string) => {
+    setBusy(`use:${version}`);
+    try {
+      const res = await api.toolchainSwitch(version);
+      setStatus(res.status);
+      notifyChanged();
+      onToast(`Switched active Spid3r toolchain to v${version}`, 'success');
+    } catch (err) {
+      onToast(`Switch failed: ${(err as Error).message}`, 'error');
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const handleDelete = async (version: string) => {
+    if (confirmDel !== version) {
+      setConfirmDel(version);
+      setTimeout(() => setConfirmDel((cur) => (cur === version ? null : cur)), 5000);
+      return;
+    }
+    setConfirmDel(null);
     setBusy(`del:${version}`);
     try {
       const res = await api.toolchainDelete(version);
@@ -156,8 +180,16 @@ export function ToolchainSetupModal({ onClose, onToast }: Props) {
   };
 
   return (
-    <div className="scrim" onClick={onClose}>
-      <div className="modal modal--hub" onClick={(e) => e.stopPropagation()} data-testid="toolchain-setup">
+    <div
+      className="scrim"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Spid3r Language Toolchain"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div ref={dialogRef} className="modal modal--hub" onMouseDown={(e) => e.stopPropagation()} data-testid="toolchain-setup">
         <div className="modal__head">
           <div>
             <div className="modal__title">Spid3r Language Toolchain</div>
@@ -223,6 +255,11 @@ export function ToolchainSetupModal({ onClose, onToast }: Props) {
                 ? `Latest manifest release: Spid3r v${status.latestRelease.version} (${status.platformKey})`
                 : 'Fetch the official archive into the IDE folder (delete anytime on uninstall).'}
             </div>
+            {status?.updateAvailable && status.latestRelease && (
+              <div className="hub__env-banner" data-testid="toolchain-update-banner">
+                <strong>Update Available:</strong> Spid3r v{status.latestRelease.version} ({status.platformKey}) — currently v{status.version || 'none'}.
+              </div>
+            )}
             <div className="hub__row">
               <button
                 className="vsbutton"
@@ -310,31 +347,47 @@ export function ToolchainSetupModal({ onClose, onToast }: Props) {
               {status?.linkedPath && (
                 <button
                   className="vsbutton vsbutton--secondary"
+                  style={confirmDel === 'linked' ? { color: 'var(--error)' } : undefined}
                   disabled={Boolean(busy)}
                   onClick={() => void handleDelete('linked')}
                 >
-                  Unlink
+                  {confirmDel === 'linked' ? 'Confirm Unlink' : 'Unlink'}
                 </button>
               )}
             </div>
 
             {(status?.installedVersions?.length || 0) > 0 && (
               <div className="hub__versions">
-                {status!.installedVersions.map((v) => (
-                  <div key={v.version} className="hub__ver-row">
-                    <span>
-                      v{v.version} ({fmtBytes(v.bytes)})
-                      {v.active && <strong className="hub__ver-active"> · ACTIVE</strong>}
-                    </span>
-                    <button
-                      className="mini"
-                      disabled={Boolean(busy)}
-                      onClick={() => void handleDelete(v.version)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                ))}
+                {status!.installedVersions.map((v) => {
+                  const confirming = confirmDel === v.version;
+                  return (
+                    <div key={v.version} className="hub__ver-row">
+                      <span>
+                        v{v.version} ({fmtBytes(v.bytes)})
+                        {v.active && <strong className="hub__ver-active"> · ACTIVE</strong>}
+                      </span>
+                      <div className="hub__ver-actions">
+                        {!v.active && (
+                          <button
+                            className="mini"
+                            disabled={Boolean(busy)}
+                            onClick={() => void handleSwitchVersion(v.version)}
+                          >
+                            Use
+                          </button>
+                        )}
+                        <button
+                          className="mini"
+                          style={confirming ? { color: 'var(--error)' } : undefined}
+                          disabled={Boolean(busy)}
+                          onClick={() => void handleDelete(v.version)}
+                        >
+                          {confirming ? 'confirm delete' : 'Delete'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>

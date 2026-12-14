@@ -32,23 +32,23 @@
 
   --accent: #0078d4;
   --accent-hover: #026ec1;
-  --accent-muted: #04395e;
+  --accent-muted: #0a3659;
   --accent-fg: #ffffff;
 
   /* Status */
-  --error: #f14c4c;
-  --error-bg: #5a1d1d;
-  --warning: #cca700;
+  --error: #ff6b6b;
+  --error-bg: #3b1515;
+  --warning: #e5b800;
   --warning-bg: #352a05;
-  --info: #3794ff;
-  --info-bg: #063b49;
+  --info: #6cb6ff;
+  --info-bg: #0b2d42;
   --success: #89d185;
   --success-bg: #1e3a1e;
 
   /* Engine hues */
   --engine-tree: #89d185;
   --engine-vm: #0078d4;
-  --engine-native: #cca700;
+  --engine-native: #e5b800;
   --engine-wasm: #c586c0;
 
   /* Syntax — VS Code Dark+ */
@@ -131,6 +131,7 @@
   /* Typography */
   --font-ui: -apple-system, BlinkMacSystemFont, 'Segoe WPC', 'Segoe UI', system-ui, Ubuntu, 'Droid Sans', sans-serif;
   --font-mono: Consolas, 'Cascadia Mono', 'Courier New', monospace;
+  --mono: var(--font-mono);
   --fs-ui: 13px;
   --fs-small: 12px;
   --fs-mono: 14px;
@@ -151,9 +152,9 @@
   --bg-selected: #e4e6f1;
 
   --fg-primary: #3b3b3b;
-  --fg-secondary: #616161;
-  --fg-tertiary: #868686;
-  --fg-disabled: #a0a0a0;
+  --fg-secondary: #5c5c5c;
+  --fg-tertiary: #666666;
+  --fg-disabled: #8f8f8f;
   --fg-inverse: #ffffff;
 
   --border: #e5e5e5;
@@ -166,14 +167,20 @@
   --accent-muted: #cce5ff;
   --accent-fg: #ffffff;
 
-  --error: #e51400;
-  --error-bg: #f8d7da;
-  --warning: #bf8803;
-  --warning-bg: #fff3cd;
-  --info: #1a85ff;
-  --info-bg: #d6ebff;
-  --success: #388a34;
-  --success-bg: #d4edda;
+  --error: #b91c1c;
+  --error-bg: #fde8e8;
+  --warning: #7a4e00;
+  --warning-bg: #fff4d2;
+  --info: #0052a3;
+  --info-bg: #dceeff;
+  --success: #1b6e24;
+  --success-bg: #dff5e3;
+
+  /* Light Engine hues */
+  --engine-tree: #1b6e24;
+  --engine-vm: #005fb8;
+  --engine-native: #7a4e00;
+  --engine-wasm: #7a2e8a;
 
   /* Syntax — VS Code Light+ */
   --syn-keyword: #0000ff;

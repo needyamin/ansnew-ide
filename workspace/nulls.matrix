@@ -1,0 +1,5 @@
+public fn main() {
+    println("null: null");
+    println("none: none");
+    return 0;
+}

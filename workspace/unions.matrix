@@ -1,0 +1,7 @@
+public fn main() {
+    let x = 1 as int;
+    let y = "hi" as string;
+    println("int: " + str(x));
+    println("string: " + str(y));
+    return 0;
+}

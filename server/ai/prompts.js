@@ -564,7 +564,7 @@ export function parseFileSections(text) {
   // told to write `=== FILE: path.matrix`, and refusing that lost the whole
   // answer. The extension is required, which is what keeps a `------- SEARCH`
   // fence from being read as a section named "SEARCH".
-  const re = /^[ \t]*(?:={3,}|-{3,})[ \t]*(?:FILE:[ \t]*)?([\w./\\-]+\.(?:matrix|mt))[ \t]*$/gim;
+  const re = /^[ \t]*(?:={3,}|-{3,})[ \t]*(?:FILE:[ \t]*)?([\w./\\-]+\.(?:matrix|mt|json|html|css|js|ts|md|toml|txt))[ \t]*$/gim;
   const hits = [];
   let m;
   while ((m = re.exec(body)) !== null) {

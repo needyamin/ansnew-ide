@@ -22,12 +22,23 @@ export interface DiffLine {
 export function parseDiff(diff: string): DiffLine[] {
   if (!diff) return [];
   const out: DiffLine[] = [];
-  for (const line of diff.split('\n')) {
-    if (line.startsWith('@@')) out.push({ kind: 'hunk', text: line });
-    else if (line.startsWith('+++') || line.startsWith('---')) out.push({ kind: 'meta', text: line });
-    else if (line.startsWith('+')) out.push({ kind: 'add', text: line.slice(1) });
-    else if (line.startsWith('-')) out.push({ kind: 'del', text: line.slice(1) });
-    else out.push({ kind: 'ctx', text: line.startsWith(' ') ? line.slice(1) : line });
+  let inHunk = false;
+  for (const line of diff.replace(/\r\n?/g, '\n').split('\n')) {
+    if (line.startsWith('diff --git ')) {
+      inHunk = false;
+      out.push({ kind: 'meta', text: line });
+    } else if (line.startsWith('@@')) {
+      inHunk = true;
+      out.push({ kind: 'hunk', text: line });
+    } else if (!inHunk && (line.startsWith('+++') || line.startsWith('---') || line.startsWith('index '))) {
+      out.push({ kind: 'meta', text: line });
+    } else if (line.startsWith('+')) {
+      out.push({ kind: 'add', text: line.slice(1) });
+    } else if (line.startsWith('-')) {
+      out.push({ kind: 'del', text: line.slice(1) });
+    } else {
+      out.push({ kind: 'ctx', text: line.startsWith(' ') ? line.slice(1) : line });
+    }
   }
   return out;
 }

@@ -1,0 +1,5 @@
+public fn main() {
+    let xs = list(1, 2, 3);
+    println("list: " + str(xs));
+    return 0;
+}

@@ -167,8 +167,44 @@ export function surgicalRevert(current: string, before: string, after: string): 
   }
 
   const aiSpan = minimalLineSpan(prev, next);
-  if (!aiSpan.changed || !aiSpan.replacement.trim()) {
+  if (!aiSpan.changed) {
     return { ok: false, reason: 'diverged' };
+  }
+
+  // Handle pure-deletion AI hunks (where replacement is empty) using surrounding context lines.
+  if (!aiSpan.replacement.trim()) {
+    if (!aiSpan.original.trim()) {
+      return { ok: false, reason: 'diverged' };
+    }
+    const delEndInNext = aiSpan.start;
+    const prefixLines = next.slice(0, delEndInNext).split('\n');
+    const suffixLines = next.slice(delEndInNext).split('\n');
+    const ctxBefore = prefixLines.slice(-3).join('\n');
+    const ctxAfter = suffixLines.slice(0, 3).join('\n');
+    const marker = ctxBefore + ctxAfter;
+    if (!marker.trim()) {
+      return { ok: false, reason: 'diverged' };
+    }
+    const hintPos = Math.max(0, aiSpan.start - ctxBefore.length);
+    const locatedCtx = relocateSpan(cur, marker, hintPos, hintPos + marker.length);
+    if (!locatedCtx) {
+      return { ok: false, reason: 'diverged' };
+    }
+    const curLfSlice = cur.slice(locatedCtx.start, locatedCtx.end);
+    const ctxBeforeOrigLen = cur.includes('\r\n') && !ctxBefore.includes('\r\n')
+      ? ctxBefore.replace(/\n/g, '\r\n').length
+      : ctxBefore.length;
+    const insertAt = Math.min(locatedCtx.end, locatedCtx.start + Math.min(ctxBeforeOrigLen, curLfSlice.length));
+    const restoredSlice = cur.includes('\r\n') && !aiSpan.original.includes('\r\n')
+      ? aiSpan.original.replace(/\n/g, '\r\n')
+      : aiSpan.original;
+    const text = cur.slice(0, insertAt) + restoredSlice + cur.slice(insertAt);
+    return {
+      ok: true,
+      mode: 'surgical',
+      text,
+      span: minimalLineSpan(cur, text),
+    };
   }
 
   const located = relocateSpan(cur, aiSpan.replacement, aiSpan.start, aiSpan.start + aiSpan.replacement.length);

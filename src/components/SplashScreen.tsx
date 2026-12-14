@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface Props {
   booted: boolean;
+  offline?: boolean;
   onDone: () => void;
 }
 
@@ -9,21 +10,23 @@ interface Props {
  * Startup flash screen shown on IDE launch with `/company_logo.png` centered
  * dead-middle of the screen, styled in VS Code Dark Modern.
  */
-export function SplashScreen({ booted, onDone }: Props) {
+export function SplashScreen({ booted, offline = false, onDone }: Props) {
   const [minElapsed, setMinElapsed] = useState(false);
   const [leaving, setLeaving] = useState(false);
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
 
   useEffect(() => {
-    const t = setTimeout(() => setMinElapsed(true), 1450);
+    const t = setTimeout(() => setMinElapsed(true), 300);
     return () => clearTimeout(t);
   }, []);
 
   useEffect(() => {
     if (!booted || !minElapsed) return;
     setLeaving(true);
-    const t = setTimeout(onDone, 280);
+    const t = setTimeout(() => onDoneRef.current(), 220);
     return () => clearTimeout(t);
-  }, [booted, minElapsed, onDone]);
+  }, [booted, minElapsed]);
 
   return (
     <div
@@ -42,7 +45,11 @@ export function SplashScreen({ booted, onDone }: Props) {
           <div className="splash__bar-fill" />
         </div>
         <div className="splash__status">
-          {booted ? 'Ecosystem & Language Server ready…' : 'Initializing Spid3r Ecosystem Workbench…'}
+          {!booted
+            ? 'Initializing Spid3r Ecosystem Workbench…'
+            : offline
+              ? 'Bridge offline — opening disconnected workspace…'
+              : 'Workbench ready…'}
         </div>
       </div>
     </div>

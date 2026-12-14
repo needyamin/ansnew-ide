@@ -11,7 +11,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       '/api': { target: bridgeTarget, changeOrigin: true },
-      '/eco-preview': { target: bridgeTarget, changeOrigin: true },
+      '/eco-preview': { target: bridgeTarget, changeOrigin: true, ws: true },
       '/lsp': { target: bridgeWs, ws: true },
       '/dap': { target: bridgeWs, ws: true },
       '/exec': { target: bridgeWs, ws: true },

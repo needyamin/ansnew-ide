@@ -56,6 +56,25 @@ export function pathForModel(entry) {
   return path.join(getModelsDir(), entry.file);
 }
 
+/** Reports available and total disk space for the active models directory. */
+export async function getModelsDiskSpace() {
+  const dir = getModelsDir();
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    const stats = await fs.statfs(dir);
+    const bsize = Number(stats.bsize || 0);
+    const bavail = Number(stats.bavail ?? stats.bfree ?? 0);
+    const blocks = Number(stats.blocks || 0);
+    return {
+      dir,
+      freeBytes: bsize > 0 ? bsize * bavail : null,
+      totalBytes: bsize > 0 && blocks > 0 ? bsize * blocks : null,
+    };
+  } catch {
+    return { dir, freeBytes: null, totalBytes: null };
+  }
+}
+
 /** Manifest entries decorated with on-disk presence and size. */
 export async function listModels() {
   const manifest = await loadManifest();
@@ -194,6 +213,17 @@ export async function downloadModel(id, onProgress, { signal } = {}) {
     resumeFrom = 0;
   }
 
+  // Preflight free disk space before transferring multi-GB weight files.
+  if (entry.bytes) {
+    const disk = await getModelsDiskSpace();
+    const needed = Math.max(0, entry.bytes - resumeFrom) + 50 * 1024 * 1024;
+    if (disk.freeBytes != null && disk.freeBytes < needed) {
+      const needGb = (needed / 1e9).toFixed(2);
+      const availGb = (disk.freeBytes / 1e9).toFixed(2);
+      throw new Error(`not enough free disk space for ${id}: need ~${needGb} GB, only ${availGb} GB available`);
+    }
+  }
+
   const abortError = () => Object.assign(new Error('download cancelled'), { name: 'AbortError' });
   if (signal?.aborted) throw abortError();
 
@@ -204,6 +234,11 @@ export async function downloadModel(id, onProgress, { signal } = {}) {
   });
   if (!res.ok && res.status !== 206) {
     throw new Error(`download failed: HTTP ${res.status} for ${entry.source}`);
+  }
+  const contentType = res.headers.get('content-type') || '';
+  if (/text\/html|application\/xhtml/i.test(contentType)) {
+    await fs.rm(partial, { force: true });
+    throw new Error(`download returned HTML instead of GGUF weights (${entry.source})`);
   }
   if (res.status === 200 && resumeFrom > 0) {
     // The server ignored our Range header and restarted; the partial is stale.
@@ -231,6 +266,20 @@ export async function downloadModel(id, onProgress, { signal } = {}) {
   if (entry.bytes && finalSize !== entry.bytes) {
     // Keep the .part: a truncated transfer is resumable, a deleted one is not.
     throw new Error(`download incomplete: ${finalSize}/${entry.bytes} bytes (kept for resume)`);
+  }
+
+  if (entry.file.toLowerCase().endsWith('.gguf') && finalSize >= 4 && (!entry.bytes || entry.bytes > 1024)) {
+    const fd = await fs.open(partial, 'r');
+    const hdr = Buffer.alloc(4);
+    try {
+      await fd.read(hdr, 0, 4, 0);
+    } finally {
+      await fd.close();
+    }
+    if (hdr.toString('ascii') !== 'GGUF') {
+      await fs.rm(partial, { force: true });
+      throw new Error(`download corrupt for ${id}: expected GGUF header, got ${hdr.toString('hex')}`);
+    }
   }
 
   onProgress?.({ phase: 'verifying' });

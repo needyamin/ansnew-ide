@@ -20,6 +20,9 @@ const EXE = process.platform === 'win32' ? 'spid3r.exe' : 'spid3r';
 function exists(p) {
   try {
     if (!fs.statSync(p).isFile()) return false;
+    if (process.platform === 'win32' && !/\.(exe|cmd|bat|com)$/i.test(p)) {
+      return false;
+    }
     fs.accessSync(p, fs.constants.X_OK);
     return true;
   } catch {
@@ -170,6 +173,26 @@ export function spid3rVersionCached() {
 }
 
 /**
+ * Builds PATH + SPID3R_BIN overrides so managed/linked Spid3r toolchains are
+ * resolvable by child CLIs (`studio.mt`, `magic`, `spid3r test`, PTY shells).
+ */
+export function buildManagedPathEnv(baseEnv = process.env) {
+  const { bin } = resolveSpid3rBin();
+  if (!bin) return {};
+  const binDir = path.dirname(bin);
+  const pathKey = Object.keys(baseEnv).find((k) => k.toUpperCase() === 'PATH') || 'PATH';
+  const existing = String(baseEnv[pathKey] || '');
+  const parts = existing.split(path.delimiter).filter(Boolean);
+  const normBinDir = process.platform === 'win32' ? binDir.toLowerCase() : binDir;
+  const firstNorm = parts[0] ? (process.platform === 'win32' ? parts[0].toLowerCase() : parts[0]) : '';
+  const nextPath = firstNorm === normBinDir ? existing : [binDir, ...parts].join(path.delimiter);
+  return {
+    [pathKey]: nextPath,
+    SPID3R_BIN: bin,
+  };
+}
+
+/**
  * Runs spid3r with the given args, streaming stdout/stderr to callbacks.
  * Returns a handle so the caller can kill a long-running process.
  */
@@ -181,10 +204,12 @@ export function runSpid3r(args, { cwd, env, onStdout, onStderr, onExit } = {}) {
     return { kill() {} };
   }
 
+  const baseEnv = { ...process.env, NO_COLOR: '1', ...buildManagedPathEnv(process.env) };
+  const mergedEnv = env ? { ...baseEnv, ...env, ...buildManagedPathEnv({ ...baseEnv, ...env }) } : baseEnv;
   const child = spawn(bin, args, {
     cwd: cwd || process.cwd(),
     windowsHide: true,
-    env: { ...process.env, NO_COLOR: '1', ...(env || {}) },
+    env: mergedEnv,
   });
 
   child.stdout.on('data', (d) => onStdout?.(d.toString()));
@@ -212,6 +237,8 @@ export function runSpid3rBuffered(args, { cwd, env, timeout = 60000 } = {}) {
   if (!bin) {
     return Promise.resolve({ code: -1, stdout: '', stderr: 'spid3r executable not found.' });
   }
+  const baseEnv = { ...process.env, NO_COLOR: '1', ...buildManagedPathEnv(process.env) };
+  const mergedEnv = env ? { ...baseEnv, ...env, ...buildManagedPathEnv({ ...baseEnv, ...env }) } : baseEnv;
   return new Promise((resolve) => {
     execFile(
       bin,
@@ -221,7 +248,7 @@ export function runSpid3rBuffered(args, { cwd, env, timeout = 60000 } = {}) {
         timeout,
         maxBuffer: 32 * 1024 * 1024,
         windowsHide: true,
-        env: { ...process.env, NO_COLOR: '1', ...(env || {}) },
+        env: mergedEnv,
       },
       (err, stdout, stderr) => {
         resolve({

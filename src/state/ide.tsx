@@ -14,8 +14,18 @@ import type { Diagnostic, EcosystemMode } from '../lib/api';
 export type Engine = 'tree' | 'vm' | 'native';
 /** Tier-1 LLVM JIT mode. Only meaningful on the vm engine. */
 export type JitMode = 'off' | 'auto' | 'eager';
-export type SidebarView = 'explorer' | 'search' | 'outline' | 'run' | 'ecosystem';
-export type PanelTab = 'problems' | 'output' | 'terminal' | 'preview' | 'bytecode' | 'profile';
+export type SidebarView = 'explorer' | 'search' | 'git' | 'outline' | 'run' | 'ecosystem';
+export type PanelTab = 'problems' | 'output' | 'terminal' | 'bytecode' | 'profile';
+export type TabKind = 'file' | 'preview';
+
+export const PREVIEW_TAB_WEB = '__preview__:web';
+export const PREVIEW_TAB_MOBILE = '__preview__:mobile-preview';
+
+export function isPreviewTab(tabOrPath: Pick<OpenTab, 'path' | 'kind'> | string | null | undefined): boolean {
+  if (!tabOrPath) return false;
+  if (typeof tabOrPath === 'string') return tabOrPath.startsWith('__preview__:');
+  return tabOrPath.kind === 'preview' || tabOrPath.path.startsWith('__preview__:');
+}
 
 /**
  * A request queued for the AI pane by some other surface (the Problems panel,
@@ -36,7 +46,10 @@ export interface OpenTab {
   content: string;
   savedContent: string;
   language: string;
+  kind?: TabKind;
+  previewTarget?: 'web' | 'mobile-preview';
   cursor?: { line: number; column: number };
+  pinned?: boolean;
 }
 
 export interface FileNode {
@@ -50,6 +63,7 @@ export interface FileNode {
 export interface OutputLine {
   kind: 'stdout' | 'stderr' | 'info' | 'command' | 'success' | 'error';
   text: string;
+  channel?: 'run' | 'lsp' | 'system' | 'debug';
 }
 
 export interface IdeState {
@@ -185,6 +199,9 @@ export type Action =
   | { type: 'setExpanded'; path: string; expanded: boolean; children?: FileNode[] }
   | { type: 'openTab'; tab: OpenTab }
   | { type: 'closeTab'; path: string }
+  | { type: 'closeTabs'; paths: string[] }
+  | { type: 'togglePinTab'; path: string }
+  | { type: 'reorderTab'; fromPath: string; toPath: string }
   | { type: 'activateTab'; path: string }
   | { type: 'setSplitPath'; path: string | null }
   | { type: 'setTabContent'; path: string; content: string }
@@ -268,6 +285,46 @@ export function reducer(state: IdeState, action: Action): IdeState {
       return { ...state, tabs, activePath, splitPath, diagnostics };
     }
 
+    case 'closeTabs': {
+      if (action.paths.length === 0) return state;
+      const closing = new Set(action.paths);
+      const activeIdx = state.activePath ? state.tabs.findIndex((t) => t.path === state.activePath) : -1;
+      const tabs = state.tabs.filter((t) => !closing.has(t.path));
+      if (tabs.length === state.tabs.length) return state;
+      let activePath = state.activePath;
+      if (activePath && closing.has(activePath)) {
+        const rightCandidate = state.tabs.slice(Math.max(0, activeIdx + 1)).find((t) => !closing.has(t.path));
+        const leftCandidate = [...state.tabs.slice(0, Math.max(0, activeIdx))].reverse().find((t) => !closing.has(t.path));
+        activePath = (rightCandidate ?? leftCandidate ?? tabs[0])?.path ?? null;
+      }
+      const diagnostics = { ...state.diagnostics };
+      for (const p of closing) delete diagnostics[p];
+      const splitPath = state.splitPath && closing.has(state.splitPath) ? null : state.splitPath;
+      return { ...state, tabs, activePath, splitPath, diagnostics };
+    }
+
+    case 'togglePinTab': {
+      const idx = state.tabs.findIndex((t) => t.path === action.path);
+      if (idx === -1) return state;
+      const nextTabs = state.tabs.map((t) => (t.path === action.path ? { ...t, pinned: !t.pinned } : t));
+      const pinned = nextTabs.filter((t) => t.pinned);
+      const unpinned = nextTabs.filter((t) => !t.pinned);
+      return { ...state, tabs: [...pinned, ...unpinned] };
+    }
+
+    case 'reorderTab': {
+      if (action.fromPath === action.toPath) return state;
+      const fromIdx = state.tabs.findIndex((t) => t.path === action.fromPath);
+      const toIdx = state.tabs.findIndex((t) => t.path === action.toPath);
+      if (fromIdx === -1 || toIdx === -1) return state;
+      const copy = [...state.tabs];
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      const pinned = copy.filter((t) => t.pinned);
+      const unpinned = copy.filter((t) => !t.pinned);
+      return { ...state, tabs: [...pinned, ...unpinned] };
+    }
+
     case 'activateTab':
       return { ...state, activePath: action.path };
 
@@ -340,13 +397,20 @@ export function reducer(state: IdeState, action: Action): IdeState {
       return { ...state, aiChatWidth: Math.min(760, Math.max(280, action.width)) };
 
     case 'setDiagnostics': {
-      // Replace only the entries belonging to the reporting source. The LSP and
-      // the compiler's `check` pass are independent views of the same file, so
-      // letting either clear the other's findings made the Problems panel
-      // flicker between two different truths on every save.
+      // Replace only the entries belonging to the reporting source, and deduplicate
+      // identical findings across LSP and compiler check passes.
       const previous = state.diagnostics[action.path] ?? [];
       const kept = previous.filter((d) => (d.source ?? 'lsp') !== action.source);
-      const merged = [...kept, ...action.diagnostics];
+      const rawMerged = action.source === 'check' ? [...action.diagnostics, ...kept] : [...kept, ...action.diagnostics];
+      const seen = new Set<string>();
+      const merged: Diagnostic[] = [];
+      for (const d of rawMerged) {
+        const cleanMsg = d.message.replace(/\s*\[[A-Za-z0-9_-]+\]\s*$/, '').trim().toLowerCase();
+        const sig = `${d.line}:${d.col}:${d.code || cleanMsg}`;
+        if (seen.has(sig)) continue;
+        seen.add(sig);
+        merged.push(d);
+      }
       const diagnostics = { ...state.diagnostics };
       if (merged.length === 0) delete diagnostics[action.path];
       else diagnostics[action.path] = merged;
@@ -489,6 +553,7 @@ export function useIde() {
 }
 
 export function isDirty(tab: OpenTab): boolean {
+  if (isPreviewTab(tab)) return false;
   return tab.content !== tab.savedContent;
 }
 
@@ -505,6 +570,11 @@ export interface IdeSessionSnapshot {
   panelVisible?: boolean;
   aiChatVisible?: boolean;
   aiChatWidth?: number;
+  theme?: 'dark' | 'light';
+  sidebarWidth?: number;
+  panelHeight?: number;
+  engine?: Engine;
+  jit?: JitMode;
 }
 
 export function loadIdeSession(): IdeSessionSnapshot | null {
@@ -512,7 +582,10 @@ export function loadIdeSession(): IdeSessionSnapshot | null {
     const raw = window.localStorage.getItem(IDE_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as IdeSessionSnapshot) : null;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const snap = parsed as Record<string, unknown>;
+    if (snap.panelTab === 'preview') snap.panelTab = 'output';
+    return snap as unknown as IdeSessionSnapshot;
   } catch {
     return null;
   }
@@ -521,6 +594,35 @@ export function loadIdeSession(): IdeSessionSnapshot | null {
 export function saveIdeSession(snapshot: IdeSessionSnapshot): void {
   try {
     window.localStorage.setItem(IDE_SESSION_KEY, JSON.stringify(snapshot));
+    if (snapshot.slug) {
+      saveProjectSession(snapshot.slug, snapshot);
+    }
+  } catch {
+    /* quota/storage blocked */
+  }
+}
+
+const IDE_PROJECT_SESSIONS_KEY = 'spid3r.ide.sessions.byProject.v1';
+
+export function loadProjectSession(slug: string): IdeSessionSnapshot | null {
+  try {
+    const raw = window.localStorage.getItem(IDE_PROJECT_SESSIONS_KEY);
+    if (!raw) return null;
+    const all = JSON.parse(raw) as Record<string, IdeSessionSnapshot>;
+    const entry = all?.[slug];
+    return entry && typeof entry === 'object' ? entry : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveProjectSession(slug: string, snapshot: IdeSessionSnapshot): void {
+  try {
+    const raw = window.localStorage.getItem(IDE_PROJECT_SESSIONS_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, IdeSessionSnapshot>) : {};
+    const next: Record<string, IdeSessionSnapshot> = parsed && typeof parsed === 'object' ? { ...parsed } : {};
+    next[slug] = snapshot;
+    window.localStorage.setItem(IDE_PROJECT_SESSIONS_KEY, JSON.stringify(next));
   } catch {
     /* quota/storage blocked */
   }

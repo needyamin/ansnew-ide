@@ -89,7 +89,9 @@ export function attachJsonRpcProxy(ws, { bin, args, cwd, env, label }) {
 
   console.error(`[${label}] spawned pid=${child.pid} bin=${bin} args=${JSON.stringify(args)} cwd=${cwd}`);
   child.on('exit', (code, signal) => console.error(`[${label}] child exit code=${code} signal=${signal}`));
-  child.on('error', (err) => console.error(`[${label}] child spawn error: ${err.message}`));
+  child.stdin.on('error', () => {
+    /* ignore async EPIPE when child exits mid-write */
+  });
 
   const parser = new FrameParser((msg) => safeSend(ws, msg));
   child.stdout.on('data', (chunk) => parser.push(chunk));
@@ -108,11 +110,17 @@ export function attachJsonRpcProxy(ws, { bin, args, cwd, env, label }) {
   });
 
   child.on('error', (err) => {
+    console.error(`[${label}] child spawn error: ${err.message}`);
     safeSend(ws, {
       jsonrpc: '2.0',
       method: 'window/logMessage',
       params: { type: 1, message: `${label}: process error: ${err.message}` },
     });
+    try {
+      if (ws.readyState === 1 || ws.readyState === 0) ws.close(1011, `${label} error`);
+    } catch {
+      /* ignore */
+    }
   });
 
   child.on('close', (code, signal) => {

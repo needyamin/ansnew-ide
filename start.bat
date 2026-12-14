@@ -16,7 +16,7 @@ rem  Set SPID3R_NO_BROWSER=1 to skip opening the browser
 rem  (useful for scripts and tests).
 rem ============================================================
 
-set "PORT=5178"
+if not defined PORT set "PORT=5178"
 set "APP_URL=http://127.0.0.1:%PORT%"
 
 rem ---- 1. pick a Node runtime --------------------------------------
@@ -37,7 +37,27 @@ if not defined NODE_EXE (
 for /f "delims=" %%v in ('"%NODE_EXE%" -v') do set "NODE_VER=%%v"
 echo  [OK] Node %NODE_VER% - %NODE_EXE%
 
-rem ---- 2. the UI: build once if missing ----------------------------
+rem ---- 2. dependencies & UI bundle ---------------------------------
+if not exist "node_modules\" (
+    where npm >nul 2>nul
+    if errorlevel 1 (
+        echo  [X] node_modules\ is missing and npm was not found.
+        echo      Install Node/npm and run "npm install" once, then retry.
+        echo.
+        pause
+        exit /b 1
+    )
+    echo  [..] node_modules\ not found - installing dependencies...
+    call npm install
+    if errorlevel 1 (
+        echo  [X] npm install failed - see the errors above.
+        echo.
+        pause
+        exit /b 1
+    )
+    echo  [OK] Dependencies installed
+)
+
 if exist "dist\index.html" (
     echo  [OK] UI bundle found ^(dist\^)
 ) else (
@@ -61,13 +81,29 @@ if exist "dist\index.html" (
 )
 
 rem ---- 3. quick health checks --------------------------------------
-where spid3r >nul 2>nul
-if errorlevel 1 (
-    echo  [!] spid3r toolchain not on PATH - language features, Run and
-    echo      Build need it. AI features still work. Set SPID3R_BIN if it
-    echo      lives elsewhere.
-) else (
-    echo  [OK] spid3r toolchain found
+set "SPID3R_FOUND="
+if defined SPID3R_BIN (
+    if exist "%SPID3R_BIN%" (
+        echo  [OK] spid3r toolchain configured via SPID3R_BIN ^(%SPID3R_BIN%^)
+        set "SPID3R_FOUND=1"
+    )
+)
+if not defined SPID3R_FOUND (
+    if exist ".spid3r-data\toolchain\spid3r.exe" (
+        echo  [OK] spid3r toolchain found in .spid3r-data\toolchain\
+        set "SPID3R_FOUND=1"
+    )
+)
+if not defined SPID3R_FOUND (
+    where spid3r >nul 2>nul
+    if not errorlevel 1 (
+        echo  [OK] spid3r toolchain found on PATH
+        set "SPID3R_FOUND=1"
+    )
+)
+if not defined SPID3R_FOUND (
+    echo  [!] spid3r toolchain not found ^(PATH, SPID3R_BIN, or .spid3r-data\toolchain^) - language
+    echo      features, Run and Build need it. You can install or link it from inside the IDE.
 )
 
 rem ---- 4. already running? just open the window --------------------
@@ -101,7 +137,7 @@ rem ---- 5. start the bridge -----------------------------------------
 echo  [..] Starting bridge on %APP_URL% ...
 echo.
 if "%SPID3R_NO_BROWSER%"=="1" goto :run
-start "" /b powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "for ($i=0; $i -lt 50; $i++) { try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 1 -ErrorAction Stop; if ($r.ok -and $r.pid) { break } } catch {} ; Start-Sleep -Milliseconds 300 }; Start-Process '%APP_URL%'"
+start "" /b powershell -NoProfile -NonInteractive -WindowStyle Hidden -Command "$ready=$false; for ($i=0; $i -lt 50; $i++) { try { $r = Invoke-RestMethod -Uri '%APP_URL%/api/info' -TimeoutSec 1 -ErrorAction Stop; if ($r.ok -and $r.pid) { $ready=$true; break } } catch {} ; Start-Sleep -Milliseconds 300 }; if ($ready) { Start-Process '%APP_URL%' }"
 
 rem ============================================================
 rem  Supervisor loop.

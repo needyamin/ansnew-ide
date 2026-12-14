@@ -145,7 +145,7 @@ async function main() {
     assert.equal(instRes.status.installedVersions.length, 1);
     ok('1-click installFromUrl + live cache reset + IDE-managed resolution');
 
-    // 5. Offline archive upload
+    // 5. Offline archive upload + exact prefix active matching (`1.9` vs `1.9.0`)
     const upRes = await mgr.installUploadedArchive({
       filename: 'spid3r-1.9.0-offline.tar.gz',
       buffer: archiveBuf,
@@ -154,9 +154,34 @@ async function main() {
     assert.equal(upRes.ok, true);
     assert.equal(upRes.status.source, 'uploaded');
     assert.equal(resolveSpid3rBin().source, 'uploaded');
-    ok('offline toolchain archive upload & activation');
+    await fs.mkdir(path.join(tcHome, 'versions', '1.9'), { recursive: true });
+    const listAfter19 = (await mgr.getStatus()).installedVersions;
+    const v19Entry = listAfter19.find((v) => v.version === '1.9');
+    const v190Entry = listAfter19.find((v) => v.version === '1.9.0');
+    assert.equal(v19Entry?.active, false);
+    assert.equal(v190Entry?.active, true);
+    ok('offline toolchain archive upload & exact version prefix matching');
 
-    // 6. Link local folder + unlink/delete cleanup
+    // 5b. Switch between installed versions (`switchVersion`) & URL version inference
+    const swRes = await mgr.switchVersion({ version: '1.8.0' });
+    assert.equal(swRes.ok, true);
+    assert.equal(swRes.status.installedVersions.find((v) => v.version === '1.8.0')?.active, true);
+    assert.equal(swRes.status.installedVersions.find((v) => v.version === '1.9.0')?.active, false);
+
+    const inferredRes = await mgr.installFromUrl({
+      url: `http://127.0.0.1:${port}/spid3r-1.8.0.tar.gz`,
+    });
+    assert.equal(inferredRes.installed.version, '1.8.0');
+    ok('toolchain switchVersion & custom URL version inference');
+
+    // 6. Link local folder + reject non-executable file (`README.md`) + delete cleanup
+    const readmeFile = path.join(tmpRoot, 'README.md');
+    await fs.writeFile(readmeFile, 'not a binary\n', 'utf8');
+    await assert.rejects(
+      mgr.linkLocalBinary({ targetPath: readmeFile }),
+      /not a working executable|--version check failed/i
+    );
+
     const localFolder = path.join(tmpRoot, 'custom-spid3r-folder');
     await fs.mkdir(localFolder, { recursive: true });
     await fs.copyFile(process.execPath, path.join(localFolder, EXE));
@@ -170,7 +195,7 @@ async function main() {
     assert.ok(delAll.freedBytes > 0);
     assert.equal(existsSync(path.join(tcHome, 'versions')), false);
     assert.equal(delAll.status.installedVersions.length, 0);
-    ok('local binary/folder linking & clean version deletion');
+    ok('linked binary --version validation (rejects text) & clean version deletion');
 
     console.log(`\n[test:toolchain] All ${passed} checks passed.`);
   } finally {

@@ -9,7 +9,7 @@
  * one-click relocation to any drive/folder, reset back inside the IDE, and clean purge.
  */
 import fs from 'node:fs/promises';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -179,15 +179,43 @@ async function copyDirRecursive(src, dst) {
   }
 }
 
-async function moveDirContents(srcDir, dstDir) {
+function realpathNearestSync(target) {
+  let current = path.resolve(target);
+  const tail = [];
+  for (let i = 0; i < 64; i += 1) {
+    try {
+      const real = realpathSync.native ? realpathSync.native(current) : realpathSync(current);
+      return tail.length ? path.join(real, ...tail.reverse()) : real;
+    } catch {
+      const parent = path.dirname(current);
+      if (parent === current) return path.resolve(target);
+      tail.push(path.basename(current));
+      current = parent;
+    }
+  }
+  return path.resolve(target);
+}
+
+function normalizeComparePath(p) {
+  const real = realpathNearestSync(p);
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+export function sameCanonicalPath(a, b) {
+  return normalizeComparePath(a) === normalizeComparePath(b);
+}
+
+export async function moveDirContents(srcDir, dstDir) {
   if (!existsSync(srcDir)) {
     await fs.mkdir(dstDir, { recursive: true });
     return;
   }
-  const realSrc = path.resolve(srcDir);
-  const realDst = path.resolve(dstDir);
-  if (realSrc === realDst) return;
-  const rel = path.relative(realSrc, realDst);
+  const realSrc = realpathNearestSync(srcDir);
+  const realDst = realpathNearestSync(dstDir);
+  if (sameCanonicalPath(realSrc, realDst)) return;
+  const cmpSrc = normalizeComparePath(realSrc);
+  const cmpDst = normalizeComparePath(realDst);
+  const rel = path.relative(cmpSrc, cmpDst);
   if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
     throw new Error(`Cannot relocate into a subdirectory of the current storage folder (${dstDir}).`);
   }
@@ -217,11 +245,12 @@ function rewriteSdkStatePaths(obj, oldPrefix, newPrefix) {
   const out = {};
   for (const [k, v] of Object.entries(obj)) {
     if ((k === 'path' || k === 'binPath' || k === 'dir') && typeof v === 'string') {
-      const resolvedV = path.resolve(v);
-      const resolvedOld = path.resolve(oldPrefix);
+      const resolvedV = normalizeComparePath(v);
+      const resolvedOld = normalizeComparePath(oldPrefix);
       const rel = path.relative(resolvedOld, resolvedV);
       if (rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))) {
-        out[k] = path.join(newPrefix, rel);
+        const origRel = path.relative(realpathNearestSync(oldPrefix), realpathNearestSync(v));
+        out[k] = path.join(newPrefix, origRel);
       } else {
         out[k] = v;
       }
@@ -270,12 +299,12 @@ export function createStorageManager({ projectRoot }) {
 
     const legacyDir = getLegacyModelsDir();
     const legacyFiles = listGgufFilesSync(legacyDir);
-    const legacyDistinct = path.resolve(legacyDir) !== path.resolve(path.join(insideRoot, 'models'));
+    const legacyDistinct = !sameCanonicalPath(legacyDir, path.join(insideRoot, 'models'));
     const legacyBytes = legacyFiles.reduce((acc, f) => acc + f.bytes, 0);
 
-    const insideModels = path.resolve(modelsDir) === path.resolve(path.join(insideRoot, 'models'));
-    const insideSdk = path.resolve(sdkDir) === path.resolve(path.join(insideRoot, 'sdk'));
-    const insideToolchain = path.resolve(toolchainDir) === path.resolve(path.join(insideRoot, 'toolchain'));
+    const insideModels = sameCanonicalPath(modelsDir, path.join(insideRoot, 'models'));
+    const insideSdk = sameCanonicalPath(sdkDir, path.join(insideRoot, 'sdk'));
+    const insideToolchain = sameCanonicalPath(toolchainDir, path.join(insideRoot, 'toolchain'));
 
     return {
       ok: true,
@@ -301,7 +330,7 @@ export function createStorageManager({ projectRoot }) {
       },
       legacyModels: {
         exists: legacyDistinct && legacyFiles.length > 0,
-        active: path.resolve(modelsDir) === path.resolve(legacyDir),
+        active: sameCanonicalPath(modelsDir, legacyDir),
         path: legacyDir,
         bytes: legacyBytes,
         files: legacyFiles,
@@ -326,15 +355,30 @@ export function createStorageManager({ projectRoot }) {
     const nextToolchainDir =
       target === 'all' ? path.join(cleanTarget, 'toolchain') : target === 'toolchain' ? cleanTarget : curToolchainDir;
 
-    if ((target === 'all' || target === 'models') && path.resolve(curModelsDir) !== path.resolve(nextModelsDir)) {
+    const persistPartial = async (partialModels, partialSdk, partialToolchain) => {
+      const inModels = sameCanonicalPath(partialModels, path.join(insideRoot, 'models'));
+      const inSdk = sameCanonicalPath(partialSdk, path.join(insideRoot, 'sdk'));
+      const inTc = sameCanonicalPath(partialToolchain, path.join(insideRoot, 'toolchain'));
+      const pMode = inModels && inSdk && inTc ? 'inside-ide' : 'custom';
+      await writeStorageConfig({
+        mode: pMode,
+        customRoot: target === 'all' && pMode === 'custom' ? cleanTarget : pMode === 'inside-ide' ? null : curCfg.customRoot,
+        modelsDir: partialModels,
+        sdkDir: partialSdk,
+        toolchainDir: partialToolchain,
+      });
+    };
+
+    if ((target === 'all' || target === 'models') && !sameCanonicalPath(curModelsDir, nextModelsDir)) {
       if (moveFiles) {
         await moveDirContents(curModelsDir, nextModelsDir);
       } else {
         await fs.mkdir(nextModelsDir, { recursive: true });
       }
+      await persistPartial(nextModelsDir, curSdkDir, curToolchainDir);
     }
 
-    if ((target === 'all' || target === 'sdk') && path.resolve(curSdkDir) !== path.resolve(nextSdkDir)) {
+    if ((target === 'all' || target === 'sdk') && !sameCanonicalPath(curSdkDir, nextSdkDir)) {
       if (moveFiles) {
         await moveDirContents(curSdkDir, nextSdkDir);
         const stateFile = path.join(nextSdkDir, 'state.json');
@@ -350,9 +394,10 @@ export function createStorageManager({ projectRoot }) {
       } else {
         await fs.mkdir(nextSdkDir, { recursive: true });
       }
+      await persistPartial(target === 'all' || target === 'models' ? nextModelsDir : curModelsDir, nextSdkDir, curToolchainDir);
     }
 
-    if ((target === 'all' || target === 'toolchain') && path.resolve(curToolchainDir) !== path.resolve(nextToolchainDir)) {
+    if ((target === 'all' || target === 'toolchain') && !sameCanonicalPath(curToolchainDir, nextToolchainDir)) {
       if (moveFiles) {
         await moveDirContents(curToolchainDir, nextToolchainDir);
         const stateFile = path.join(nextToolchainDir, 'state.json');
@@ -368,20 +413,10 @@ export function createStorageManager({ projectRoot }) {
       } else {
         await fs.mkdir(nextToolchainDir, { recursive: true });
       }
+      await persistPartial(nextModelsDir, nextSdkDir, nextToolchainDir);
     }
 
-    const insideModels = path.resolve(nextModelsDir) === path.resolve(path.join(insideRoot, 'models'));
-    const insideSdk = path.resolve(nextSdkDir) === path.resolve(path.join(insideRoot, 'sdk'));
-    const insideToolchain = path.resolve(nextToolchainDir) === path.resolve(path.join(insideRoot, 'toolchain'));
-    const nextMode = insideModels && insideSdk && insideToolchain ? 'inside-ide' : 'custom';
-
-    await writeStorageConfig({
-      mode: nextMode,
-      customRoot: target === 'all' && nextMode === 'custom' ? cleanTarget : nextMode === 'inside-ide' ? null : curCfg.customRoot,
-      modelsDir: nextModelsDir,
-      sdkDir: nextSdkDir,
-      toolchainDir: nextToolchainDir,
-    });
+    await persistPartial(nextModelsDir, nextSdkDir, nextToolchainDir);
 
     return getStorageOverview();
   }

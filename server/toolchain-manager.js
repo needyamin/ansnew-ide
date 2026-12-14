@@ -8,17 +8,19 @@
  *   - System PATH re-scan + live cache reset without restarting the IDE
  *   - Clean version deletion / unlinking
  */
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { getActiveToolchainDir } from './storage-manager.js';
 import { resolveSpid3rBin, spid3rVersion, resetSpid3rBinCache } from './spid3r-bin.js';
 import { compareVersions } from './sdk-manager.js';
+import { extractArchiveSafely } from './archive-utils.js';
 
 const execFileAsync = promisify(execFile);
+
 const EXE = process.platform === 'win32' ? 'spid3r.exe' : 'spid3r';
 const MAX_ARCHIVE_BYTES = 400 * 1024 * 1024;
 const OFFICIAL_REPO = 'https://github.com/needyamin/spid3r';
@@ -84,27 +86,6 @@ async function copyDirRecursive(src, dst) {
     await fs.mkdir(path.dirname(dst), { recursive: true });
     await fs.copyFile(src, dst);
   }
-}
-
-async function verifyTreeNoTraversalOrLinks(rootDir) {
-  const realRoot = await fs.realpath(rootDir);
-  async function walk(current) {
-    const entries = await fs.readdir(current, { withFileTypes: true });
-    for (const entry of entries) {
-      const full = path.join(current, entry.name);
-      const lstat = await fs.lstat(full);
-      if (lstat.isSymbolicLink()) {
-        throw new Error(`Refusing archive containing symbolic link: ${entry.name}`);
-      }
-      const resolved = await fs.realpath(full);
-      const rel = path.relative(realRoot, resolved);
-      if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
-        throw new Error(`Archive entry escapes target directory: ${entry.name}`);
-      }
-      if (lstat.isDirectory()) await walk(full);
-    }
-  }
-  await walk(rootDir);
 }
 
 async function findExecutableRecursive(rootDir, maxDepth = 4) {
@@ -182,16 +163,19 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
     const versionsDir = path.join(getToolchainDir(), 'versions');
     if (!existsSync(versionsDir)) return [];
     const { bin } = resolveSpid3rBin();
+    const normBin = bin ? (process.platform === 'win32' ? path.resolve(bin).toLowerCase() : path.resolve(bin)) : '';
     try {
       return readdirSync(versionsDir, { withFileTypes: true })
         .filter((d) => d.isDirectory())
         .map((d) => {
           const full = path.join(versionsDir, d.name);
+          const normDir = process.platform === 'win32' ? path.resolve(full).toLowerCase() : path.resolve(full);
+          const dirPrefix = normDir.endsWith(path.sep) ? normDir : `${normDir}${path.sep}`;
           return {
             version: d.name,
             dir: full,
             bytes: syncDirSize(full),
-            active: Boolean(bin && path.resolve(bin).startsWith(path.resolve(full))),
+            active: Boolean(normBin && (normBin === normDir || normBin.startsWith(dirPrefix))),
           };
         });
     } catch {
@@ -316,13 +300,9 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
     versionLabel,
     source,
     shaDigest,
+    sha256Verified = false,
   }) {
-    await execFileAsync('tar', ['-xf', archiveName, '-C', 'extracted'], {
-      cwd: stagingDir,
-      windowsHide: true,
-      timeout: 180000,
-    });
-    await verifyTreeNoTraversalOrLinks(extractedDir);
+    await extractArchiveSafely({ stagingDir, archiveName, extractedDir, timeoutMs: 180000 });
 
     // Unwrap single top-level directory if archive wraps files inside one folder
     const topEntries = (await fs.readdir(extractedDir, { withFileTypes: true })).filter((e) => !e.name.startsWith('.'));
@@ -360,6 +340,7 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
       dir: versionDir,
       source,
       sha256: shaDigest,
+      sha256Verified,
       installedAt: new Date().toISOString(),
     };
     await writeState(state);
@@ -408,11 +389,14 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
 
     const digest = hasher.digest('hex').toLowerCase();
     const expected = String(expectedSha256 || '').trim().toLowerCase();
+    if (!expected && process.env.SPID3R_REQUIRE_OTA_SHA256 === '1') {
+      throw new Error('Toolchain download requires a non-empty SHA-256 checksum.');
+    }
     if (expected && digest !== expected) {
       throw new Error(`SHA-256 checksum mismatch (expected ${expected.slice(0, 12)}..., got ${digest.slice(0, 12)}...)`);
     }
     await fs.writeFile(destFile, Buffer.concat(chunks));
-    return digest;
+    return { digest, sha256Verified: Boolean(expected) };
   }
 
   async function installFromUrl({ url, version, sha256, indexUrl } = {}) {
@@ -447,25 +431,39 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
     const archiveName = `toolchain.${archiveExt}`;
 
     try {
-      const shaDigest = await downloadArchive(targetUrl, path.join(stagingDir, archiveName), targetSha);
+      const { digest: shaDigest, sha256Verified } = await downloadArchive(
+        targetUrl,
+        path.join(stagingDir, archiveName),
+        targetSha
+      );
+      let urlPath = targetUrl.split('?')[0];
+      try {
+        urlPath = new URL(targetUrl).pathname;
+      } catch {
+        /* fallback to raw string */
+      }
+      const urlBase = path.posix.basename(urlPath);
+      const urlVerMatch = urlBase.match(/v?(\d+\.\d+\.\d+(?:-[a-z0-9.]+)?)/i) || urlPath.match(/v?(\d+\.\d+\.\d+(?:-[a-z0-9.]+)?)/i);
+      const inferredVersion = String(targetVersion || '').trim() || urlVerMatch?.[1] || `custom-${Date.now()}`;
       return await extractAndActivate({
         stagingDir,
         archiveName,
         extractedDir,
-        versionLabel: targetVersion || '1.7.1',
+        versionLabel: inferredVersion,
         source: 'ide-managed',
         shaDigest,
+        sha256Verified,
       });
     } finally {
       await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 
-  async function installUploadedArchive({ filename = 'spid3r.tar.gz', buffer, version } = {}) {
-    if (!buffer || buffer.length === 0) {
+  async function installUploadedArchive({ filename = 'spid3r.tar.gz', buffer, filePath, sha256, version } = {}) {
+    if (!filePath && (!buffer || buffer.length === 0)) {
       throw new Error('Uploaded toolchain archive is empty.');
     }
-    if (buffer.length > MAX_ARCHIVE_BYTES) {
+    if (buffer && buffer.length > MAX_ARCHIVE_BYTES) {
       throw new Error(`Uploaded archive exceeds ${MAX_ARCHIVE_BYTES} byte limit.`);
     }
     const lower = String(filename || '').toLowerCase();
@@ -484,14 +482,31 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
     await fs.mkdir(extractedDir, { recursive: true });
 
     try {
-      const shaDigest = crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase();
-      await fs.writeFile(path.join(stagingDir, archiveName), buffer);
+      let shaDigest = sha256 || '';
+      const stagedFile = path.join(stagingDir, archiveName);
+      if (filePath) {
+        const st = await fs.stat(filePath);
+        if (st.size === 0) throw new Error('Uploaded toolchain archive is empty.');
+        if (st.size > MAX_ARCHIVE_BYTES) throw new Error(`Uploaded archive exceeds ${MAX_ARCHIVE_BYTES} byte limit.`);
+        try {
+          await fs.rename(filePath, stagedFile);
+        } catch {
+          await fs.copyFile(filePath, stagedFile);
+        }
+        if (!shaDigest) {
+          shaDigest = crypto.createHash('sha256').update(await fs.readFile(stagedFile)).digest('hex').toLowerCase();
+        }
+      } else {
+        shaDigest = crypto.createHash('sha256').update(buffer).digest('hex').toLowerCase();
+        await fs.writeFile(stagedFile, buffer);
+      }
       return await extractAndInstallCompat({
         stagingDir,
         archiveName,
         extractedDir,
         versionLabel: inferredVer,
         shaDigest,
+        sha256Verified: true,
       });
     } finally {
       await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
@@ -526,6 +541,18 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
       await fs.chmod(binPath, 0o755).catch(() => {});
     }
 
+    try {
+      const { stdout, stderr } = await execFileAsync(binPath, ['--version'], {
+        timeout: 5000,
+        windowsHide: true,
+      });
+      if (!String(stdout || stderr || '').trim()) {
+        throw new Error('empty --version output');
+      }
+    } catch (err) {
+      throw new Error(`Selected file "${binPath}" is not a working executable (--version check failed: ${err.message}).`);
+    }
+
     const state = readStateSync();
     state.active = {
       version: 'linked',
@@ -540,6 +567,32 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
     return {
       ok: true,
       linked: binPath,
+      status: await getStatus(),
+    };
+  }
+
+  async function switchVersion({ version } = {}) {
+    const cleanVer = sanitizeVersionDir(version);
+    const versionDir = path.join(getToolchainDir(), 'versions', cleanVer);
+    if (!existsSync(versionDir)) {
+      throw new Error(`Toolchain version "${cleanVer}" is not installed.`);
+    }
+    const foundBin = await findExecutableRecursive(versionDir);
+    if (!foundBin) {
+      throw new Error(`No "${EXE}" executable found inside version directory ${versionDir}.`);
+    }
+    const state = readStateSync();
+    state.active = {
+      version: cleanVer,
+      binPath: foundBin,
+      dir: versionDir,
+      source: 'ide-managed',
+      switchedAt: new Date().toISOString(),
+    };
+    await writeState(state);
+    resetSpid3rBinCache();
+    return {
+      ok: true,
       status: await getStatus(),
     };
   }
@@ -584,6 +637,7 @@ export function createToolchainManager({ projectRoot, toolchainDir: explicitDir 
     installFromUrl,
     installUploadedArchive,
     linkLocalBinary,
+    switchVersion,
     deleteVersion,
   };
 }

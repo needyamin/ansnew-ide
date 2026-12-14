@@ -1,0 +1,5 @@
+public fn main() {
+    let m = map("a", 1, "b", 2);
+    println("map: " + str(m));
+    return 0;
+}

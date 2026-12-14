@@ -9,6 +9,7 @@ interface Props {
   onRefreshTree: () => Promise<void>;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
   onOpenStorageHub?: (tab?: StorageHubTab) => void;
+  onOpenPreviewTab: (target: 'web' | 'mobile-preview') => void;
 }
 
 const MODE_LABELS: Record<string, string> = {
@@ -20,7 +21,7 @@ const MODE_LABELS: Record<string, string> = {
   workspace: 'SPID3R WORKSPACE',
 };
 
-export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStorageHub }: Props) {
+export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStorageHub, onOpenPreviewTab }: Props) {
   const { state, dispatch } = useIde();
   const [busy, setBusy] = useState<string | null>(null);
   const [release, setRelease] = useState(false);
@@ -32,6 +33,10 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
   const eco = state.ecosystem;
   const showAppStudio = eco.mode === 'mobile' || eco.mode === 'native' || eco.mode === 'combined';
   const showWeb = eco.mode === 'web' || eco.mode === 'combined';
+
+  useEffect(() => {
+    setLastArtifact(null);
+  }, [eco.slug]);
 
   const loadSdkStatus = useCallback(async (autoCheck = false) => {
     try {
@@ -72,14 +77,18 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
     appendLog(`$ ecosystem ${label}`, 'info');
     try {
       const res = await api.ecosystemAction(payload);
+      const succeeded = res.commandOk !== undefined ? res.commandOk : res.code === 0;
       if (res.stdout) appendLog(res.stdout, 'stdout');
-      if (res.stderr) appendLog(res.stderr, res.ok ? 'info' : 'stderr');
-      appendLog(res.ok ? `✓ ${label} succeeded` : `✕ ${label} exited with code ${res.code}`, res.ok ? 'success' : 'error');
-      if (res.ok && res.artifactDir) {
+      if (res.stderr) appendLog(res.stderr, succeeded ? 'info' : 'stderr');
+      appendLog(
+        succeeded ? `✓ ${label} succeeded` : `✕ ${label} exited with code ${res.code}`,
+        succeeded ? 'success' : 'error'
+      );
+      if (succeeded && res.artifactDir) {
         setLastArtifact({ label, dir: res.artifactDir });
         appendLog(`Artifact output: ${res.artifactDir}`, 'info');
       }
-      onToast(res.ok ? `${label} completed` : `${label} failed (code ${res.code})`, res.ok ? 'success' : 'error');
+      onToast(succeeded ? `${label} completed` : `${label} failed (code ${res.code})`, succeeded ? 'success' : 'error');
       if (refreshAfter) {
         await onRefreshTree();
         window.dispatchEvent(new Event('spid3r:fs-changed'));
@@ -100,9 +109,20 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
     try {
       if (currentlyRunning) {
         await api.ecosystemServer({ target, action: 'stop' });
+        const nextPreviewUrl =
+          target === 'web'
+            ? eco.mobilePreviewUrl
+              ? '/eco-preview/mobile-preview/'
+              : null
+            : eco.webServerUrl
+              ? '/eco-preview/web/'
+              : null;
         dispatch({
           type: 'setEcosystem',
-          patch: target === 'web' ? { webServerUrl: null } : { mobilePreviewUrl: null },
+          patch:
+            target === 'web'
+              ? { webServerUrl: null, previewUrl: nextPreviewUrl }
+              : { mobilePreviewUrl: null, previewUrl: nextPreviewUrl },
         });
         onToast(`Stopped ${label}`, 'info');
       } else {
@@ -124,7 +144,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                   previewDevice: eco.mode === 'mobile' ? 'mobile' : 'desktop',
                 },
         });
-        dispatch({ type: 'setPanelTab', tab: 'preview' });
+        onOpenPreviewTab(target);
         onToast(`${label} live at ${extUrl}`, 'success');
       }
     } catch (err) {
@@ -179,7 +199,8 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
     try {
       const res = await api.ecosystemSdkUpdate({ id: entry.id, channel: sdkState?.channel });
       setSdkState(res.state);
-      appendLog(`✓ Installed ${entry.name} v${res.installed?.version} (SHA-256 verified)`, 'success');
+      const digestNote = res.installed?.sha256Verified ? ' (SHA-256 verified)' : '';
+      appendLog(`✓ Installed ${entry.name} v${res.installed?.version}${digestNote}`, 'success');
       onToast(`${entry.name} updated to v${res.installed?.version}`, 'success');
     } catch (err) {
       const msg = (err as Error).message;
@@ -223,6 +244,33 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
     } finally {
       setSdkBusy(null);
     }
+  };
+
+  const handleRestoreSdkBackup = async () => {
+    setSdkBusy('restore-backup');
+    dispatch({ type: 'setPanelVisible', visible: true });
+    dispatch({ type: 'setPanelTab', tab: 'output' });
+    appendLog('Restoring project SDK from .sdk-backup/…', 'info');
+    try {
+      const res = await api.ecosystemSdkRestoreBackup();
+      const summary = res.restored.join(', ');
+      appendLog(`✓ Restored backup: ${summary}`, 'success');
+      onToast(`Restored SDK backup (${res.restored.length} item${res.restored.length === 1 ? '' : 's'})`, 'success');
+      await onRefreshTree();
+      window.dispatchEvent(new Event('spid3r:fs-changed'));
+    } catch (err) {
+      const msg = (err as Error).message;
+      appendLog(`✕ Restore failed: ${msg}`, 'error');
+      onToast(`Restore failed: ${msg}`, 'error');
+    } finally {
+      setSdkBusy(null);
+    }
+  };
+
+  const trimmedEntity = entityName.trim();
+  const buildGenName = (suffix: string) => {
+    if (!trimmedEntity) return '';
+    return trimmedEntity.toLowerCase().endsWith(suffix.toLowerCase()) ? trimmedEntity : `${trimmedEntity}${suffix}`;
   };
 
   const sdkEntries: SdkEntryStatus[] = sdkState ? [sdkState.sdks.appstudio, sdkState.sdks.spid3r_web] : [];
@@ -323,16 +371,18 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
               <button
                 className="vsbutton vsbutton--secondary"
                 disabled={Boolean(busy) || !showAppStudio}
-                onClick={() => void runAction('Build Android', { action: 'studio-build', target: 'android', release }, true)}
+                onClick={() => void runAction('Export Android Project', { action: 'studio-build', target: 'android', release }, true)}
+                title="Generate Android Gradle source project under build/android"
               >
-                <span>Android APK</span>
+                <span>Export Android Project</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
                 disabled={Boolean(busy) || !showAppStudio}
-                onClick={() => void runAction('Build iOS', { action: 'studio-build', target: 'ios', release }, true)}
+                onClick={() => void runAction('Export iOS Package', { action: 'studio-build', target: 'ios', release }, true)}
+                title="Generate iOS SwiftPM source project under build/ios"
               >
-                <span>iOS .ipa</span>
+                <span>Export iOS Package</span>
               </button>
               <button
                 className="vsbutton vsbutton--secondary"
@@ -347,6 +397,20 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                 onClick={() => void runAction('Build Web PWA', { action: 'studio-build', target: 'web', release }, true)}
               >
                 <span>Web PWA</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showAppStudio}
+                onClick={() => void runAction('AppStudio Doctor', { action: 'studio-doctor' })}
+              >
+                <span>Studio Doctor</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showAppStudio}
+                onClick={() => void runAction('AppStudio GUI', { action: 'studio-gui' })}
+              >
+                <span>AppStudio GUI</span>
               </button>
             </div>
           </div>
@@ -396,6 +460,20 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
               <button
                 className="vsbutton vsbutton--secondary"
                 disabled={Boolean(busy) || !showWeb}
+                onClick={() => void runAction('Magic migrate:status', { action: 'magic-cmd', subcommand: 'migrate:status' })}
+              >
+                <span>Migrate Status</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showWeb}
+                onClick={() => void runAction('Magic db:seed', { action: 'magic-cmd', subcommand: 'db:seed' })}
+              >
+                <span>Seed DB</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showWeb}
                 onClick={() => void runAction('Magic test', { action: 'magic-cmd', subcommand: 'test' })}
               >
                 <span>Web Tests</span>
@@ -406,6 +484,27 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                 onClick={() => void runAction('Magic doctor', { action: 'magic-cmd', subcommand: 'doctor' })}
               >
                 <span>Web Doctor</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showWeb}
+                onClick={() => void runAction('Magic lint', { action: 'magic-cmd', subcommand: 'lint' })}
+              >
+                <span>Lint</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showWeb}
+                onClick={() => void runAction('Magic config:check', { action: 'magic-cmd', subcommand: 'config:check' })}
+              >
+                <span>Config Check</span>
+              </button>
+              <button
+                className="vsbutton vsbutton--secondary"
+                disabled={Boolean(busy) || !showWeb}
+                onClick={() => void runAction('Magic build', { action: 'magic-cmd', subcommand: 'build', release }, true)}
+              >
+                <span>Build Web Binary</span>
               </button>
             </div>
 
@@ -422,24 +521,25 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
               <div className="ecoview__grid2">
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy) || !showWeb}
-                  onClick={() =>
+                  disabled={Boolean(busy) || !showWeb || !trimmedEntity}
+                  onClick={() => {
+                    const targetName = buildGenName('Controller');
                     void runAction(
-                      `make:controller ${entityName}`,
-                      { action: 'magic-make', subcommand: 'make:controller', entityName: `${entityName}Controller` },
+                      `make:controller ${targetName}`,
+                      { action: 'magic-make', subcommand: 'make:controller', entityName: targetName },
                       true
-                    )
-                  }
+                    );
+                  }}
                 >
                   <span>+ Controller</span>
                 </button>
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy) || !showWeb}
+                  disabled={Boolean(busy) || !showWeb || !trimmedEntity}
                   onClick={() =>
                     void runAction(
-                      `make:model ${entityName}`,
-                      { action: 'magic-make', subcommand: 'make:model', entityName },
+                      `make:model ${trimmedEntity}`,
+                      { action: 'magic-make', subcommand: 'make:model', entityName: trimmedEntity },
                       true
                     )
                   }
@@ -448,24 +548,25 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                 </button>
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy) || !showWeb}
-                  onClick={() =>
+                  disabled={Boolean(busy) || !showWeb || !trimmedEntity}
+                  onClick={() => {
+                    const targetName = buildGenName('Middleware');
                     void runAction(
-                      `make:middleware ${entityName}`,
-                      { action: 'magic-make', subcommand: 'make:middleware', entityName: `${entityName}Middleware` },
+                      `make:middleware ${targetName}`,
+                      { action: 'magic-make', subcommand: 'make:middleware', entityName: targetName },
                       true
-                    )
-                  }
+                    );
+                  }}
                 >
                   <span>+ Middleware</span>
                 </button>
                 <button
                   className="vsbutton vsbutton--secondary"
-                  disabled={Boolean(busy) || !showWeb}
+                  disabled={Boolean(busy) || !showWeb || !trimmedEntity}
                   onClick={() =>
                     void runAction(
-                      `make:service ${entityName}`,
-                      { action: 'magic-make', subcommand: 'make:service', entityName: entityName.toLowerCase() },
+                      `make:service ${trimmedEntity.toLowerCase()}`,
+                      { action: 'magic-make', subcommand: 'make:service', entityName: trimmedEntity.toLowerCase() },
                       true
                     )
                   }
@@ -532,7 +633,7 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                       <span className="sdkcard__avail">→ v{entry.latestVersion} available</span>
                     )}
                   </div>
-                  {(entry.updateAvailable || entry.source === 'ota') && (
+                  {(entry.updateAvailable || entry.hasPrevious) && (
                     <div className="sdkcard__actions">
                       {entry.updateAvailable && (
                         <button
@@ -544,14 +645,14 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
                           <span>{sdkBusy === `install:${entry.id}` ? 'Updating…' : `Update v${entry.latestVersion}`}</span>
                         </button>
                       )}
-                      {entry.source === 'ota' && (
+                      {entry.hasPrevious && (
                         <button
                           className="vsbutton vsbutton--secondary"
                           disabled={Boolean(sdkBusy)}
                           onClick={() => void handleRollbackSdk(entry)}
                         >
                           <Codicon name="discard" size={12} />
-                          <span>Rollback</span>
+                          <span>Rollback{entry.previousVersion ? ` (v${entry.previousVersion})` : ''}</span>
                         </button>
                       )}
                     </div>
@@ -561,14 +662,24 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             })}
 
             {(showAppStudio || showWeb) && (
-              <button
-                className="vsbutton vsbutton--secondary sdkmgr__upgrade"
-                disabled={Boolean(sdkBusy) || Boolean(busy)}
-                onClick={() => void handleUpgradeProject()}
-              >
-                <Codicon name="sync" size={13} />
-                <span>{sdkBusy === 'upgrade-project' ? 'Upgrading Project…' : 'Upgrade Project SDK'}</span>
-              </button>
+              <>
+                <button
+                  className="vsbutton vsbutton--secondary sdkmgr__upgrade"
+                  disabled={Boolean(sdkBusy) || Boolean(busy)}
+                  onClick={() => void handleUpgradeProject()}
+                >
+                  <Codicon name="sync" size={13} />
+                  <span>{sdkBusy === 'upgrade-project' ? 'Upgrading Project…' : 'Upgrade Project SDK'}</span>
+                </button>
+                <button
+                  className="vsbutton vsbutton--secondary sdkmgr__upgrade"
+                  disabled={Boolean(sdkBusy) || Boolean(busy)}
+                  onClick={() => void handleRestoreSdkBackup()}
+                >
+                  <Codicon name="history" size={13} />
+                  <span>{sdkBusy === 'restore-backup' ? 'Restoring Backup…' : 'Restore .sdk-backup Snapshot'}</span>
+                </button>
+              </>
             )}
 
             {onOpenStorageHub && (

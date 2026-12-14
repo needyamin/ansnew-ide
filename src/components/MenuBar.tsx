@@ -48,18 +48,29 @@ export function MenuBar({ menus }: Props) {
     };
   }, []);
 
+  const activeItemRef = useRef(activeItem);
+  activeItemRef.current = activeItem;
+
   useEffect(() => {
     if (openIdx === null) return;
     const items = menus[openIdx]?.items ?? [];
     const firstAction = items.findIndex((x) => x !== 'separator' && !x.disabled);
     setActiveItem(firstAction >= 0 ? firstAction : 0);
+  }, [openIdx, menus]);
+
+  useEffect(() => {
+    if (openIdx === null && !mobileOpen) return;
 
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         setOpenIdx(null);
+        setMobileOpen(false);
+        setMobileSubIdx(null);
         return;
       }
+      if (openIdx === null) return;
+      const items = menus[openIdx]?.items ?? [];
       if (e.key === 'ArrowRight') {
         e.preventDefault();
         setOpenIdx((idx) => (idx === null ? 0 : (idx + 1) % menus.length));
@@ -72,7 +83,8 @@ export function MenuBar({ menus }: Props) {
       }
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        let next = activeItem;
+        if (items.length === 0) return;
+        let next = activeItemRef.current;
         for (let step = 0; step < items.length; step++) {
           next = (next + 1) % items.length;
           const it = items[next];
@@ -85,7 +97,8 @@ export function MenuBar({ menus }: Props) {
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault();
-        let prev = activeItem;
+        if (items.length === 0) return;
+        let prev = activeItemRef.current;
         for (let step = 0; step < items.length; step++) {
           prev = (prev - 1 + items.length) % items.length;
           const it = items[prev];
@@ -97,7 +110,7 @@ export function MenuBar({ menus }: Props) {
         return;
       }
       if (e.key === 'Enter') {
-        const it = items[activeItem];
+        const it = items[activeItemRef.current];
         if (it && it !== 'separator' && !it.disabled) {
           e.preventDefault();
           setOpenIdx(null);
@@ -107,7 +120,7 @@ export function MenuBar({ menus }: Props) {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [openIdx, activeItem, menus]);
+  }, [openIdx, mobileOpen, menus]);
 
   return (
     <div className="menubar" ref={rootRef}>

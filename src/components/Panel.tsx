@@ -2,14 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
-import { useIde, type PanelTab } from '../state/ide';
+import { loadIdeSession, useIde, type PanelTab } from '../state/ide';
 import { api, wsUrl, type Diagnostic } from '../lib/api';
 import { Codicon } from './icons';
 
 interface Props {
-  onOpenFile: (path: string, name: string) => void;
+  onOpenFile: (path: string, name: string) => unknown;
   onClose: () => void;
   onDiagnose: (diagnostic: Diagnostic & { path: string }) => void;
+  onDisassemble?: () => void;
+  onStepProblem?: (dir: -1 | 1) => void;
 }
 
 function clampPanelHeight(wanted: number): number {
@@ -17,12 +19,17 @@ function clampPanelHeight(wanted: number): number {
   return Math.max(100, Math.min(max, wanted));
 }
 
-export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
+export function Panel({ onOpenFile, onClose, onDiagnose, onDisassemble, onStepProblem }: Props) {
   const { state, dispatch } = useIde();
-  const [height, setHeight] = useState(() => clampPanelHeight(232));
+  const [height, setHeight] = useState(() => clampPanelHeight(loadIdeSession()?.panelHeight ?? 232));
   const [maximized, setMaximized] = useState(false);
-  const preMaxHeightRef = useRef(232);
+  const preMaxHeightRef = useRef(height);
   const draggingRef = useRef(false);
+
+  useEffect(() => {
+    if (maximized) return;
+    window.dispatchEvent(new CustomEvent('spid3r:panelheight-changed', { detail: { height } }));
+  }, [height, maximized]);
 
   const allDiagnostics = Object.entries(state.diagnostics).flatMap(([path, list]) =>
     list.map((d) => ({ ...d, path }))
@@ -84,7 +91,6 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
     { id: 'problems', label: 'Problems', count: allDiagnostics.length },
     { id: 'output', label: 'Output' },
     { id: 'terminal', label: 'Terminal' },
-    { id: 'preview', label: 'Preview' },
     { id: 'bytecode', label: 'Bytecode' },
     { id: 'profile', label: 'Profile' },
   ];
@@ -130,9 +136,11 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
         {state.panelTab === 'problems' && (
           <Problems
             diagnostics={allDiagnostics}
+            activePath={state.activePath}
             onDiagnose={onDiagnose}
-            onSelect={(d) => {
-              onOpenFile(d.path, d.path.split('/').pop() || d.path);
+            onStepProblem={onStepProblem}
+            onSelect={async (d) => {
+              await onOpenFile(d.path, d.path.split('/').pop() || d.path);
               requestAnimationFrame(() =>
                 window.dispatchEvent(
                   new CustomEvent('spid3r:reveal', { detail: { path: d.path, line: d.line, column: d.col } })
@@ -147,8 +155,9 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
             <TerminalManager visible={!hidden && state.panelTab === 'terminal'} />
           </div>
         )}
-        {state.panelTab === 'preview' && <PreviewPane />}
-        {state.panelTab === 'bytecode' && <Bytecode />}
+        {state.panelTab === 'bytecode' && (
+          <Bytecode onDisassemble={onDisassemble} activePath={state.activePath} />
+        )}
         {state.panelTab === 'profile' && <Profile />}
       </div>
     </div>
@@ -159,25 +168,36 @@ export function Panel({ onOpenFile, onClose, onDiagnose }: Props) {
 
 function Problems({
   diagnostics,
+  activePath,
   onSelect,
   onDiagnose,
+  onStepProblem,
 }: {
   diagnostics: Array<Diagnostic & { path: string }>;
+  activePath: string | null;
   onSelect: (d: Diagnostic & { path: string }) => void;
   onDiagnose: (d: Diagnostic & { path: string }) => void;
+  onStepProblem?: (dir: -1 | 1) => void;
 }) {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [filter, setFilter] = useState('');
+  const [severity, setSeverity] = useState<'all' | 'error' | 'warning' | 'info'>('all');
+  const [activeOnly, setActiveOnly] = useState(false);
 
   const q = filter.trim().toLowerCase();
-  const visible = q
-    ? diagnostics.filter(
-        (d) =>
-          d.path.toLowerCase().includes(q) ||
-          d.message.toLowerCase().includes(q) ||
-          String(d.code || '').toLowerCase().includes(q)
-      )
-    : diagnostics;
+  const visible = diagnostics.filter((d) => {
+    if (activeOnly && activePath && d.path !== activePath) return false;
+    if (severity !== 'all' && d.severity !== severity) return false;
+    if (
+      q &&
+      !d.path.toLowerCase().includes(q) &&
+      !d.message.toLowerCase().includes(q) &&
+      !String(d.code || '').toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   const byFile = new Map<string, Array<Diagnostic & { path: string }>>();
   for (const d of visible) {
@@ -196,6 +216,33 @@ function Problems({
           placeholder="Filter problems (file, message, code)…"
           aria-label="Filter problems"
         />
+        <div className="panel__pills" role="group" aria-label="Problem severity filter">
+          {(['all', 'error', 'warning', 'info'] as const).map((sev) => (
+            <button
+              key={sev}
+              type="button"
+              className={`mini${severity === sev ? ' mini--active' : ''}`}
+              data-testid={`problems-sev-${sev}`}
+              onClick={() => setSeverity(sev)}
+            >
+              {sev === 'all' ? 'All' : sev === 'error' ? 'Errors' : sev === 'warning' ? 'Warnings' : 'Info'}
+            </button>
+          ))}
+        </div>
+        <label className="panel__check" title="Show problems in active file only">
+          <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+          <span>Active File</span>
+        </label>
+        {onStepProblem && diagnostics.length > 0 && (
+          <>
+            <button type="button" className="mini" onClick={() => onStepProblem(-1)} title="Previous Problem (Shift+F8)">
+              Prev
+            </button>
+            <button type="button" className="mini" onClick={() => onStepProblem(1)} title="Next Problem (F8)">
+              Next
+            </button>
+          </>
+        )}
         <span className="panel__toolbar-meta">
           {visible.length} / {diagnostics.length}
         </span>
@@ -275,147 +322,28 @@ function Problems({
   );
 }
 
-// ------------------------------------------------------------------ preview
-
-function PreviewPane() {
-  const { state, dispatch } = useIde();
-  const [nonce, setNonce] = useState(0);
-  const [starting, setStarting] = useState(false);
-  const eco = state.ecosystem;
-  const activeUrl = eco.previewUrl;
-  const externalUrl = eco.webServerUrl || eco.mobilePreviewUrl || eco.previewUrl;
-
-  const startTarget = async (target: 'web' | 'mobile-preview') => {
-    setStarting(true);
-    try {
-      const res = await api.ecosystemServer({ target, action: 'start' });
-      const extUrl = res.url || null;
-      const iframeUrl = extUrl ? `/eco-preview/${target}/` : null;
-      dispatch({
-        type: 'setEcosystem',
-        patch:
-          target === 'web'
-            ? { webServerUrl: extUrl, previewUrl: iframeUrl, previewDevice: 'desktop' }
-            : { mobilePreviewUrl: extUrl, previewUrl: iframeUrl, previewDevice: eco.mode === 'mobile' ? 'mobile' : 'desktop' },
-      });
-      setNonce((n) => n + 1);
-    } catch (err) {
-      dispatch({ type: 'appendOutput', lines: [{ kind: 'error', text: (err as Error).message }] });
-      dispatch({ type: 'setPanelTab', tab: 'output' });
-    } finally {
-      setStarting(false);
-    }
-  };
-
-  return (
-    <div className="preview">
-      <div className="preview__bar">
-        <div className="preview__url">
-          <Codicon name="globe" size={13} />
-          <span>{externalUrl || 'No live server running'}</span>
-        </div>
-        <div className="preview__controls">
-          <button
-            type="button"
-            className={`mini${eco.previewDevice === 'desktop' ? ' mini--active' : ''}`}
-            onClick={() => dispatch({ type: 'setEcosystem', patch: { previewDevice: 'desktop' } })}
-            title="Desktop viewport"
-          >
-            Desktop
-          </button>
-          <button
-            type="button"
-            className={`mini${eco.previewDevice === 'tablet' ? ' mini--active' : ''}`}
-            onClick={() => dispatch({ type: 'setEcosystem', patch: { previewDevice: 'tablet' } })}
-            title="Tablet viewport"
-          >
-            Tablet
-          </button>
-          <button
-            type="button"
-            className={`mini${eco.previewDevice === 'mobile' ? ' mini--active' : ''}`}
-            onClick={() => dispatch({ type: 'setEcosystem', patch: { previewDevice: 'mobile' } })}
-            title="Mobile phone viewport"
-          >
-            Mobile
-          </button>
-          {activeUrl && (
-            <>
-              <button type="button" className="iconbtn" onClick={() => setNonce((n) => n + 1)} title="Reload preview">
-                <Codicon name="refresh" size={14} />
-              </button>
-              <a
-                className="iconbtn"
-                href={externalUrl || activeUrl}
-                target="_blank"
-                rel="noreferrer"
-                title="Open in External Browser"
-              >
-                <Codicon name="link-external" size={14} />
-              </a>
-            </>
-          )}
-        </div>
-      </div>
-
-      {!activeUrl ? (
-        <div className="empty preview__empty">
-          <p>Start a Spid3rWeb server or AppStudio preview to see your live app inside the IDE.</p>
-          <div className="preview__launchers">
-            {(eco.mode === 'web' || eco.mode === 'combined') && (
-              <button
-                type="button"
-                className="vsbutton"
-                disabled={starting}
-                onClick={() => void startTarget('web')}
-              >
-                <Codicon name="globe" size={14} />
-                <span>{starting ? 'Starting Server…' : 'Start Website Server'}</span>
-              </button>
-            )}
-            {(eco.mode === 'mobile' || eco.mode === 'native' || eco.mode === 'combined') && (
-              <button
-                type="button"
-                className="vsbutton vsbutton--secondary"
-                disabled={starting}
-                onClick={() => void startTarget('mobile-preview')}
-              >
-                <Codicon name="device-mobile" size={14} />
-                <span>{starting ? 'Building Preview…' : 'Start Mobile / PWA Preview'}</span>
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
-        <div className="preview__stage">
-          <div className={`preview__frame-wrap preview__frame-wrap--${eco.previewDevice}`}>
-            <iframe
-              key={`${activeUrl}-${nonce}`}
-              src={activeUrl}
-              className="preview__iframe"
-              title="Ecosystem Live Preview"
-            />
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ------------------------------------------------------------------ output
 
 function Output() {
   const { state, dispatch } = useIde();
   const ref = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState('');
+  const [channelFilter, setChannelFilter] = useState<'all' | 'run' | 'lsp' | 'debug' | 'error'>('all');
+  const [autoScroll, setAutoScroll] = useState(true);
   const [copied, setCopied] = useState(false);
 
   const q = filter.trim().toLowerCase();
-  const visible = q ? state.output.filter((l) => l.text.toLowerCase().includes(q)) : state.output;
+  const visible = state.output.filter((l) => {
+    const ch = l.channel ?? 'run';
+    if (channelFilter === 'error' && l.kind !== 'error' && l.kind !== 'stderr') return false;
+    if (channelFilter !== 'all' && channelFilter !== 'error' && ch !== channelFilter) return false;
+    if (q && !l.text.toLowerCase().includes(q)) return false;
+    return true;
+  });
 
   useEffect(() => {
-    if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
-  }, [state.output, filter]);
+    if (autoScroll && ref.current) ref.current.scrollTop = ref.current.scrollHeight;
+  }, [state.output, filter, channelFilter, autoScroll]);
 
   const handleCopyAll = async () => {
     const raw = visible.map((l) => (l.kind === 'command' ? `$ ${l.text}` : l.text)).join('\n');
@@ -431,6 +359,19 @@ function Output() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <div className="panel__toolbar" data-testid="output-toolbar">
+        <select
+          className="vsselect output__channel"
+          value={channelFilter}
+          onChange={(e) => setChannelFilter(e.target.value as any)}
+          aria-label="Output channel"
+          data-testid="output-channel-select"
+        >
+          <option value="all">All Channels</option>
+          <option value="run">Run &amp; Build</option>
+          <option value="lsp">Language Server</option>
+          <option value="debug">Debugger</option>
+          <option value="error">Errors Only</option>
+        </select>
         <input
           className="vsinput panel__filter"
           value={filter}
@@ -438,6 +379,15 @@ function Output() {
           placeholder="Filter output lines…"
           aria-label="Filter output"
         />
+        <button
+          type="button"
+          className={`mini${!autoScroll ? ' mini--active' : ''}`}
+          data-testid="output-scroll-lock"
+          onClick={() => setAutoScroll((v) => !v)}
+          title={autoScroll ? 'Auto-scroll enabled (click to lock)' : 'Scroll locked (click to follow)'}
+        >
+          {autoScroll ? 'Follow' : 'Locked'}
+        </button>
         <button className="mini" onClick={() => void handleCopyAll()} disabled={visible.length === 0}>
           {copied ? 'Copied' : 'Copy All'}
         </button>
@@ -479,31 +429,83 @@ function TerminalManager({ visible }: { visible: boolean }) {
   const [selectedShell, setSelectedShell] = useState<ShellKind>('default');
   const [sessions, setSessions] = useState<TermSession[]>([{ id: 1, title: 'Terminal 1', shell: 'default', clearCount: 0 }]);
   const [activeId, setActiveId] = useState(1);
+  const [splitId, setSplitId] = useState<number | null>(null);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+  const selectedShellRef = useRef(selectedShell);
+  selectedShellRef.current = selectedShell;
 
   const addTerminal = () => {
     const id = nextIdRef.current++;
+    const sh = selectedShellRef.current;
     const shellLabel =
-      selectedShell === 'powershell' ? 'PowerShell' : selectedShell === 'cmd' ? 'CMD' : selectedShell === 'bash' ? 'Git Bash' : 'Terminal';
-    setSessions((prev) => [...prev, { id, title: `${shellLabel} ${id}`, shell: selectedShell, clearCount: 0 }]);
+      sh === 'powershell' ? 'PowerShell' : sh === 'cmd' ? 'CMD' : sh === 'bash' ? 'Git Bash' : 'Terminal';
+    const next = [...sessionsRef.current, { id, title: `${shellLabel} ${id}`, shell: sh, clearCount: 0 }];
+    setSessions(next);
     setActiveId(id);
+    return id;
   };
 
+  useEffect(() => {
+    const onNew = () => addTerminal();
+    const onWorkspaceSwitched = () => {
+      const id = nextIdRef.current++;
+      const sh = selectedShellRef.current;
+      const shellLabel =
+        sh === 'powershell' ? 'PowerShell' : sh === 'cmd' ? 'CMD' : sh === 'bash' ? 'Git Bash' : 'Terminal';
+      setSessions([{ id, title: `${shellLabel} ${id}`, shell: sh, clearCount: 0 }]);
+      setActiveId(id);
+      setSplitId(null);
+    };
+    window.addEventListener('spid3r:terminal-new', onNew);
+    window.addEventListener('spid3r:workspace-switched', onWorkspaceSwitched);
+    return () => {
+      window.removeEventListener('spid3r:terminal-new', onNew);
+      window.removeEventListener('spid3r:workspace-switched', onWorkspaceSwitched);
+    };
+  }, []);
+
   const killTerminal = (id: number) => {
-    setSessions((prev) => {
-      if (prev.length <= 1) {
-        const nextId = nextIdRef.current++;
-        setActiveId(nextId);
-        return [{ id: nextId, title: `Terminal ${nextId}`, shell: selectedShell, clearCount: 0 }];
-      }
-      const next = prev.filter((s) => s.id !== id);
-      if (activeId === id) setActiveId(next[next.length - 1].id);
-      return next;
-    });
+    const current = sessionsRef.current;
+    if (current.length <= 1) {
+      const nextId = nextIdRef.current++;
+      const fresh: TermSession = { id: nextId, title: `Terminal ${nextId}`, shell: selectedShellRef.current, clearCount: 0 };
+      setSessions([fresh]);
+      setActiveId(nextId);
+      setSplitId(null);
+      return;
+    }
+    const next = current.filter((s) => s.id !== id);
+    setSessions(next);
+    if (activeIdRef.current === id) setActiveId(next[next.length - 1].id);
+    if (splitId === id) setSplitId(null);
+  };
+
+  const toggleSplit = () => {
+    if (splitId !== null) {
+      setSplitId(null);
+      return;
+    }
+    const other = sessionsRef.current.find((s) => s.id !== activeId);
+    if (other) {
+      setSplitId(other.id);
+      return;
+    }
+    const createdId = nextIdRef.current++;
+    const sh = selectedShellRef.current;
+    const shellLabel =
+      sh === 'powershell' ? 'PowerShell' : sh === 'cmd' ? 'CMD' : sh === 'bash' ? 'Git Bash' : 'Terminal';
+    setSessions((prev) => [...prev, { id: createdId, title: `${shellLabel} ${createdId}`, shell: sh, clearCount: 0 }]);
+    setSplitId(createdId);
   };
 
   const clearActive = () => {
     setSessions((prev) => prev.map((s) => (s.id === activeId ? { ...s, clearCount: s.clearCount + 1 } : s)));
   };
+
+  const hasValidSplit = splitId !== null && splitId !== activeId && sessions.some((s) => s.id === splitId);
 
   return (
     <div className="term-mgr" data-testid="terminal-manager">
@@ -513,7 +515,7 @@ function TerminalManager({ visible }: { visible: boolean }) {
             <button
               key={s.id}
               type="button"
-              className={`term-mgr__tab${s.id === activeId ? ' is-active' : ''}`}
+              className={`term-mgr__tab${s.id === activeId || (hasValidSplit && s.id === splitId) ? ' is-active' : ''}`}
               onClick={() => setActiveId(s.id)}
               title={`${s.title} (${s.shell})`}
             >
@@ -550,6 +552,15 @@ function TerminalManager({ visible }: { visible: boolean }) {
           <button type="button" className="mini" onClick={addTerminal} title="New Terminal">
             + New Terminal
           </button>
+          <button
+            type="button"
+            className={`mini${hasValidSplit ? ' mini--active' : ''}`}
+            data-testid="terminal-split-btn"
+            onClick={toggleSplit}
+            title={hasValidSplit ? 'Unsplit Terminal' : 'Split Terminal Side-by-Side'}
+          >
+            {hasValidSplit ? 'Unsplit' : 'Split'}
+          </button>
           <button type="button" className="mini" onClick={clearActive} title="Clear Active Terminal">
             Clear
           </button>
@@ -558,12 +569,19 @@ function TerminalManager({ visible }: { visible: boolean }) {
           </button>
         </div>
       </div>
-      <div className="term-mgr__panes">
-        {sessions.map((s) => (
-          <div key={s.id} style={{ display: s.id === activeId ? 'block' : 'none', height: '100%' }}>
-            <TerminalPane shell={s.shell} visible={visible && s.id === activeId} clearSignal={s.clearCount} />
-          </div>
-        ))}
+      <div className={`term-mgr__panes${hasValidSplit ? ' term-mgr__panes--split' : ''}`}>
+        {sessions.map((s) => {
+          const isShown = s.id === activeId || (hasValidSplit && s.id === splitId);
+          return (
+            <div
+              key={s.id}
+              className="term-mgr__pane"
+              style={{ display: isShown ? 'flex' : 'none', flexDirection: 'column', height: '100%', minWidth: 0, flex: 1 }}
+            >
+              <TerminalPane shell={s.shell} visible={visible && isShown} clearSignal={s.clearCount} />
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -595,12 +613,38 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
   const modeRef = useRef<'pty' | 'line'>('pty');
   const readyRef = useRef(false);
   const [, setMode] = useState<'pty' | 'line'>('pty');
+  const [connState, setConnState] = useState<'connecting' | 'connected' | 'closed'>('connecting');
+  const [reconnectNonce, setReconnectNonce] = useState(0);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchText, setSearchText] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (clearSignal > 0) {
       termRef.current?.clear();
     }
   }, [clearSignal]);
+
+  const jumpTerminalMatch = (dir: 1 | -1) => {
+    const term = termRef.current;
+    const needle = searchText.trim().toLowerCase();
+    if (!term || !needle) return;
+    const buf = term.buffer.active;
+    const hits: Array<{ row: number; col: number }> = [];
+    for (let r = 0; r < buf.length; r++) {
+      const line = buf.getLine(r)?.translateToString(true);
+      if (!line) continue;
+      let idx = line.toLowerCase().indexOf(needle);
+      while (idx !== -1) {
+        hits.push({ row: r, col: idx });
+        idx = line.toLowerCase().indexOf(needle, idx + needle.length);
+      }
+    }
+    if (hits.length === 0) return;
+    const target = dir > 0 ? hits[0] : hits[hits.length - 1];
+    term.scrollToLine(target.row);
+    term.select(target.col, target.row, needle.length);
+  };
 
   useEffect(() => {
     if (!visible) return;
@@ -629,6 +673,41 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
     const host = hostRef.current;
     if (!host) return;
     let disposed = false;
+    setConnState('connecting');
+
+    const xtermTheme = (isLight: boolean) =>
+      isLight
+        ? {
+            background: '#f8f8f8',
+            foreground: '#3b3b3b',
+            cursor: '#005fb8',
+            selectionBackground: '#add6ff',
+            black: '#3b3b3b',
+            red: '#b91c1c',
+            green: '#1b6e24',
+            yellow: '#7a4e00',
+            blue: '#005fb8',
+            magenta: '#7a2e8a',
+            cyan: '#0f766e',
+            white: '#f8f8f8',
+          }
+        : {
+            background: '#181818',
+            foreground: '#CCCCCC',
+            cursor: '#AEAFAD',
+            selectionBackground: '#264F78',
+            black: '#181818',
+            red: '#FF6B6B',
+            green: '#89D185',
+            yellow: '#E5B800',
+            blue: '#6CB6FF',
+            magenta: '#C586C0',
+            cyan: '#4EC9B0',
+            white: '#CCCCCC',
+          };
+
+    const currentXtermTheme = () =>
+      xtermTheme(document.documentElement.getAttribute('data-theme') === 'light');
 
     const term = new XTerm({
       fontFamily: "Consolas, 'Cascadia Mono', 'Courier New', monospace",
@@ -636,21 +715,16 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
       lineHeight: 1.35,
       cursorBlink: true,
       allowProposedApi: true,
-      theme: {
-        background: '#181818',
-        foreground: '#CCCCCC',
-        cursor: '#AEAFAD',
-        selectionBackground: '#264F78',
-        black: '#181818',
-        red: '#F14C4C',
-        green: '#89D185',
-        yellow: '#CCA700',
-        blue: '#3794FF',
-        magenta: '#C586C0',
-        cyan: '#4EC9B0',
-        white: '#CCCCCC',
-      },
+      theme: currentXtermTheme(),
     });
+    const themeObserver = new MutationObserver(() => {
+      try {
+        term.options.theme = currentXtermTheme();
+      } catch {
+        /* ignore if disposed */
+      }
+    });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
@@ -658,8 +732,67 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
     fitRef.current = fit;
     termRef.current = term;
 
+    const linkProvider = term.registerLinkProvider({
+      provideLinks(lineNum, callback) {
+        const line = term.buffer.active.getLine(lineNum - 1)?.translateToString(true) || '';
+        const re = /https?:\/\/[^\s"'<>()]+/g;
+        const links: Array<{ range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: () => void }> = [];
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(line)) !== null) {
+          const url = m[0];
+          links.push({
+            range: {
+              start: { x: m.index + 1, y: lineNum },
+              end: { x: m.index + url.length + 1, y: lineNum },
+            },
+            text: url,
+            activate: () => window.open(url, '_blank', 'noopener,noreferrer'),
+          });
+        }
+        callback(links);
+      },
+    });
+
     const ws = new WebSocket(wsUrl(`/term?shell=${encodeURIComponent(shell)}`));
     wsRef.current = ws;
+
+    let lineBuffer = '';
+    const sendTextToShell = (text: string) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      if (modeRef.current === 'pty') {
+        ws.send(JSON.stringify({ type: 'input', data: text }));
+      } else {
+        lineBuffer += text.replace(/\r?\n/g, ' ');
+        term.write(text.replace(/\r?\n/g, ' '));
+      }
+    };
+
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type !== 'keydown') return true;
+      const mod = ev.ctrlKey || ev.metaKey;
+      const key = ev.key.toLowerCase();
+      if (mod && key === 'c') {
+        if (term.hasSelection()) {
+          void navigator.clipboard?.writeText(term.getSelection()).catch(() => {});
+          term.clearSelection();
+          return false;
+        }
+        if (ev.shiftKey) return false;
+        return true;
+      }
+      if (mod && key === 'v') {
+        void navigator.clipboard?.readText().then((clip) => {
+          if (clip) sendTextToShell(clip);
+        }).catch(() => {});
+        return false;
+      }
+      if (mod && !ev.shiftKey && key === 'f') {
+        setSearchOpen((v) => !v);
+        requestAnimationFrame(() => searchInputRef.current?.focus());
+        return false;
+      }
+      return true;
+    });
 
     let flushTimer: number | null = null;
     const activateAndFlush = () => {
@@ -679,7 +812,6 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
       if (flushTimer !== null) window.clearTimeout(flushTimer);
       flushTimer = window.setTimeout(activateAndFlush, delayMs);
     };
-    // Safety fallback in case line-mode or a silent shell emits no initial stdout burst.
     scheduleActivate(700);
 
     const safeFit = () => {
@@ -703,6 +835,7 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
         case 'ready':
           modeRef.current = msg.pty ? 'pty' : 'line';
           setMode(msg.pty ? 'pty' : 'line');
+          setConnState('connected');
           term.writeln(`\x1b[90mSpid3r Studio terminal — ${msg.cwd}\x1b[0m`);
           if (!msg.pty) {
             term.writeln('\x1b[33m(line mode: node-pty unavailable)\x1b[0m');
@@ -722,6 +855,7 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
           break;
         case 'exit':
           if (modeRef.current === 'line') term.write(`\x1b[90m[exit ${msg.code}]\x1b[0m\r\n`);
+          else setConnState('closed');
           break;
         case 'prompt':
           term.write(`\x1b[36m${msg.cwd}\x1b[0m> `);
@@ -729,7 +863,10 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
       }
     };
 
-    let lineBuffer = '';
+    ws.onclose = () => {
+      if (!disposed) setConnState('closed');
+    };
+
     term.onData((data) => {
       if (ws.readyState !== WebSocket.OPEN) return;
 
@@ -761,7 +898,9 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
       disposed = true;
       cancelAnimationFrame(initFitRaf);
       if (flushTimer !== null) window.clearTimeout(flushTimer);
+      linkProvider.dispose();
       observer.disconnect();
+      themeObserver.disconnect();
       window.removeEventListener('resize', safeFit);
       if (activeTerminalInstance === term) activeTerminalInstance = null;
       termRef.current = null;
@@ -776,22 +915,74 @@ function TerminalPane({ shell, visible, clearSignal }: { shell: ShellKind; visib
         }
       });
     };
-  }, [shell]);
+  }, [shell, reconnectNonce]);
 
-  return <div ref={hostRef} className="terminal" />;
+  return (
+    <div className="term-pane-wrap">
+      {searchOpen && (
+        <div className="term-search">
+          <input
+            ref={searchInputRef}
+            className="vsinput term-search__input"
+            data-testid="terminal-search-input"
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                jumpTerminalMatch(e.shiftKey ? -1 : 1);
+              } else if (e.key === 'Escape') {
+                setSearchOpen(false);
+              }
+            }}
+            placeholder="Find in terminal…"
+            aria-label="Find in terminal"
+          />
+          <button type="button" className="mini" onClick={() => jumpTerminalMatch(1)}>
+            Find
+          </button>
+          <button type="button" className="iconbtn" onClick={() => setSearchOpen(false)} title="Close Find">
+            <Codicon name="close" size={13} />
+          </button>
+        </div>
+      )}
+      {connState === 'closed' && (
+        <div className="term-banner">
+          <span>Terminal process exited or disconnected.</span>
+          <button
+            type="button"
+            className="mini mini--primary"
+            data-testid="terminal-reconnect"
+            onClick={() => setReconnectNonce((n) => n + 1)}
+          >
+            Reconnect
+          </button>
+        </div>
+      )}
+      <div ref={hostRef} className="terminal" />
+    </div>
+  );
 }
 
 // ------------------------------------------------------------------ bytecode
 
-function Bytecode() {
+function Bytecode({ onDisassemble, activePath }: { onDisassemble?: () => void; activePath: string | null }) {
   const { state } = useIde();
+  const canDisasm = Boolean(activePath && (/\.(mt|matrix)$/i.test(activePath) || /(^|\/)magic$/i.test(activePath)));
 
   if (state.disasm.length === 0) {
     return (
       <div className="empty">
         No bytecode yet.
         <br />
-        Run a file to compile and disassemble it.
+        Run or disassemble a Spid3r file to inspect its bytecode.
+        {onDisassemble && (
+          <div style={{ marginTop: 10 }}>
+            <button type="button" className="mini mini--primary" disabled={!canDisasm} onClick={onDisassemble}>
+              Disassemble Active File
+            </button>
+          </div>
+        )}
       </div>
     );
   }

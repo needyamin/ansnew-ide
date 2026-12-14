@@ -22,7 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomBytes } from 'node:crypto';
 import { modelForTask, loadManifest, pathForModel, getModelsDir } from './models.js';
-import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf, describeEndpointHttp } from './providers.js';
+import { isCustomModelId, providerForId, probeProvider, chatEndpointFor, hostOf, describeEndpointHttp, sanitizePublicUrl } from './providers.js';
 import { defaultThreads, canLoadModel, KV_MARGIN } from './hardware.js';
 import { getConfig } from './config.js';
 import { CONTINUE_INSTRUCTION } from './prompts.js';
@@ -36,8 +36,9 @@ const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
  * failure paths (ENOENT, a crash on load) are the ones that used to take the
  * whole bridge down, and they cannot be exercised through the real binary.
  */
+const LLAMA_BIN_NAME = process.platform === 'win32' ? 'llama-server.exe' : 'llama-server';
 const LLAMA_SERVER =
-  process.env.SPID3R_LLAMA_SERVER || path.join(PROJECT_ROOT, 'vendor', 'llama', 'llama-server.exe');
+  process.env.SPID3R_LLAMA_SERVER || path.join(PROJECT_ROOT, 'vendor', 'llama', LLAMA_BIN_NAME);
 
 const HOST = '127.0.0.1';
 const PORT_SCAN_START = 8191;
@@ -183,8 +184,28 @@ export class AiRuntime {
     this.residentBytes = 0;
     this.lastPerf = null;
     this.lastError = null;
+    this.statusListeners = new Set();
     this.idleTimer = setInterval(() => this.stopIfIdle(), 60000);
     this.idleTimer.unref();
+  }
+
+  /** Subscribes to intermediate startup/engine status updates. Returns unsubscribe. */
+  onStatusChange(fn) {
+    if (typeof fn !== 'function') return () => {};
+    this.statusListeners.add(fn);
+    return () => this.statusListeners.delete(fn);
+  }
+
+  #emitStatus() {
+    if (!this.statusListeners.size) return;
+    const st = this.status();
+    for (const fn of this.statusListeners) {
+      try {
+        fn(st);
+      } catch {
+        /* listener errors must not disrupt runtime transitions */
+      }
+    }
   }
 
   /**
@@ -275,14 +296,20 @@ export class AiRuntime {
     //    serves chat only, and handing the code path a chat endpoint throws at
     //    request time instead of at selection time.
     const chatPreference = getConfig().chatModelId;
+    const customPrefProvider = isCustomModelId(chatPreference) ? providerForId(chatPreference) : null;
+    const customServesCode = Boolean(customPrefProvider?.supportsCode);
     const localPreference = isCustomModelId(chatPreference) ? null : chatPreference;
-    const preferredId = task === 'completion' ? null : task === 'chat' ? chatPreference : localPreference;
+    const preferredId =
+      task === 'completion'
+        ? null
+        : task === 'chat'
+          ? chatPreference
+          : customServesCode
+            ? chatPreference
+            : localPreference;
 
-    // A custom endpoint has no weights, no child process and no memory gate,
-    // and it serves chat only. Branch *before* modelForTask: otherwise a remote
-    // selection falls through to the manifest, and the local start path evicts
-    // it — leaving the user's endpoint looking broken the first time they
-    // press Generate.
+    // A custom endpoint serves chat (and code only when explicitly opted in via
+    // `supportsCode`). Branch *before* modelForTask so remote preferences stay coherent.
     if (isCustomModelId(preferredId)) return this.#ensureRemote(preferredId);
 
     const entry = await modelForTask(task, preferredId);
@@ -302,7 +329,10 @@ export class AiRuntime {
         throw Object.assign(new Error(msg), { name: 'AbortError' });
       }
       this.phase = 'error';
+      this.errorKind = 'model';
+      this.hint = 'Open Local AI models to download weights, or add a Custom API (+ API).';
       this.lastError = msg;
+      this.#emitStatus();
       throw new Error(msg);
     }
     if (this.phase === 'ready' && this.modelEntry?.id === entry.id) {
@@ -460,11 +490,11 @@ export class AiRuntime {
       this.modelEntry = {
         id: provider.id,
         task: 'chat',
-        tasks: ['chat'],
+        tasks: provider.supportsCode ? ['chat', 'code'] : ['chat'],
         backend: 'remote',
         // `file` is what the status frame carries; for a remote engine the
-        // meaningful location is the endpoint, not a path on disk.
-        file: provider.baseUrl,
+        // meaningful location is the sanitized endpoint, never a raw query key.
+        file: sanitizePublicUrl(provider.baseUrl),
         contextTokens: provider.contextTokens,
         chatTemplate: null,
       };
@@ -690,6 +720,7 @@ export class AiRuntime {
     this.startupMs = null;
     this.backendTag = 'llama-server';
     this.gatewayModelId = null;
+    this.#emitStatus();
 
     const cfg = getConfig();
     const threads = this.threadsOverride ?? cfg.threads ?? defaultThreads();
@@ -758,6 +789,10 @@ export class AiRuntime {
       '--cache-reuse', '256',
       '--api-key', apiKey,
     ];
+    const gpuLayers = Number(getConfig().gpuLayers);
+    if (Number.isFinite(gpuLayers) && gpuLayers > 0) {
+      args.push('-ngl', String(Math.round(gpuLayers)));
+    }
 
     let child;
     try {
@@ -766,12 +801,13 @@ export class AiRuntime {
       return fail({
         kind: 'spawn',
         message: `the inference engine could not be started: ${err.message}`,
-        hint: 'antivirus or an execution policy may be blocking vendor/llama/llama-server.exe',
+        hint: `antivirus or an execution policy may be blocking vendor/llama/${LLAMA_BIN_NAME}`,
       });
     }
 
     this.child = child;
     this.startupPhase = 'loading';
+    this.#emitStatus();
     const logs = [];
     const collect = (d) => {
       logs.push(d.toString());
@@ -861,6 +897,7 @@ export class AiRuntime {
      * so nothing is announced until it succeeds.
      */
     this.startupPhase = 'verifying';
+    this.#emitStatus();
     const probe = await this.#probeInference(port, apiKey);
     if (!probe.ok) {
       await this.#releaseFailedChild(child);
@@ -1048,43 +1085,6 @@ export class AiRuntime {
   #restartNow() {
     const entry = this.modelEntry;
     if (!entry) return Promise.reject(new Error('nothing to restart — no model was resident'));
-    this.startingPromise = this.#prepareAndStart(entry).finally(() => {
-      this.startingPromise = null;
-      this.startingFor = null;
-    });
-    this.startingFor = entry.id;
-    return this.startingPromise;
-  }
-
-  /**
-   * Starts a specific manifest model by exact `modelId` without mutating
-   * persisted user config (`config.local.json`). Used by DualModelPool so
-   * Architect (Bonsai 9B) and Coder (Qwen2.5 7B) slots stay isolated.
-   */
-  async ensureModelStarted(modelId, { ctxTokensOverride = null } = {}) {
-    if (!modelId) throw new Error('modelId is required');
-    if (ctxTokensOverride != null) {
-      this.ctxTokensOverride = Number(ctxTokensOverride);
-    }
-    const manifest = await loadManifest();
-    const entry = (manifest.models ?? []).find((m) => m.id === modelId);
-    if (!entry) throw new Error(`unknown manifest model: ${modelId}`);
-    const weightPath = pathForModel(entry);
-    if (!fs.existsSync(weightPath) || fs.statSync(weightPath).size <= 0) {
-      throw new Error(`weights missing for ${modelId} (expected at ${weightPath})`);
-    }
-    if (this.phase === 'ready' && this.modelEntry?.id === entry.id) {
-      if (this.#childAlive()) {
-        this.lastUsed = Date.now();
-        return this.status();
-      }
-      this.#clearEngineState();
-    }
-    if (this.startingPromise) {
-      if (this.startingFor === entry.id) return this.startingPromise;
-      await this.startingPromise.catch(() => {});
-      return this.ensureModelStarted(modelId, { ctxTokensOverride });
-    }
     this.startingPromise = this.#prepareAndStart(entry).finally(() => {
       this.startingPromise = null;
       this.startingFor = null;

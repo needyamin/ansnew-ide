@@ -170,13 +170,13 @@ export const fallbackMonarch: monaco.languages.IMonarchLanguage = {
   defaultToken: '',
   keywords: [
     'fn', 'let', 'const', 'class', 'interface', 'enum', 'implements', 'extends',
-    'if', 'else', 'while', 'for', 'in', 'return', 'break', 'continue', 'match',
-    'try', 'catch', 'throw', 'spawn', 'yield', 'import', 'from', 'as', 'new',
-    'public', 'private', 'static', 'async', 'await', 'true', 'false', 'null',
-    'self', 'super', 'void',
+    'if', 'elif', 'else', 'while', 'for', 'in', 'return', 'break', 'continue', 'match',
+    'try', 'catch', 'finally', 'throw', 'spawn', 'yield', 'import', 'from', 'as', 'new',
+    'public', 'private', 'abstract', 'static', 'async', 'await', 'and', 'or', 'not',
+    'true', 'false', 'null', 'self', 'super', 'void',
   ],
-  types: ['int', 'float', 'string', 'bool', 'bytes', 'any', 'array', 'map'],
-  operators: ['=>', '->', '?.', '??', '==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/='],
+  types: ['int', 'float', 'string', 'bool', 'bytes', 'any', 'list', 'array', 'map', 'set', 'tuple', 'vector', 'matrix', 'channel', 'atomic_int'],
+  operators: ['=>', '->', '?.', '??', '**', '==', '!=', '<=', '>=', '&&', '||', '+=', '-=', '*=', '/=', '%=', '**=', '//=', '..'],
   tokenizer: {
     root: [
       [/\/\/\/.*$/, 'comment.doc'],
@@ -194,6 +194,7 @@ export const fallbackMonarch: monaco.languages.IMonarchLanguage = {
     ],
     string: [
       [/[^\\"]+/, 'string'],
+      [/\\(?:u\{[0-9a-fA-F_]+\}|[nrt0"\\{}])/, 'string.escape'],
       [/\\./, 'string.escape.invalid'],
       [/"/, { token: 'string.quote', bracket: '@close', next: '@pop' }],
     ],

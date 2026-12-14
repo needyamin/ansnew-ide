@@ -1,5 +1,5 @@
 {
-  "name": "spid3r-studio",
+  "name": "spid3r-ide",
   "version": "0.1.0",
   "private": true,
   "description": "A VSCode-like IDE for the Spid3r language",

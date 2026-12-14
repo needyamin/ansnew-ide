@@ -50,10 +50,11 @@
  * with fixed arguments (plan decision #16). Nothing here writes to disk.
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, getModelsDir } from './models.js';
+import { listModels, modelForTask, downloadModel, verifyModel, deleteModel, getModelsDir, getModelsDiskSpace } from './models.js';
 import { DualModelPool } from './model-pool.js';
 import { AutonomousOrchestrator } from './orchestrator.js';
 import { MemoryStore } from './memory-store.js';
@@ -64,6 +65,7 @@ import {
   saveProvider,
   deleteProvider,
   probeProvider,
+  fetchProviderModels,
   remoteModelInfo,
   isCustomModelId,
   normalizeBaseUrl,
@@ -162,6 +164,7 @@ const ACKED_TYPES = new Set([
   'providerSave',
   'providerDelete',
   'providerTest',
+  'providerModels',
   'selectModel',
   'start',
   'mission_start',
@@ -171,6 +174,23 @@ const ACKED_TYPES = new Set([
 ]);
 
 let validateCounter = 0;
+
+/**
+ * Shared module-level registry of active model downloads across all sockets.
+ * Keyed by `modelId` so two sockets or modal re-opens cannot start concurrent
+ * overlapping writes to the same `.part` file.
+ */
+const activeDownloads = new Map();
+
+function listActiveDownloads() {
+  return [...activeDownloads.values()].map((d) => ({
+    id: d.id,
+    modelId: d.modelId,
+    phase: d.phase,
+    receivedBytes: d.receivedBytes ?? 0,
+    totalBytes: d.totalBytes ?? 0,
+  }));
+}
 
 /**
  * One inventory: local manifest models plus the user's custom endpoints.
@@ -232,8 +252,6 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
   const downloads = new Map();
   /** missionId -> AbortController owned by THIS socket. */
   const ownedMissions = new Map();
-  /** modelIds with a transfer in flight — a delete must not race a download. */
-  const downloadingModels = new Set();
   /**
    * Request ids started by THIS socket. Closing a socket may only cancel its
    * own work: the renderer opens one-shot sockets for `status` / `project` /
@@ -272,6 +290,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
       // "verifying" instead of a single ambiguous "starting…".
       send({ type: 'status', status: { ...before, phase: 'starting', startupPhase: 'spawning', lastError: null } });
     }
+    const offStatus =
+      typeof runtime.onStatusChange === 'function'
+        ? runtime.onStatusChange((st) => send({ type: 'status', status: st }))
+        : () => {};
     try {
       const status = await runtime.ensureStarted(task);
       send({ type: 'status', status });
@@ -281,6 +303,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
         send({ type: 'status', status: runtime.status() });
       }
       throw err;
+    } finally {
+      offStatus();
     }
   }
 
@@ -354,18 +378,40 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
   }
 
   /**
-   * Parse-validates a completed buffer with the real compiler (plan §5A:
-   * "syntax-aware suggestion validation"). Writes a scratch file, runs
-   * `spid3r check --json`, and reports whether any lex/parse error exists.
-   * Semantic warnings are acceptable — they don't make a suggestion wrong.
+   * Parse-validates a completed buffer. Spid3r files (.matrix/.mt/magic) use
+   * the compiler via a scratch file in `os.tmpdir()`, JSON files use JSON.parse,
+   * and other file types (CSS, HTML, JS, TS, MD, etc.) skip Spid3r syntax check.
    */
-  function validateParse(candidateText) {
-    if (!spid3rBin) return Promise.resolve({ ok: true, skipped: true, semantic: null });
-    // Unique name: two sockets validating concurrently must not race on one file.
-    const tmp = path.join(workspaceRoot, `_ai_validate_${process.pid}_${++validateCounter}.matrix`);
+  function validateParse(candidateText, filePath = null) {
+    const targetPath = typeof filePath === 'string' && filePath.trim() ? filePath.trim() : null;
+    if (targetPath) {
+      const lower = targetPath.toLowerCase();
+      if (lower.endsWith('.json')) {
+        try {
+          JSON.parse(candidateText);
+          return Promise.resolve({ ok: true, semantic: null, errors: [], errorCount: 0 });
+        } catch (err) {
+          const diagnostic = {
+            code: 'JSON',
+            phase: 'parser',
+            severity: 'error',
+            message: err?.message || 'Invalid JSON syntax',
+          };
+          return Promise.resolve({ ok: false, diagnostic, semantic: null, errors: [diagnostic], errorCount: 1 });
+        }
+      }
+      const base = path.basename(lower);
+      if (!/\.(matrix|mt)$/i.test(lower) && base !== 'magic') {
+        return Promise.resolve({ ok: true, skipped: true, semantic: null, errors: [], errorCount: 0 });
+      }
+    }
+
+    if (!spid3rBin) return Promise.resolve({ ok: true, skipped: true, semantic: null, errors: [], errorCount: 0 });
+    // Unique temp path in os.tmpdir() so concurrent validations never pollute workspaceRoot.
+    const tmp = path.join(os.tmpdir(), `_ai_validate_${process.pid}_${++validateCounter}.matrix`);
     fs.writeFileSync(tmp, candidateText, 'utf8');
     return new Promise((resolve) => {
-      const child = spawn(spid3rBin, ['check', path.basename(tmp), '--json'], {
+      const child = spawn(spid3rBin, ['check', tmp, '--json'], {
         cwd: workspaceRoot,
         windowsHide: true,
       });
@@ -385,10 +431,6 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           })
           .filter((d) => d && d.severity === 'error');
         const structural = errors.filter((d) => STRUCTURAL_PHASES.has(String(d.phase)));
-        // A semantic error does not block (a type mismatch can be the change
-        // the user wants), but it must not be hidden either: a card that says
-        // "parses" for code whose import does not resolve is a lie the user
-        // only discovers by running it.
         const semantic = errors.find((d) => !STRUCTURAL_PHASES.has(String(d.phase))) ?? null;
         resolve({
           ok: structural.length === 0,
@@ -398,26 +440,20 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           errorCount: errors.length,
         });
       });
-      child.on('error', () => resolve({ ok: true, skipped: true, semantic: null }));
+      child.on('error', () => {
+        fs.rmSync(tmp, { force: true });
+        resolve({ ok: true, skipped: true, semantic: null, errors: [], errorCount: 0 });
+      });
     });
   }
 
   /**
    * Parse gate with attribution, used by inline completion.
-   *
-   * A candidate is only rejected when the buffer it was spliced into parsed on
-   * its own. While the user is typing (`fn ` at the end of a file) the buffer
-   * is structurally incomplete, so *every* candidate fails — vetoing there
-   * would silently disable ghost text exactly when it is useful. Measured: with
-   * a strict gate the Phase 5 typing test produced no ghost text at all.
-   *
-   * The approval cards (generate/refactor/propose) deliberately keep the strict
-   * check: a card that says "parses" must actually parse.
    */
-  async function validateAttributed(candidate, baselineText) {
-    const check = await validateParse(candidate);
+  async function validateAttributed(candidate, baselineText, filePath = null) {
+    const check = await validateParse(candidate, filePath);
     if (check.ok || baselineText == null) return check;
-    const baseline = await validateParse(baselineText);
+    const baseline = await validateParse(baselineText, filePath);
     if (baseline.ok) return check; // the suggestion broke a working file
     return { ok: true, attributed: false, diagnostic: null };
   }
@@ -524,7 +560,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
     if (!fixed.ok) return { proposal: null, reason: fixed.error };
     const span = minimalSpan(baseline, fixed.text);
     if (!span.changed) return { proposal: null, reason: 'the repair produced no change' };
-    const check = await validateParse(fixed.text);
+    const check = await validateParse(fixed.text, label);
     if (!check.ok) return { proposal: null, reason: 'the repaired code still does not compile' };
     const diff = unifiedDiff(span.original, span.replacement, { label: label || 'region' });
     return {
@@ -576,7 +612,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
       if (!fixed.ok) continue;
       // Post-condition, not a hope: the symbol must now be exported.
       if (!exportedDecls(fixed.text).some((d) => d.name === target.symbol)) continue;
-      const check = await validateParse(fixed.text);
+      const check = await validateParse(fixed.text, target.file);
       if (!check.ok) continue;
       const diff = unifiedDiff(fixed.original, fixed.replacement, { label: target.file });
       out.push({
@@ -614,16 +650,10 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
     let current = candidate;
     let applied = 0;
     for (let round = 0; round < 6; round += 1) {
-      const check = await validateParse(current);
+      const check = await validateParse(current, label);
       if (check.ok) break;
       const diagnostic = check.diagnostic;
       if (!diagnostic || String(diagnostic.code) !== 'E1027') break;
-      // Two independent E1027 repairs, each keyed on its own message: a
-      // misplaced `let` annotation (the colon after the value that a model
-      // trained on TypeScript writes) and the missing semicolon. Trying both is
-      // free — each declines any diagnostic it does not recognise — and the
-      // loop re-compiles, so a repair that made things worse is caught here
-      // rather than offered as a card.
       const byLet = letTypeFixes(current, diagnostic);
       const fixed = byLet.ok ? byLet : semicolonFixes(current, diagnostic);
       if (!fixed.ok || fixed.text === current) break;
@@ -631,7 +661,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
       applied += 1;
     }
     if (!applied) return null;
-    const check = await validateParse(current);
+    const check = await validateParse(current, label);
     if (!check.ok) return null;
     const span = minimalSpan(baseline, current);
     if (!span.changed) return null;
@@ -674,7 +704,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
     let current = candidate;
     let applied = 0;
     for (let round = 0; round < 6; round += 1) {
-      const check = await validateParse(current);
+      const check = await validateParse(current, label);
       const mismatch = check.semantic && String(check.semantic.code) === 'E1302' ? check.semantic : null;
       if (!mismatch) break;
       const fixed = returnTypeFixes(current, mismatch);
@@ -683,7 +713,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
       applied += 1;
     }
     if (!applied) return null;
-    const check = await validateParse(current);
+    const check = await validateParse(current, label);
     if (!check.ok) return null;
     const span = minimalSpan(baseline, current);
     if (!span.changed) return null;
@@ -737,6 +767,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           status: runtime.status(),
           models,
           hardware: hw,
+          activeDownloads: listActiveDownloads(),
+          diskSpace: await getModelsDiskSpace(),
           recommendation: { ...rec, effectiveLocalAiEnabled: cfg.localAiEnabled ?? rec.defaultEnabled },
         });
         return;
@@ -831,7 +863,12 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             await runtime.stop();
             throw err;
           }
-          send({ type: 'status', status: runtime.status(), models: await listAllModels(), hardware: hardwareInfo() });
+          const finalStatus = runtime.status();
+          const allModels = await listAllModels();
+          send({ type: 'status', status: finalStatus, models: allModels, hardware: hardwareInfo() });
+          if (requestId) {
+            send({ type: 'done', id: requestId, status: finalStatus, models: allModels });
+          }
         } catch (err) {
           send({ type: 'error', id: requestId, message: err.message });
         }
@@ -892,7 +929,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           let invalidReason = null;
           if (originalText != null && parts && text.trim().length > 0) {
             const candidate = originalText.slice(0, headerEnd) + parts.prefix + text + parts.suffix;
-            const check = await validateAttributed(candidate, originalText);
+            const check = await validateAttributed(candidate, originalText, msg.file ?? msg.fileKey ?? null);
             valid = check.ok;
             invalidReason = check.diagnostic ? `${check.diagnostic.code} ${check.diagnostic.message}`.slice(0, 200) : null;
           }
@@ -1073,7 +1110,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             mode: locate ? 'locate' : 'region',
           });
           if (!built.proposal) throw new Error(built.reason ?? 'no proposal');
-          const check = await validateParse(built.candidate);
+          const check = await validateParse(built.candidate, msg.path ?? null);
           built.proposal.valid = check.ok;
           built.proposal.invalidReason = check.diagnostic
             ? `${check.diagnostic.code} ${check.diagnostic.message}`.slice(0, 200)
@@ -1208,13 +1245,25 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           const proposals = [];
           for (const section of sections.slice(0, MAX_AGENT_FILES)) {
             let baseline = null;
+            let isNewFile = false;
             if (section.path === msg.path && typeof msg.text === 'string') {
               baseline = msg.text;
             } else {
               try {
-                baseline = fs.readFileSync(resolveWorkspaceFile(section.path), 'utf8');
-              } catch {
-                proposals.push({ path: section.path, error: `${section.path} does not exist in the workspace` });
+                const abs = resolveWorkspaceFile(section.path);
+                const segs = path.relative(workspaceRoot, abs).split(/[\\/]+/);
+                if (segs.includes('.git') || segs.includes('node_modules')) {
+                  proposals.push({ path: section.path, error: `${section.path} is inside a protected directory` });
+                  continue;
+                }
+                if (!fs.existsSync(abs)) {
+                  baseline = '';
+                  isNewFile = true;
+                } else {
+                  baseline = fs.readFileSync(abs, 'utf8');
+                }
+              } catch (err) {
+                proposals.push({ path: section.path, error: err?.message || `${section.path} is outside the workspace` });
                 continue;
               }
             }
@@ -1223,26 +1272,21 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
               proposals.push({ path: section.path, error: patched.error });
               continue;
             }
-            const check0 = await validateParse(patched.text);
+            const check0 = await validateParse(patched.text, section.path);
             let check = check0;
             let proposal = null;
             if (!check0.ok && check0.diagnostic && String(check0.diagnostic.code) === 'E1027') {
-              // A missing semicolon is repaired here rather than refused: the
-              // compiler verifies the result before it can become a card.
               const quick = await deterministicFix({ label: section.path, baseline, candidate: patched.text });
               if (quick) {
                 proposal = quick.proposal;
-                check = await validateParse(quick.candidate);
+                check = await validateParse(quick.candidate, section.path);
               }
             }
             if (check.ok && check.semantic && String(check.semantic.code) === 'E1302' && cfg.autoRepair !== false) {
-              // Same deterministic repair the single-file paths get: a return
-              // type the compiler names exactly is fixed mechanically and
-              // re-verified before the card is offered.
               const typeQuick = await returnTypeRepair({ label: section.path, baseline, candidate: patched.text });
               if (typeQuick) {
                 proposal = typeQuick.proposal;
-                check = await validateParse(typeQuick.candidate);
+                check = await validateParse(typeQuick.candidate, section.path);
               }
             }
             if (!proposal) {
@@ -1256,11 +1300,12 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
                 diff: diff.diff,
                 added: diff.added,
                 removed: diff.removed,
-                strategy: patched.strategy,
+                strategy: isNewFile ? 'new-file' : patched.strategy,
               };
             }
             proposals.push({
               ...proposal,
+              ...(isNewFile ? { isNewFile: true } : {}),
               valid: check.ok,
               invalidReason: check.diagnostic
                 ? `${check.diagnostic.code} ${check.diagnostic.message}`.slice(0, 200)
@@ -1269,11 +1314,6 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             });
           }
 
-          // The compiler already knows the fix when an import is private. Ask
-          // it what is still broken in the open file, and add the
-          // deterministic repair alongside whatever the model proposed — a
-          // cross-file error should not depend on a 1.5 B model inferring
-          // which file owns the declaration.
           const openText =
             typeof msg.text === 'string' && msg.text.trim()
               ? msg.text
@@ -1285,7 +1325,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
                   }
                 })();
           if (openText.trim()) {
-            const current = await validateParse(openText);
+            const current = await validateParse(openText, msg.path ?? null);
             const fixes = await compilerFixProposals({
               diagnostics: current.errors ?? [],
               exclude: proposals.filter((p) => !p.error).map((p) => p.path),
@@ -1334,7 +1374,14 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
 
       case 'models': {
         try {
-          send({ type: 'models', models: await listAllModels(), dir: getModelsDir(), providers: publicProviders() });
+          send({
+            type: 'models',
+            models: await listAllModels(),
+            dir: getModelsDir(),
+            providers: publicProviders(),
+            activeDownloads: listActiveDownloads(),
+            diskSpace: await getModelsDiskSpace(),
+          });
         } catch (err) {
           send({ type: 'error', message: err.message });
         }
@@ -1348,37 +1395,54 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           send({ type: 'error', id, message: 'modelId is required' });
           return;
         }
-        if (downloads.has(id)) {
-          send({ type: 'error', id, message: 'a download with this id is already running' });
+        if (downloads.has(id) || activeDownloads.has(modelId)) {
+          send({ type: 'error', id, modelId, message: `a download for ${modelId} is already in progress` });
           return;
         }
         const ac = new AbortController();
         downloads.set(id, ac);
-        // Progress arrives per 64 KB chunk; at 1.1 GB that is ~17 000 frames.
-        // Throttle to 4/s plus phase transitions — the UI cannot render faster.
+        const dlEntry = { id, modelId, phase: 'downloading', receivedBytes: 0, totalBytes: 0, ac, socketId };
+        activeDownloads.set(modelId, dlEntry);
         let lastSent = 0;
         const onProgress = (p) => {
+          dlEntry.phase = p.phase ?? dlEntry.phase;
+          if (p.receivedBytes != null) dlEntry.receivedBytes = p.receivedBytes;
+          if (p.totalBytes != null) dlEntry.totalBytes = p.totalBytes;
           const now = Date.now();
           if (p.phase === 'downloading' && now - lastSent < 250) return;
           lastSent = now;
           send({ type: 'progress', id, modelId, ...p });
         };
-        downloadingModels.add(modelId);
         try {
           const result = await downloadModel(modelId, onProgress, { signal: ac.signal });
-          send({ type: 'done', id, modelId, ...result, models: await listAllModels() });
+          send({
+            type: 'done',
+            id,
+            modelId,
+            ...result,
+            models: await listAllModels(),
+            diskSpace: await getModelsDiskSpace(),
+          });
         } catch (err) {
           if (err.name === 'AbortError') send({ type: 'cancelled', id, modelId });
           else send({ type: 'error', id, modelId, message: err.message });
         } finally {
           downloads.delete(id);
-          downloadingModels.delete(modelId);
+          if (activeDownloads.get(modelId) === dlEntry) activeDownloads.delete(modelId);
         }
         return;
       }
 
       case 'downloadCancel': {
-        downloads.get(String(msg.id ?? ''))?.abort();
+        const byId = msg.id != null ? downloads.get(String(msg.id)) : null;
+        if (byId) {
+          byId.abort();
+          return;
+        }
+        const modelId = String(msg.modelId ?? '');
+        if (modelId && activeDownloads.has(modelId)) {
+          activeDownloads.get(modelId).ac.abort();
+        }
         return;
       }
 
@@ -1387,7 +1451,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
         const modelId = String(msg.modelId ?? '');
         try {
           if (!modelId) throw new Error('modelId is required');
-          if (downloadingModels.has(modelId)) {
+          if (activeDownloads.has(modelId)) {
             throw new Error(`${modelId} is downloading — cancel the transfer before deleting it`);
           }
           const status = runtime.status();
@@ -1440,6 +1504,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             apiKey: typeof msg.apiKey === 'string' ? msg.apiKey : undefined,
             model: msg.model,
             contextTokens: msg.contextTokens,
+            supportsCode: typeof msg.supportsCode === 'boolean' ? msg.supportsCode : undefined,
           });
           send({ type: 'done', id, provider, providers: publicProviders(), models: await listAllModels() });
         } catch (err) {
@@ -1483,9 +1548,23 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           const baseUrl = normalizeBaseUrl(msg.baseUrl ?? stored?.baseUrl);
           const model = String(msg.model ?? stored?.model ?? '').trim();
           if (!model) throw new Error('model id is required — it is the name your endpoint expects');
-          const apiKey = typeof msg.apiKey === 'string' ? msg.apiKey : (stored?.apiKey ?? '');
+          const apiKey = typeof msg.apiKey === 'string' && msg.apiKey.length > 0 ? msg.apiKey : (stored?.apiKey ?? '');
           const probe = await probeProvider({ baseUrl, model, apiKey, label: stored?.label ?? 'draft' }, { timeoutMs: 20000 });
           send({ type: 'done', id, probe });
+        } catch (err) {
+          send({ type: 'error', id, message: err.message });
+        }
+        return;
+      }
+
+      case 'providerModels': {
+        const id = String(msg.id ?? '');
+        try {
+          const stored = msg.providerId ? providerForId(String(msg.providerId)) : null;
+          const baseUrl = normalizeBaseUrl(msg.baseUrl ?? stored?.baseUrl);
+          const apiKey = typeof msg.apiKey === 'string' && msg.apiKey.length > 0 ? msg.apiKey : (stored?.apiKey ?? '');
+          const listed = await fetchProviderModels({ baseUrl, apiKey });
+          send({ type: 'done', id, ok: listed.ok, advertisedModels: listed.models, error: listed.error ?? null });
         } catch (err) {
           send({ type: 'error', id, message: err.message });
         }
@@ -1591,7 +1670,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           let repaired = false;
 
           if (built.proposal) {
-            const check = await validateParse(built.candidate);
+            const check = await validateParse(built.candidate, msg.path ?? null);
             valid = check.ok;
             diagnostic = check.diagnostic ?? null;
             invalidReason = check.diagnostic
@@ -1948,9 +2027,20 @@ export async function aiSummary() {
   return {
     models,
     dir: getModelsDir(),
+    diskSpace: await getModelsDiskSpace(),
+    activeDownloads: listActiveDownloads(),
     hardware: hw,
     recommendation: { ...rec, effectiveLocalAiEnabled: cfg.localAiEnabled ?? rec.defaultEnabled },
     providers: publicProviders(),
+    settings: {
+      threads: cfg.threads ?? null,
+      contextTokens: cfg.contextTokens,
+      temperatureChat: cfg.temperatureChat,
+      temperatureCode: cfg.temperatureCode,
+      gpuLayers: Number(cfg.gpuLayers ?? 0),
+      idleStopMinutes: cfg.idleStopMinutes,
+      autoRepair: cfg.autoRepair !== false,
+    },
   };
 }
 

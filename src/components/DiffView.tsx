@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { parseDiff } from '../lib/diff';
+import { useMemo, useState } from 'react';
+import { parseDiff, type DiffLine } from '../lib/diff';
 import type { Proposal } from '../lib/ai';
 
 /**
@@ -24,6 +24,69 @@ import type { Proposal } from '../lib/ai';
  * it offered a Redo button that could only ever do nothing.
  */
 export type ProposalStatus = 'pending' | 'applied' | 'rejected' | 'undone' | 'reverted';
+
+interface SbsCell {
+  num: number | null;
+  text: string;
+  kind: 'ctx' | 'del' | 'add' | 'empty';
+}
+
+type SbsRow =
+  | { type: 'meta'; kind: 'hunk' | 'meta'; text: string }
+  | { type: 'pair'; left: SbsCell; right: SbsCell };
+
+function buildSideBySideRows(lines: DiffLine[]): SbsRow[] {
+  const rows: SbsRow[] = [];
+  let oldLine = 1;
+  let newLine = 1;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.kind === 'hunk') {
+      const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line.text);
+      if (m) {
+        oldLine = Number(m[1]);
+        newLine = Number(m[2]);
+      }
+      rows.push({ type: 'meta', kind: 'hunk', text: line.text });
+      i++;
+      continue;
+    }
+    if (line.kind === 'meta') {
+      rows.push({ type: 'meta', kind: 'meta', text: line.text });
+      i++;
+      continue;
+    }
+    if (line.kind === 'ctx') {
+      rows.push({
+        type: 'pair',
+        left: { num: oldLine++, text: line.text, kind: 'ctx' },
+        right: { num: newLine++, text: line.text, kind: 'ctx' },
+      });
+      i++;
+      continue;
+    }
+    const dels: SbsCell[] = [];
+    while (i < lines.length && lines[i].kind === 'del') {
+      dels.push({ num: oldLine++, text: lines[i].text, kind: 'del' });
+      i++;
+    }
+    const adds: SbsCell[] = [];
+    while (i < lines.length && lines[i].kind === 'add') {
+      adds.push({ num: newLine++, text: lines[i].text, kind: 'add' });
+      i++;
+    }
+    const count = Math.max(dels.length, adds.length);
+    for (let k = 0; k < count; k++) {
+      rows.push({
+        type: 'pair',
+        left: dels[k] ?? { num: null, text: '', kind: 'empty' },
+        right: adds[k] ?? { num: null, text: '', kind: 'empty' },
+      });
+    }
+  }
+  return rows;
+}
 
 interface Props {
   proposal: Proposal;
@@ -58,6 +121,8 @@ export function DiffView({
   onRevert,
 }: Props) {
   const lines = useMemo(() => parseDiff(proposal.diff), [proposal.diff]);
+  const [viewMode, setViewMode] = useState<'unified' | 'split'>('unified');
+  const sbsRows = useMemo(() => (viewMode === 'split' ? buildSideBySideRows(lines) : []), [lines, viewMode]);
   const hasCode = proposal.proposed.trim().length > 0;
   const canApply = status === 'pending' && proposal.valid && hasCode;
   // A card the compiler rejected is fixable — and so is one that parses but
@@ -65,6 +130,20 @@ export function DiffView({
   // "Parses, but the compiler still reports E1302" card had a warning and no
   // way to act on it: the Apply button worked, Fix did not exist.
   const canFix = status === 'pending' && hasCode && Boolean(onFix) && (!proposal.valid || Boolean(proposal.semantic));
+
+  const openDiffEditor = () => {
+    window.dispatchEvent(
+      new CustomEvent('spid3r:open-diff', {
+        detail: {
+          title: `Diff: ${proposal.path || 'current buffer'}`,
+          subtitle: 'Original vs Proposed AI change',
+          path: proposal.path || '',
+          original: proposal.original,
+          modified: proposal.proposed,
+        },
+      })
+    );
+  };
 
   return (
     <div className="diff" data-testid="ai-diff">
@@ -85,6 +164,38 @@ export function DiffView({
               ? 'parses'
               : `check failed${proposal.invalidReason ? `: ${proposal.invalidReason}` : ''}`}
         </span>
+        {(lines.length > 0 || hasCode) && (
+          <span className="diff__actions">
+            {lines.length > 0 && (
+              <span className="diff__toggle-group" role="group" aria-label="Diff layout">
+                <button
+                  type="button"
+                  className={`diff__toggle${viewMode === 'unified' ? ' diff__toggle--active' : ''}`}
+                  onClick={() => setViewMode('unified')}
+                >
+                  Unified
+                </button>
+                <button
+                  type="button"
+                  className={`diff__toggle${viewMode === 'split' ? ' diff__toggle--active' : ''}`}
+                  onClick={() => setViewMode('split')}
+                >
+                  Side-by-Side
+                </button>
+              </span>
+            )}
+            {hasCode && (
+              <button
+                type="button"
+                className="diff__toggle"
+                onClick={openDiffEditor}
+                title="Open full Monaco Diff Editor modal"
+              >
+                Diff Editor
+              </button>
+            )}
+          </span>
+        )}
       </div>
 
       {proposal.strategy === 'compiler-fix' && proposal.reason && (
@@ -100,16 +211,42 @@ export function DiffView({
       )}
 
       {lines.length > 0 ? (
-        <div className="diff__body">
-          {lines.map((line, i) => (
-            <div key={i} className={`diff__line diff__line--${line.kind}`}>
-              <span className="diff__sign">
-                {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'hunk' ? '@' : ' '}
-              </span>
-              <span className="diff__text">{line.text}</span>
-            </div>
-          ))}
-        </div>
+        viewMode === 'split' ? (
+          <div className="diff__body diff__sbs">
+            {sbsRows.map((row, i) =>
+              row.type === 'meta' ? (
+                <div key={i} className={`diff__line diff__line--${row.kind}`}>
+                  <span className="diff__sign">{row.kind === 'hunk' ? '@' : ' '}</span>
+                  <span className="diff__text">{row.text}</span>
+                </div>
+              ) : (
+                <div key={i} className="diff__sbs-row">
+                  <div className={`diff__sbs-cell${row.left.kind === 'del' ? ' diff__line--del' : ''}`}>
+                    <span className="diff__lnum">{row.left.num ?? ''}</span>
+                    <span className="diff__sign">{row.left.kind === 'del' ? '−' : ' '}</span>
+                    <span className="diff__text">{row.left.text}</span>
+                  </div>
+                  <div className={`diff__sbs-cell${row.right.kind === 'add' ? ' diff__line--add' : ''}`}>
+                    <span className="diff__lnum">{row.right.num ?? ''}</span>
+                    <span className="diff__sign">{row.right.kind === 'add' ? '+' : ' '}</span>
+                    <span className="diff__text">{row.right.text}</span>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        ) : (
+          <div className="diff__body">
+            {lines.map((line, i) => (
+              <div key={i} className={`diff__line diff__line--${line.kind}`}>
+                <span className="diff__sign">
+                  {line.kind === 'add' ? '+' : line.kind === 'del' ? '−' : line.kind === 'hunk' ? '@' : ' '}
+                </span>
+                <span className="diff__text">{line.text}</span>
+              </div>
+            ))}
+          </div>
+        )
       ) : (
         <div className="diff__empty">
           The model's reply contained no code block. Nothing can be applied.
