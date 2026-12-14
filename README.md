@@ -2,7 +2,7 @@
   <img src="public/company_logo.png" width="110" alt="Spid3r IDE Logo">
 </p>
 
-<h1 align="center">Spid3r IDE</h1>
+<h1 align="center">ANSNEW IDE</h1>
 
 <p align="center">
   An all-in-one VS Code-grade IDE for the <strong>Spid3r Programming Language</strong>, <strong>AppStudio</strong>, and <strong>Spid3rWeb</strong>.
