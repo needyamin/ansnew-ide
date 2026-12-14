@@ -10,12 +10,16 @@ import {
 } from '../lib/ai';
 import { api } from '../lib/api';
 import {
+  moveCodeBlockBetweenMessages,
   parseChatSegments,
   parseInlineRuns,
   parseMarkdownBlocks,
+  reorderCodeBlocksInMarkdown,
+  replaceCodeBlockInMarkdown,
   tokenizeCode,
   type InlineRun,
 } from '../lib/chat-format';
+import { applyLocalMagicFixes, detectCodeIssues } from '../lib/magic-fix';
 import { isInlineCompletionEnabled, setInlineCompletionEnabled } from '../lib/completion';
 import type { ChangeRecord } from '../lib/change-journal';
 import { ConversationStore, deriveTitle, type Conversation } from '../lib/conversations';
@@ -522,6 +526,13 @@ export function AIPane({
   const [busy, setBusy] = useState(false);
   /** Index of the message being turned into a diff, so its button can wait. */
   const [proposing, setProposing] = useState<number | null>(null);
+  /** `${msgId}:${codeIdx}` currently running inline Magic Fix. */
+  const [fixingBlocks, setFixingBlocks] = useState<Record<string, boolean>>({});
+  /** `${msgId}:${codeIdx}` -> previous code snapshot so inline Magic Fix can Undo in place. */
+  const [blockUndoMap, setBlockUndoMap] = useState<Record<string, { prevCode: string; summary: string }>>({});
+  /** Tracks active drag-and-drop source for code block repositioning across/within messages. */
+  const dragBlockRef = useRef<{ msgIdx: number; codeIdx: number } | null>(null);
+  const [draggingBlockKey, setDraggingBlockKey] = useState<string | null>(null);
   /** Model id currently being switched to, so the dropdown can wait. */
   const [switchingModel, setSwitchingModel] = useState<string | null>(null);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -885,21 +896,23 @@ export function AIPane({
     window.dispatchEvent(new CustomEvent('spid3r:panelheight', { detail: { height: 430 } }));
   }, [messages]);
 
-  /** Appends to the streaming assistant message at the tail. */
-  const appendToken = (delta: string) =>
+  /** Appends to a specific assistant message (or tail if omitted). */
+  const appendTokenAt = (targetIdx: number | undefined, delta: string) =>
     setMessages((prev) => {
       const next = [...prev];
-      const last = next[next.length - 1];
-      if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: last.content + delta };
+      const idx = targetIdx !== undefined ? targetIdx : next.length - 1;
+      const cur = next[idx];
+      if (cur?.role === 'assistant') next[idx] = { ...cur, content: cur.content + delta };
       return next;
     });
 
-  /** Replaces the streaming tail with a finished (or failed) message. */
-  const finishMessage = (patch: Partial<ChatMessage>) =>
+  /** Replaces a specific streaming assistant message (or tail if omitted) cleanly in place. */
+  const finishMessageAt = (targetIdx: number | undefined, patch: Partial<ChatMessage>) =>
     setMessages((prev) => {
       const next = [...prev];
-      const last = next[next.length - 1];
-      if (last?.role === 'assistant') next[next.length - 1] = { ...last, streaming: false, ...patch };
+      const idx = targetIdx !== undefined ? targetIdx : next.length - 1;
+      const cur = next[idx];
+      if (cur?.role === 'assistant') next[idx] = { ...cur, streaming: false, ...patch };
       return next;
     });
 
@@ -922,6 +935,39 @@ export function AIPane({
       { id: uid(), role: 'user', content: label, at: now, attached: attached?.length ? attached : undefined },
       { id: uid(), role: 'assistant', content: '', streaming: true, meta, retry, at: now },
     ]);
+    setBusy(true);
+    if (state.ai.phase !== 'ready') {
+      dispatch({ type: 'setAiStatus', phase: 'starting', startupPhase: 'spawning', modelId: state.ai.modelId });
+    }
+  };
+
+  /**
+   * Resets an existing assistant turn IN PLACE for Retry / Regenerate so the
+   * user prompt stays intact and no duplicate message or new thread is created.
+   */
+  const beginInPlace = (assistantIdx: number, meta?: string, retry?: ChatMessage['retry']) => {
+    stickToBottomRef.current = true;
+    const now = Date.now();
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === assistantIdx
+          ? {
+              ...m,
+              content: '',
+              streaming: true,
+              error: false,
+              meta,
+              retry: retry ?? m.retry,
+              proposal: undefined,
+              proposalStatus: undefined,
+              agentProposals: undefined,
+              agentStatus: undefined,
+              permissions: undefined,
+              at: now,
+            }
+          : m
+      )
+    );
     setBusy(true);
     if (state.ai.phase !== 'ready') {
       dispatch({ type: 'setAiStatus', phase: 'starting', startupPhase: 'spawning', modelId: state.ai.modelId });
@@ -1180,18 +1226,23 @@ export function AIPane({
     return Math.ceil(totalChars / 4);
   }, [messages, input, attached.length, budgets.historyMsgChars, budgets.maxHistoryMsgs, onGetTarget]);
 
-  const sendChat = async (raw: string, baseOverride?: ChatMessage[], attachOverride?: string[]) => {
+  const sendChat = async (
+    raw: string,
+    baseOverride?: ChatMessage[],
+    attachOverride?: string[],
+    replaceIndex?: number
+  ) => {
     if (!ai || !state.ai.enabled || busy) return;
     const trimmed = raw.trim();
     if (!trimmed) return;
 
     // Dispatch composer slash commands.
-    if (trimmed === '/clear') {
+    if (replaceIndex === undefined && trimmed === '/clear') {
       setInput('');
       newConversation();
       return;
     }
-    const slashMatch = /^\/(fix|explain|refactor|generate)\b([\s\S]*)$/i.exec(trimmed);
+    const slashMatch = replaceIndex === undefined ? /^\/(fix|explain|refactor|generate)\b([\s\S]*)$/i.exec(trimmed) : null;
     if (slashMatch) {
       const cmd = slashMatch[1].toLowerCase();
       const arg = slashMatch[2].trim();
@@ -1210,13 +1261,19 @@ export function AIPane({
     }
 
     const text = trimmed;
-    setInput('');
-    const files = (attachOverride ?? attached).slice();
-    if (files.length) setAttached([]);
+    const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
+    if (!inPlace) setInput('');
+    const files = (attachOverride ?? (inPlace ? [] : attached)).slice();
+    if (files.length && !inPlace) setAttached([]);
 
     const base =
-      baseOverride ?? (editingIndex === null ? messages : messages.slice(0, editingIndex));
-    if (editingIndex !== null) {
+      baseOverride ??
+      (inPlace
+        ? messages.slice(0, Math.max(0, replaceIndex - 1))
+        : editingIndex === null
+          ? messages
+          : messages.slice(0, editingIndex));
+    if (!inPlace && editingIndex !== null) {
       const droppedSlice = messages.slice(editingIndex);
       const scopedPaths = collectChangedPathsInMessages(droppedSlice);
       if (scopedPaths.length) {
@@ -1238,8 +1295,13 @@ export function AIPane({
       state.tree,
       state.tabs.map((t) => t.path)
     );
-    const targetMsgIdx = base.length + 1;
-    begin(text, undefined, { kind: 'chat', prompt: text, attached: files.length ? files : undefined }, files);
+    const retryMeta = { kind: 'chat' as const, prompt: text, attached: files.length ? files : undefined };
+    const targetMsgIdx = inPlace ? replaceIndex : base.length + 1;
+    if (inPlace) {
+      beginInPlace(replaceIndex, undefined, retryMeta);
+    } else {
+      begin(text, undefined, retryMeta, files);
+    }
 
     const target = onGetTarget();
     const selection = onGetSelection() ?? '';
@@ -1273,7 +1335,7 @@ export function AIPane({
         project: state.ai.projectContext,
       },
       {
-        onToken: appendToken,
+        onToken: (delta) => appendTokenAt(targetMsgIdx, delta),
         onDone: (result) => {
           const body = result.text.trim() || '(empty response)';
           const replyText = result.incomplete
@@ -1286,7 +1348,7 @@ export function AIPane({
             editablePath: act.kind === 'write_file' ? act.path : undefined,
             status: 'pending',
           }));
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: replyText,
             permissions: permissions.length > 0 ? permissions : undefined,
             meta: [
@@ -1295,7 +1357,7 @@ export function AIPane({
             ]
               .filter(Boolean)
               .join(' · ') || undefined,
-            retry: { kind: 'chat', prompt: text, attached: files.length ? files : undefined },
+            retry: retryMeta,
           });
           for (const item of permissions) {
             if (item.action.kind === 'write_file' || item.action.kind === 'edit_file') {
@@ -1305,15 +1367,15 @@ export function AIPane({
           settle();
         },
         onError: (message) => {
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: message,
             error: true,
-            retry: { kind: 'chat', prompt: text, attached: files.length ? files : undefined },
+            retry: retryMeta,
           });
           settle();
         },
         onCancelled: () => {
-          finishMessage({ content: 'Cancelled.' });
+          finishMessageAt(targetMsgIdx, { content: 'Cancelled.' });
           settle();
         },
       }
@@ -1411,7 +1473,7 @@ export function AIPane({
   };
 
   // ------------------------------------------------- generate / refactor
-  const runCodeTask = (kind: 'generate' | 'refactor', instruction: string) => {
+  const runCodeTask = (kind: 'generate' | 'refactor', instruction: string, replaceIndex?: number) => {
     if (!ai || !state.ai.enabled || busy) return;
     const target = onGetTarget();
     if (!target) {
@@ -1432,22 +1494,25 @@ export function AIPane({
       return;
     }
 
-    setInput('');
+    if (replaceIndex === undefined) setInput('');
     const label = instruction.trim()
       ? instruction.trim()
       : kind === 'generate'
         ? 'Generate code for this region'
         : 'Refactor this region';
-    begin(
-      label,
-      `${kind} · ${hasSelection ? 'selection' : regionEmpty ? 'empty file' : 'whole file'}`,
-      { kind, prompt: instruction }
-    );
+    const metaLabel = `${kind} · ${hasSelection ? 'selection' : regionEmpty ? 'empty file' : 'whole file'}`;
+    const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
+    const targetMsgIdx = inPlace ? replaceIndex : messages.length + 1;
+    if (inPlace) {
+      beginInPlace(replaceIndex, metaLabel, { kind, prompt: instruction });
+    } else {
+      begin(label, metaLabel, { kind, prompt: instruction });
+    }
 
     const handlers = {
-      onToken: appendToken,
+      onToken: (delta: string) => appendTokenAt(targetMsgIdx, delta),
       onDone: (result: any) => {
-        finishMessage({
+        finishMessageAt(targetMsgIdx, {
           content: result.text.trim() || '(empty response)',
           proposal: result.proposal ?? undefined,
           proposalStatus: result.proposal ? 'pending' : undefined,
@@ -1459,11 +1524,11 @@ export function AIPane({
         settle();
       },
       onError: (message: string) => {
-        finishMessage({ content: message, error: true, retry: { kind, prompt: instruction } });
+        finishMessageAt(targetMsgIdx, { content: message, error: true, retry: { kind, prompt: instruction } });
         settle();
       },
       onCancelled: () => {
-        finishMessage({ content: 'Cancelled.' });
+        finishMessageAt(targetMsgIdx, { content: 'Cancelled.' });
         settle();
       },
     };
@@ -1481,33 +1546,31 @@ export function AIPane({
   };
 
   // ------------------------------------------------------------ agent
-  /**
-   * One instruction, several files.
-   *
-   * This is the multi-file path: the bridge reads each baseline, applies the
-   * model's edits with the patch engine, and compiles every candidate. Each
-   * file arrives as its own approval card, so "agentic" still means the user
-   * approves each write — it just no longer means "one file at a time".
-   */
-  const runAgent = (instruction: string) => {
+  const runAgent = (instruction: string, replaceIndex?: number) => {
     if (!ai || !state.ai.enabled || busy) return;
     const text = instruction.trim();
     if (!text) {
       onToast('Describe the change you want across files.', 'warning');
       return;
     }
-    setInput('');
+    if (replaceIndex === undefined) setInput('');
     const target = onGetTarget();
-    begin(text, 'agent · multi-file', { kind: 'agent', prompt: text });
+    const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
+    const targetMsgIdx = inPlace ? replaceIndex : messages.length + 1;
+    if (inPlace) {
+      beginInPlace(replaceIndex, 'agent · multi-file', { kind: 'agent', prompt: text });
+    } else {
+      begin(text, 'agent · multi-file', { kind: 'agent', prompt: text });
+    }
     cancelRef.current = ai.agent(
       { instruction: text, text: target?.text, path: target?.path },
       {
-        onToken: appendToken,
+        onToken: (delta) => appendTokenAt(targetMsgIdx, delta),
         onDone: (result) => {
           const all = result.proposals ?? [];
           const usable = all.filter((p) => !p.error);
           const failed = all.filter((p) => p.error);
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: result.text.trim(),
             agentProposals: all.length ? all : undefined,
             agentStatus: Object.fromEntries(usable.map((p) => [p.path, 'pending' as ProposalStatus])),
@@ -1519,11 +1582,11 @@ export function AIPane({
           settle();
         },
         onError: (message) => {
-          finishMessage({ content: message, error: true });
+          finishMessageAt(targetMsgIdx, { content: message, error: true, retry: { kind: 'agent', prompt: text } });
           settle();
         },
         onCancelled: () => {
-          finishMessage({ content: 'Cancelled.' });
+          finishMessageAt(targetMsgIdx, { content: 'Cancelled.' });
           settle();
         },
       }
@@ -1555,7 +1618,7 @@ export function AIPane({
 
   // ------------------------------------------------------------ autonomous dual-master mission
 
-  const runMission = (instruction: string, skipConfirm = false) => {
+  const runMission = (instruction: string, skipConfirm = false, replaceIndex?: number) => {
     if (!ai || !state.ai.enabled || busy) return;
     const text = instruction.trim();
     if (!text) {
@@ -1568,9 +1631,15 @@ export function AIPane({
       );
       if (!proceed) return;
     }
-    setInput('');
+    if (replaceIndex === undefined) setInput('');
     const target = onGetTarget();
-    begin(text, 'mission · Bonsai 9B + Qwen2.5 7B', { kind: 'mission', prompt: text });
+    const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
+    const targetMsgIdx = inPlace ? replaceIndex : messages.length + 1;
+    if (inPlace) {
+      beginInPlace(replaceIndex, 'mission · Bonsai 9B + Qwen2.5 7B', { kind: 'mission', prompt: text });
+    } else {
+      begin(text, 'mission · Bonsai 9B + Qwen2.5 7B', { kind: 'mission', prompt: text });
+    }
     setMissionState({
       active: true,
       runId: null,
@@ -1625,7 +1694,7 @@ export function AIPane({
                 }
               : prev
           );
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: result.text.trim() || 'Autonomous mission finished.',
             agentProposals: all.length ? all : undefined,
             agentStatus: Object.fromEntries(usable.map((p) => [p.path, 'applied' as ProposalStatus])),
@@ -1636,12 +1705,12 @@ export function AIPane({
         },
         onError: (message) => {
           setMissionState((prev) => (prev ? { ...prev, active: false, status: 'error', message } : prev));
-          finishMessage({ content: message, error: true, retry: { kind: 'mission', prompt: text } });
+          finishMessageAt(targetMsgIdx, { content: message, error: true, retry: { kind: 'mission', prompt: text } });
           settle();
         },
         onCancelled: () => {
           setMissionState((prev) => (prev ? { ...prev, active: false, status: 'cancelled', message: 'Cancelled.' } : prev));
-          finishMessage({ content: 'Mission cancelled.' });
+          finishMessageAt(targetMsgIdx, { content: 'Mission cancelled.' });
           settle();
         },
       }
@@ -1666,7 +1735,7 @@ export function AIPane({
 
   // ------------------------------------------------------ explain / diagnose
 
-  const runExplain = (question?: string) => {
+  const runExplain = (question?: string, replaceIndex?: number) => {
     if (!ai || !state.ai.enabled || busy) return;
     const target = onGetTarget();
     const selection = onGetSelection();
@@ -1675,23 +1744,26 @@ export function AIPane({
       onToast('Select code to explain, or open a file.', 'warning');
       return;
     }
-    if (question?.trim()) setInput('');
-    begin(question?.trim() || 'Explain this code', 'explain', { kind: 'explain', prompt: question ?? '' });
+    if (replaceIndex === undefined && question?.trim()) setInput('');
+    const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
+    const targetMsgIdx = inPlace ? replaceIndex : messages.length + 1;
+    if (inPlace) {
+      beginInPlace(replaceIndex, 'explain', { kind: 'explain', prompt: question ?? '' });
+    } else {
+      begin(question?.trim() || 'Explain this code', 'explain', { kind: 'explain', prompt: question ?? '' });
+    }
     cancelRef.current = ai.explain(
       {
         question,
-        // Sent whole: the bridge owns the context budget and is the only side
-        // that can tell the model "you are seeing 6 KB of a 125 KB file".
-        // Slicing here made that invisible and the answer silently partial.
         selection: code,
         path: target?.path,
         text: target?.text,
         project: state.ai.projectContext,
       },
       {
-        onToken: appendToken,
+        onToken: (delta) => appendTokenAt(targetMsgIdx, delta),
         onDone: (result) => {
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: result.text.trim() || '(empty response)',
             meta: result.continuations ? `explain · continued ${result.continuations}×` : 'explain',
             retry: { kind: 'explain', prompt: question ?? '' },
@@ -1699,51 +1771,57 @@ export function AIPane({
           settle();
         },
         onError: (message) => {
-          finishMessage({ content: message, error: true, retry: { kind: 'explain', prompt: question ?? '' } });
+          finishMessageAt(targetMsgIdx, { content: message, error: true, retry: { kind: 'explain', prompt: question ?? '' } });
           settle();
         },
         onCancelled: () => {
-          finishMessage({ content: 'Cancelled.' });
+          finishMessageAt(targetMsgIdx, { content: 'Cancelled.' });
           settle();
         },
       }
     ).cancel;
   };
 
-  const runDiagnose = (diagnostics: Array<Record<string, unknown>>, path?: string, text?: string) => {
+  const runDiagnose = (
+    diagnostics: Array<Record<string, unknown>>,
+    path?: string,
+    text?: string,
+    replaceIndex?: number
+  ) => {
     if (!ai || !state.ai.enabled || busy) return;
     if (!diagnostics.length) {
       onToast('No diagnostics to explain. Save the file (Ctrl+S) to run the compiler check.', 'info');
       return;
     }
-    begin(`Explain: ${String(diagnostics[0].message ?? 'this problem')}`, 'diagnose', {
-      kind: 'diagnose',
-      prompt: '',
-      diagnostics,
-      path,
-      text,
-    });
+    const retryMeta = { kind: 'diagnose' as const, prompt: '', diagnostics, path, text };
+    const inPlace = typeof replaceIndex === 'number' && replaceIndex >= 0 && replaceIndex < messages.length;
+    const targetMsgIdx = inPlace ? replaceIndex : messages.length + 1;
+    if (inPlace) {
+      beginInPlace(replaceIndex, 'diagnose', retryMeta);
+    } else {
+      begin(`Explain: ${String(diagnostics[0].message ?? 'this problem')}`, 'diagnose', retryMeta);
+    }
     cancelRef.current = ai.diagnose(
       { diagnostics, path, text, project: state.ai.projectContext },
       {
-        onToken: appendToken,
+        onToken: (delta) => appendTokenAt(targetMsgIdx, delta),
         onDone: (result) => {
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: result.text.trim() || '(empty response)',
-            retry: { kind: 'diagnose', prompt: '', diagnostics, path, text },
+            retry: retryMeta,
           });
           settle();
         },
         onError: (message) => {
-          finishMessage({
+          finishMessageAt(targetMsgIdx, {
             content: message,
             error: true,
-            retry: { kind: 'diagnose', prompt: '', diagnostics, path, text },
+            retry: retryMeta,
           });
           settle();
         },
         onCancelled: () => {
-          finishMessage({ content: 'Cancelled.' });
+          finishMessageAt(targetMsgIdx, { content: 'Cancelled.' });
           settle();
         },
       }
@@ -1922,14 +2000,27 @@ export function AIPane({
     }
   };
 
-  const retryMessage = (retry: NonNullable<ChatMessage['retry']>) => {
+  /** Replays any turn IN PLACE inside the existing conversation without appending duplicate messages or spawning a new thread. */
+  const replayTurnAt = (index: number, replay: NonNullable<ChatMessage['retry']>) => {
     if (busy) return;
-    if (retry.kind === 'chat') sendChat(retry.prompt, undefined, retry.attached);
-    else if (retry.kind === 'explain') runExplain(retry.prompt);
-    else if (retry.kind === 'diagnose' && retry.diagnostics) runDiagnose(retry.diagnostics, retry.path, retry.text);
-    else if (retry.kind === 'agent') runAgent(retry.prompt);
-    else if (retry.kind === 'mission') runMission(retry.prompt, true);
-    else if (retry.kind === 'generate' || retry.kind === 'refactor') runCodeTask(retry.kind, retry.prompt);
+    if (replay.kind === 'chat') {
+      const base = messages.slice(0, Math.max(0, index - 1));
+      void sendChat(replay.prompt, base, replay.attached, index);
+    } else if (replay.kind === 'explain') {
+      runExplain(replay.prompt, index);
+    } else if (replay.kind === 'diagnose' && replay.diagnostics) {
+      runDiagnose(replay.diagnostics, replay.path, replay.text, index);
+    } else if (replay.kind === 'agent') {
+      runAgent(replay.prompt, index);
+    } else if (replay.kind === 'mission') {
+      runMission(replay.prompt, true, index);
+    } else if (replay.kind === 'generate' || replay.kind === 'refactor') {
+      runCodeTask(replay.kind, replay.prompt, index);
+    }
+  };
+
+  const retryMessage = (index: number, retry: NonNullable<ChatMessage['retry']>) => {
+    replayTurnAt(index, retry);
   };
 
   const regenerate = (index: number) => {
@@ -1939,14 +2030,214 @@ export function AIPane({
       onToast('This turn has no stored request to replay.', 'warning');
       return;
     }
-    const keep = messages.slice(0, Math.max(0, index - 1));
-    setMessages(keep);
-    if (replay.kind === 'chat') sendChat(replay.prompt, keep, replay.attached);
-    else if (replay.kind === 'agent') runAgent(replay.prompt);
-    else if (replay.kind === 'mission') runMission(replay.prompt, true);
-    else if (replay.kind === 'explain') runExplain(replay.prompt);
-    else if (replay.kind === 'diagnose' && replay.diagnostics) runDiagnose(replay.diagnostics, replay.path, replay.text);
-    else if (replay.kind === 'generate' || replay.kind === 'refactor') runCodeTask(replay.kind, replay.prompt);
+    replayTurnAt(index, replay);
+  };
+
+  /**
+   * Inline Magic Fix for any code block inside an assistant message: fixes issues
+   * directly inside the existing code block instead of opening a new turn.
+   */
+  const magicFixCodeBlock = (msgIdx: number, codeIdx: number, seg: { lang: string; code: string; path?: string }) => {
+    const msg = messages[msgIdx];
+    if (!msg) return;
+    const key = `${msg.id}:${codeIdx}`;
+    if (fixingBlocks[key]) return;
+
+    const local = applyLocalMagicFixes(seg.code, seg.lang);
+    const applyCodeToBlock = (finalCode: string, summary: string) => {
+      if (finalCode === seg.code) {
+        onToast('No issues detected in this code block.', 'info');
+        return;
+      }
+      setMessages((prev) =>
+        prev.map((m, idx) =>
+          idx === msgIdx
+            ? {
+                ...m,
+                content: replaceCodeBlockInMarkdown(m.content, codeIdx, finalCode),
+              }
+            : m
+        )
+      );
+      setBlockUndoMap((prev) => ({
+        ...prev,
+        [key]: { prevCode: seg.code, summary },
+      }));
+      onToast(`Magic Fix applied inline (${summary})`, 'success');
+    };
+
+    const normLang = (seg.lang || '').trim().toLowerCase();
+    const isSpid3rLike = !normLang || normLang === 'spid3r' || normLang === 'matrix' || normLang === 'mt' || normLang === 'code';
+
+    if (!ai || !state.ai.enabled || !isSpid3rLike) {
+      applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'formatted');
+      return;
+    }
+
+    setFixingBlocks((prev) => ({ ...prev, [key]: true }));
+    const targetPath = seg.path || activePath || 'magic.matrix';
+    ai.repair(
+      {
+        text: local.fixedCode,
+        path: targetPath,
+        code: local.fixedCode,
+        candidate: local.fixedCode,
+        instruction: 'Fix any syntax or Spid3r language issues inline and keep behavior intact.',
+      },
+      {
+        onDone: (res) => {
+          setFixingBlocks((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          const aiProposed = res.proposal?.proposed?.trim();
+          const finalCode = aiProposed || local.fixedCode;
+          const summary =
+            aiProposed && aiProposed !== local.fixedCode
+              ? 'AI + local Magic Fix'
+              : local.appliedFixes.join(', ') || 'compiler repair';
+          applyCodeToBlock(finalCode, summary);
+        },
+        onError: () => {
+          setFixingBlocks((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'local Magic Fix');
+        },
+      }
+    );
+  };
+
+  const undoFixCodeBlock = (msgIdx: number, codeIdx: number) => {
+    const msg = messages[msgIdx];
+    if (!msg) return;
+    const key = `${msg.id}:${codeIdx}`;
+    const snap = blockUndoMap[key];
+    if (!snap) return;
+    setMessages((prev) =>
+      prev.map((m, idx) =>
+        idx === msgIdx ? { ...m, content: replaceCodeBlockInMarkdown(m.content, codeIdx, snap.prevCode) } : m
+      )
+    );
+    setBlockUndoMap((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    onToast('Restored original code block.', 'info');
+  };
+
+  /** Reposition a code block inside the same message, or move across messages in the same thread. */
+  const handleMoveCodeBlock = (fromMsgIdx: number, fromCodeIdx: number, toMsgIdx: number, toCodeIdx?: number) => {
+    setMessages((prev) => {
+      const fromMsg = prev[fromMsgIdx];
+      const toMsg = prev[toMsgIdx];
+      if (!fromMsg || !toMsg) return prev;
+      if (fromMsgIdx === toMsgIdx) {
+        if (typeof toCodeIdx !== 'number' || fromCodeIdx === toCodeIdx) return prev;
+        const nextContent = reorderCodeBlocksInMarkdown(fromMsg.content, fromCodeIdx, toCodeIdx);
+        return prev.map((m, i) => (i === fromMsgIdx ? { ...m, content: nextContent } : m));
+      }
+      const { nextFrom, nextTo } = moveCodeBlockBetweenMessages(fromMsg.content, fromCodeIdx, toMsg.content, toCodeIdx);
+      return prev.map((m, i) => {
+        if (i === fromMsgIdx) return { ...m, content: nextFrom };
+        if (i === toMsgIdx) return { ...m, content: nextTo };
+        return m;
+      });
+    });
+  };
+
+  /** Updates a DiffView proposal inline (without adding a new message to the conversation). */
+  const fixProposalInline = (msgIdx: number, p: Proposal) => {
+    const local = applyLocalMagicFixes(p.proposed, 'spid3r');
+    const applyPatched = (nextProposal: Proposal) => {
+      setMessages((prev) =>
+        prev.map((m, idx) =>
+          idx === msgIdx
+            ? {
+                ...m,
+                proposal: nextProposal,
+                proposalStatus: 'pending',
+                content: replaceCodeBlockInMarkdown(m.content, 0, nextProposal.proposed),
+              }
+            : m
+        )
+      );
+      onToast('Updated diff proposal inline.', 'success');
+    };
+    if (!ai || !state.ai.enabled) {
+      if (local.changed) {
+        applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+      } else {
+        onToast('No local fix found — AI is offline.', 'info');
+      }
+      return;
+    }
+    const target = onGetTarget();
+    const baseline = target?.path === p.path ? target.text : p.original;
+    ai.repair(
+      {
+        text: baseline || local.fixedCode,
+        path: p.path || target?.path || 'magic.matrix',
+        code: local.fixedCode,
+        candidate: local.fixedCode,
+        diagnostic: p.semantic ?? (p.invalidReason ? { message: p.invalidReason } : null),
+      },
+      {
+        onDone: (res) => {
+          if (res.proposal) applyPatched(res.proposal);
+          else if (local.changed) applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+        },
+        onError: () => {
+          if (local.changed) applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+        },
+      }
+    );
+  };
+
+  /** Fixes a PermissionCard error inline in its existing message & card instead of appending a new turn. */
+  const magicFixPermission = (msgIdx: number, item: PermissionItem, errText: string) => {
+    const curContent =
+      item.proposal?.proposed ?? (item.action.kind !== 'run_command' ? item.action.content : '');
+    if (!curContent) return;
+    const local = applyLocalMagicFixes(curContent, 'spid3r');
+    const applyFixed = (nextCode: string, nextProp?: Proposal | null) => {
+      updatePermission(msgIdx, item.id, (cur) => ({
+        ...cur,
+        action: cur.action.kind !== 'run_command' ? { ...cur.action, content: nextCode } : cur.action,
+        proposal: nextProp ?? (cur.proposal ? { ...cur.proposal, proposed: nextCode, valid: true, invalidReason: null, repaired: true } : cur.proposal),
+        proposeError: undefined,
+        repaired: true,
+      }));
+      setMessages((prev) =>
+        prev.map((m, i) => (i === msgIdx ? { ...m, content: replaceCodeBlockInMarkdown(m.content, 0, nextCode) } : m))
+      );
+      onToast('Repaired action card inline.', 'success');
+    };
+    if (!ai || !state.ai.enabled) {
+      if (local.changed) applyFixed(local.fixedCode);
+      return;
+    }
+    ai.repair(
+      {
+        text: local.fixedCode,
+        path: item.editablePath ?? (item.action.kind !== 'run_command' ? item.action.path : 'magic.matrix'),
+        code: local.fixedCode,
+        candidate: local.fixedCode,
+        instruction: `Fix compiler/runtime error: ${errText.slice(0, 600)}`,
+      },
+      {
+        onDone: (res) => {
+          applyFixed(res.proposal?.proposed || local.fixedCode, res.proposal ?? null);
+        },
+        onError: () => {
+          if (local.changed) applyFixed(local.fixedCode);
+        },
+      }
+    );
   };
 
   const editPrompt = (index: number) => {
@@ -2542,7 +2833,35 @@ export function AIPane({
               const named = code ? suggestNewFile(promptText, m.content, activePath) : null;
               const asNewFile = Boolean(named && named !== activePath);
               return (
-              <div key={m.id} className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}>
+              <div
+                key={m.id}
+                className={`aipane__msg aipane__msg--${m.role}${m.error ? ' aipane__msg--error' : ''}`}
+                onDragOver={(e) => {
+                  if (m.role === 'assistant' && !m.streaming && dragBlockRef.current && dragBlockRef.current.msgIdx !== i) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'move';
+                  }
+                }}
+                onDrop={(e) => {
+                  if (m.role !== 'assistant' || m.streaming) return;
+                  const targetBlock = (e.target as HTMLElement | null)?.closest('.aipane__codeblock');
+                  if (targetBlock) return; // handled by codeblock onDrop
+                  const rawPayload = e.dataTransfer.getData('application/x-spid3r-codeblock');
+                  let src = dragBlockRef.current;
+                  if (!src && rawPayload) {
+                    try {
+                      src = JSON.parse(rawPayload);
+                    } catch {
+                      src = null;
+                    }
+                  }
+                  dragBlockRef.current = null;
+                  setDraggingBlockKey(null);
+                  if (!src || src.msgIdx === i) return;
+                  e.preventDefault();
+                  handleMoveCodeBlock(src.msgIdx, src.codeIdx, i);
+                }}
+              >
                 {/* VS Code Copilot Chat anatomy: an avatar + role row above each
                     message, "You" and "Copilot" alike. The stream status lives
                     in this row too — "Thinking…" below wasted a whole line. */}
@@ -2584,27 +2903,48 @@ export function AIPane({
                       onUndo={() => void undoProposal(i, m.proposal?.path ?? activePath ?? '')}
                       onRedo={() => void redoProposal(i, m.proposal?.path ?? activePath ?? '')}
                       onRevert={() => void revertProposal(i, m.proposal?.path ?? activePath ?? '')}
-                      onFix={(p) => {
-                        // The card can be here for two reasons: a structural
-                        // rejection (invalidReason) or a semantic warning
-                        // (semantic). Quoting the wrong one sends the model a
-                        // message that names no diagnostic at all.
-                        const why = p.semantic
-                          ? `still reports ${p.semantic.code ?? 'an error'}: ${p.semantic.message}`
-                          : `rejected this code with: ${p.invalidReason ?? 'it does not compile'}`;
-                        sendChat(
-                          `The Spid3r compiler ${why}. Return the corrected code as one matrix code block, and nothing else.\n\n\`\`\`matrix\n${p.proposed}\n\`\`\``
-                        );
-                      }}
+                      onFix={(p) => fixProposalInline(i, p)}
                     />
                   </>
                 ) : m.role === 'assistant' ? (
                   <div className="aipane__msg-text">
                     {m.content ? (
                       <FormattedReply
+                        msgIdx={i}
+                        msgId={m.id}
                         content={m.content}
                         streaming={Boolean(m.streaming)}
                         error={Boolean(m.error)}
+                        fixingBlocks={fixingBlocks}
+                        blockUndoMap={blockUndoMap}
+                        draggingBlockKey={draggingBlockKey}
+                        onDragStartBlock={(src) => {
+                          dragBlockRef.current = src;
+                          setDraggingBlockKey(`${src.msgIdx}:${src.codeIdx}`);
+                        }}
+                        onDragEndBlock={() => {
+                          dragBlockRef.current = null;
+                          setDraggingBlockKey(null);
+                        }}
+                        onDropBlock={(toMsgIdx, toCodeIdx, rawPayload) => {
+                          let src = dragBlockRef.current;
+                          if (!src && rawPayload) {
+                            try {
+                              src = JSON.parse(rawPayload);
+                            } catch {
+                              src = null;
+                            }
+                          }
+                          dragBlockRef.current = null;
+                          setDraggingBlockKey(null);
+                          if (!src) return;
+                          handleMoveCodeBlock(src.msgIdx, src.codeIdx, toMsgIdx, toCodeIdx);
+                        }}
+                        onMoveBlock={(fromCodeIdx, toCodeIdx) =>
+                          handleMoveCodeBlock(i, fromCodeIdx, i, toCodeIdx)
+                        }
+                        onMagicFixBlock={(codeIdx, seg) => magicFixCodeBlock(i, codeIdx, seg)}
+                        onUndoFixBlock={(codeIdx) => undoFixCodeBlock(i, codeIdx)}
                         onInsertCode={onInsertCode}
                         onToast={onToast}
                       />
@@ -2739,7 +3079,7 @@ export function AIPane({
                             updatePermission(i, perm.id, (cur) => ({ ...cur, result: res }));
                           });
                         }}
-                        onFixError={(errText) => sendChat(`Fix this error:\n\`\`\`\n${errText.slice(0, 1500)}\n\`\`\``)}
+                        onFixError={(errText) => magicFixPermission(i, perm, errText)}
                       />
                     ))}
                   </div>
@@ -2751,7 +3091,7 @@ export function AIPane({
                 {m.role === 'assistant' && !m.streaming && m.content && (
                   <div className="aipane__msg-actions">
                     {m.error && m.retry && (
-                      <button className="mini" disabled={busy} onClick={() => retryMessage(m.retry!)}>
+                      <button className="mini" disabled={busy} onClick={() => retryMessage(i, m.retry!)}>
                         Retry
                       </button>
                     )}
@@ -3446,22 +3786,48 @@ function renderInlineRuns(runs: InlineRun[]) {
 }
 
 const FormattedReply = memo(function FormattedReply({
+  msgIdx,
+  msgId,
   content,
   streaming,
   error,
+  fixingBlocks,
+  blockUndoMap,
+  draggingBlockKey,
+  onDragStartBlock,
+  onDragEndBlock,
+  onDropBlock,
+  onMoveBlock,
+  onMagicFixBlock,
+  onUndoFixBlock,
   onInsertCode,
   onToast,
 }: {
+  msgIdx: number;
+  msgId: string;
   content: string;
   streaming: boolean;
   error: boolean;
+  fixingBlocks: Record<string, boolean>;
+  blockUndoMap: Record<string, { prevCode: string; summary: string }>;
+  draggingBlockKey: string | null;
+  onDragStartBlock: (src: { msgIdx: number; codeIdx: number }) => void;
+  onDragEndBlock: () => void;
+  onDropBlock: (toMsgIdx: number, toCodeIdx: number, rawPayload: string) => void;
+  onMoveBlock: (fromCodeIdx: number, toCodeIdx: number) => void;
+  onMagicFixBlock: (codeIdx: number, seg: { lang: string; code: string; path?: string }) => void;
+  onUndoFixBlock: (codeIdx: number) => void;
   onInsertCode: (text: string) => void;
   onToast: (message: string, kind?: 'info' | 'error' | 'success' | 'warning') => void;
 }) {
   const [copiedBlock, setCopiedBlock] = useState<number | null>(null);
+  const [dropPos, setDropPos] = useState<{ codeIdx: number; edge: 'before' | 'after' } | null>(null);
   const segments = parseChatSegments(content);
 
   if (segments.length === 0) return <>{content}</>;
+
+  const totalCodeBlocks = segments.filter((s) => s.kind === 'code').length;
+  let runningCodeIdx = 0;
 
   return (
     <>
@@ -3533,13 +3899,138 @@ const FormattedReply = memo(function FormattedReply({
           );
         }
 
+        const codeIdx = runningCodeIdx++;
+        const blockKey = `${msgId}:${codeIdx}`;
+        const isFixing = Boolean(fixingBlocks[blockKey]);
+        const undoSnap = blockUndoMap[blockKey];
+        const issues = !streaming && !error && seg.lang !== 'terminal' ? detectCodeIssues(seg.code, seg.lang) : [];
+        const isDragging = draggingBlockKey === `${msgIdx}:${codeIdx}`;
+        const dropEdge = dropPos?.codeIdx === codeIdx ? dropPos.edge : null;
         const tokens = tokenizeCode(seg.code, seg.lang);
+        const canFix = !streaming && !error && seg.code.trim().length > 0 && seg.lang !== 'terminal' && seg.lang !== 'bash' && seg.lang !== 'sh';
+
         return (
-          <div key={idx} className="aipane__codeblock" data-lang={seg.lang || 'code'}>
+          <div
+            key={`${idx}:${codeIdx}`}
+            className={`aipane__codeblock${isDragging ? ' is-dragging' : ''}${
+              dropEdge === 'before' ? ' is-drop-before' : dropEdge === 'after' ? ' is-drop-after' : ''
+            }`}
+            data-lang={seg.lang || 'code'}
+            data-codeblock-idx={codeIdx}
+            data-testid={`chat-codeblock-${msgIdx}-${codeIdx}`}
+            draggable={!streaming}
+            onDragStart={(e) => {
+              if (streaming) {
+                e.preventDefault();
+                return;
+              }
+              const payload = JSON.stringify({ msgIdx, codeIdx });
+              e.dataTransfer.effectAllowed = 'move';
+              e.dataTransfer.setData('application/x-spid3r-codeblock', payload);
+              e.dataTransfer.setData('text/plain', seg.code);
+              onDragStartBlock({ msgIdx, codeIdx });
+            }}
+            onDragEnd={() => {
+              setDropPos(null);
+              onDragEndBlock();
+            }}
+            onDragOver={(e) => {
+              if (streaming) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect();
+              const edge = e.clientY - rect.top < rect.height / 2 ? 'before' : 'after';
+              setDropPos({ codeIdx, edge });
+            }}
+            onDragLeave={() => {
+              setDropPos((cur) => (cur?.codeIdx === codeIdx ? null : cur));
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDropPos(null);
+              const rawPayload = e.dataTransfer.getData('application/x-spid3r-codeblock');
+              onDropBlock(msgIdx, codeIdx, rawPayload);
+            }}
+          >
             <div className="aipane__codeblock-head">
-              <span className="aipane__codeblock-lang">{seg.lang || 'spid3r'}</span>
+              <div className="aipane__codeblock-meta">
+                {!streaming && (
+                  <span
+                    className="aipane__codeblock-drag"
+                    data-testid={`codeblock-drag-${msgIdx}-${codeIdx}`}
+                    title="Drag to reorder or move this code block"
+                    aria-label="Drag code block"
+                  >
+                    <Codicon name="gripper" size={13} />
+                  </span>
+                )}
+                <span className="aipane__codeblock-lang">{seg.lang || 'spid3r'}</span>
+                {issues.length > 0 && (
+                  <span
+                    className="aipane__codeblock-issues"
+                    data-testid={`codeblock-issues-${msgIdx}-${codeIdx}`}
+                    title={issues.map((iss) => `L${iss.line}: ${iss.message}`).join('\n')}
+                  >
+                    {issues.length} issue{issues.length === 1 ? '' : 's'}
+                  </span>
+                )}
+                {undoSnap && (
+                  <span className="aipane__codeblock-fixed" title={`Applied inline: ${undoSnap.summary}`}>
+                    Fixed
+                  </span>
+                )}
+              </div>
               <div className="aipane__codeblock-actions">
+                {totalCodeBlocks > 1 && !streaming && (
+                  <>
+                    <button
+                      type="button"
+                      className="mini"
+                      data-testid={`codeblock-move-up-${msgIdx}-${codeIdx}`}
+                      disabled={codeIdx === 0}
+                      onClick={() => onMoveBlock(codeIdx, codeIdx - 1)}
+                      title="Move code block up"
+                    >
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="mini"
+                      data-testid={`codeblock-move-down-${msgIdx}-${codeIdx}`}
+                      disabled={codeIdx === totalCodeBlocks - 1}
+                      onClick={() => onMoveBlock(codeIdx, codeIdx + 1)}
+                      title="Move code block down"
+                    >
+                      ↓
+                    </button>
+                  </>
+                )}
+                {canFix && (
+                  <button
+                    type="button"
+                    className={`mini aipane__magic-btn${issues.length > 0 ? ' is-recommended' : ''}`}
+                    data-testid={`codeblock-magic-fix-${msgIdx}-${codeIdx}`}
+                    disabled={isFixing}
+                    onClick={() => onMagicFixBlock(codeIdx, { lang: seg.lang, code: seg.code, path: seg.path })}
+                    title="Auto-fix syntax/type issues inline in this code block"
+                  >
+                    <Codicon name="wand" size={12} />
+                    <span>{isFixing ? 'Fixing…' : 'Magic Fix'}</span>
+                  </button>
+                )}
+                {undoSnap && !isFixing && (
+                  <button
+                    type="button"
+                    className="mini"
+                    data-testid={`codeblock-undo-fix-${msgIdx}-${codeIdx}`}
+                    onClick={() => onUndoFixBlock(codeIdx)}
+                    title="Undo inline Magic Fix"
+                  >
+                    Undo
+                  </button>
+                )}
                 <button
+                  type="button"
                   className="mini"
                   onClick={() => {
                     void copyText(seg.code).then((ok) => {
@@ -3556,6 +4047,7 @@ const FormattedReply = memo(function FormattedReply({
                 </button>
                 {!streaming && !error && seg.code.trim().length > 0 && (
                   <button
+                    type="button"
                     className="mini"
                     onClick={() => onInsertCode(seg.code)}
                     title="Insert this code block at the cursor"

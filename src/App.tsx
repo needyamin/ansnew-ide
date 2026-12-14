@@ -52,6 +52,7 @@ import { ToolchainSetupModal } from './components/ToolchainSetupModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { SettingsModal } from './components/SettingsModal';
 import { loadIdeSettings, saveIdeSettings, type IdeSettings } from './lib/settings';
+import { applyLocalMagicFixes } from './lib/magic-fix';
 import { SourceControlView } from './components/SourceControlView';
 import { useFocusTrap } from './lib/useFocusTrap';
 import { MonacoDiffModal, type DiffModalRequest } from './components/MonacoDiffModal';
@@ -2211,6 +2212,109 @@ export function App() {
     window.addEventListener('spid3r:ai-quickfix', onQuickFix);
     return () => window.removeEventListener('spid3r:ai-quickfix', onQuickFix);
   }, [diagnoseProblem]);
+
+  // VS Code-style inline Magic Fix for functions / code blocks inside Monaco without creating chat noise.
+  useEffect(() => {
+    const onMagicFixFn = (e: Event) => {
+      const detail = (e as CustomEvent<{
+        path: string;
+        fnName?: string;
+        startLine: number;
+        endLine: number;
+        language?: string;
+        diagnostic?: Record<string, unknown> | null;
+      }>).detail;
+      if (!detail?.path) return;
+      const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(detail.path));
+      if (!model) return;
+
+      const sLine = Math.max(1, Math.min(detail.startLine, model.getLineCount()));
+      const eLine = Math.max(sLine, Math.min(detail.endLine, model.getLineCount()));
+      const range = new monaco.Range(sLine, 1, eLine, model.getLineMaxColumn(eLine));
+      const fnText = model.getValueInRange(range);
+      const local = applyLocalMagicFixes(fnText, detail.language || languageForPath(detail.path));
+
+      const applyInlineEdit = (nextText: string, label: string) => {
+        if (!nextText || nextText === fnText) {
+          toast(`No automatic fixes needed in ${detail.fnName || 'code block'}.`, 'info');
+          return;
+        }
+        const editors = monaco.editor.getEditors();
+        const targetEditor = editors.find((ed) => ed.getModel() === model) ?? editors[0];
+        if (targetEditor) {
+          targetEditor.executeEdits('spid3r-magic-fix', [{ range, text: nextText, forceMoveMarkers: true }]);
+          targetEditor.focus();
+        } else {
+          model.applyEdits([{ range, text: nextText, forceMoveMarkers: true }]);
+        }
+        toast(`Magic Fix updated ${detail.fnName || detail.path} inline (${label})`, 'success');
+      };
+
+      const ai = aiRef.current;
+      const langNorm = (detail.language || languageForPath(detail.path)).toLowerCase();
+      const isSpid3r = langNorm === 'spid3r' || isSpid3rSource(detail.path);
+
+      if (local.changed && !detail.diagnostic) {
+        applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+        return;
+      }
+
+      if (ai && stateRef.current.ai.enabled && isSpid3r) {
+        const fullText = model.getValue();
+        const candidateFull =
+          model.getValueInRange(new monaco.Range(1, 1, sLine, 1)) +
+          local.fixedCode +
+          model.getValueInRange(new monaco.Range(eLine, model.getLineMaxColumn(eLine), model.getLineCount(), model.getLineMaxColumn(model.getLineCount())));
+        ai.repair(
+          {
+            text: fullText,
+            path: detail.path,
+            code: local.fixedCode,
+            candidate: candidateFull,
+            diagnostic: detail.diagnostic ?? null,
+            instruction: `Fix issues in ${detail.fnName || 'this function'} inline cleanly.`,
+          },
+          {
+            onDone: (res) => {
+              const proposed = res.proposal?.proposed;
+              if (proposed && proposed.trim() && proposed !== fnText) {
+                if (res.proposal && res.proposal.regionStart >= 0 && res.proposal.regionEnd >= res.proposal.regionStart) {
+                  const startPos = model.getPositionAt(res.proposal.regionStart);
+                  const endPos = model.getPositionAt(res.proposal.regionEnd);
+                  const propRange = new monaco.Range(
+                    startPos.lineNumber,
+                    startPos.column,
+                    endPos.lineNumber,
+                    endPos.column
+                  );
+                  const editors = monaco.editor.getEditors();
+                  const targetEditor = editors.find((ed) => ed.getModel() === model) ?? editors[0];
+                  if (targetEditor) {
+                    targetEditor.executeEdits('spid3r-magic-fix', [
+                      { range: propRange, text: proposed, forceMoveMarkers: true },
+                    ]);
+                  } else {
+                    model.applyEdits([{ range: propRange, text: proposed, forceMoveMarkers: true }]);
+                  }
+                  toast(`Magic Fix updated ${detail.fnName || detail.path} inline (AI repair)`, 'success');
+                  return;
+                }
+              }
+              applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+            },
+            onError: () => {
+              applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+            },
+          }
+        );
+        return;
+      }
+
+      applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+    };
+    window.addEventListener('spid3r:magic-fix-function', onMagicFixFn);
+    return () => window.removeEventListener('spid3r:magic-fix-function', onMagicFixFn);
+  }, [toast]);
 
   const toAbsWorkspacePath = useCallback((relPath: string) => {
     const root = (stateRef.current.rootPath || '').trim();

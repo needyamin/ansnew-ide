@@ -364,3 +364,164 @@ export function tokenizeCode(code: string, lang?: string): CodeToken[] {
   }
   return tokens;
 }
+
+export interface CodeBlockSpan {
+  codeIndex: number;
+  start: number;
+  end: number;
+  codeStart: number;
+  codeEnd: number;
+  fenceHeader: string;
+  lang: string;
+  code: string;
+  action?: ChatCodeAction;
+  path?: string;
+}
+
+/**
+ * Locates exact character offsets for every completed fenced code block in a
+ * markdown string so individual code blocks can be updated or reordered in place.
+ */
+export function parseCodeBlockSpans(content: string): CodeBlockSpan[] {
+  const normalized = String(content ?? '').replace(/\r\n/g, '\n');
+  const spans: CodeBlockSpan[] = [];
+  let cursor = 0;
+  let codeIndex = 0;
+
+  while (cursor < normalized.length) {
+    const openIdx = normalized.indexOf('```', cursor);
+    if (openIdx === -1) break;
+    const afterOpen = normalized.slice(openIdx + 3);
+    const headerMatch = /^([^\n]*)\n/.exec(afterOpen);
+    if (headerMatch) {
+      const fenceHeader = headerMatch[1];
+      const { lang, action, path } = parseFenceInfo(fenceHeader);
+      const codeStart = openIdx + 3 + headerMatch[0].length;
+      const closeIdx = normalized.indexOf('```', codeStart);
+      if (closeIdx === -1) break;
+      const rawBody = normalized.slice(codeStart, closeIdx);
+      const code = rawBody.replace(/\n[ \t]*$/, '');
+      spans.push({
+        codeIndex: codeIndex++,
+        start: openIdx,
+        end: closeIdx + 3,
+        codeStart,
+        codeEnd: closeIdx,
+        fenceHeader,
+        lang,
+        code,
+        action,
+        path,
+      });
+      cursor = closeIdx + 3;
+      if (normalized[cursor] === '\n') cursor += 1;
+      continue;
+    }
+
+    const sameLineClose = afterOpen.indexOf('```');
+    if (sameLineClose !== -1 && !afterOpen.slice(0, sameLineClose).includes('\n')) {
+      const inlineRaw = afterOpen.slice(0, sameLineClose).trim();
+      spans.push({
+        codeIndex: codeIndex++,
+        start: openIdx,
+        end: openIdx + 3 + sameLineClose + 3,
+        codeStart: openIdx + 3,
+        codeEnd: openIdx + 3 + sameLineClose,
+        fenceHeader: '',
+        lang: '',
+        code: inlineRaw,
+      });
+      cursor = openIdx + 3 + sameLineClose + 3;
+      continue;
+    }
+    break;
+  }
+  return spans;
+}
+
+/** Replaces the body of a single fenced code block in place without altering surrounding prose. */
+export function replaceCodeBlockInMarkdown(content: string, codeIndex: number, nextCode: string): string {
+  const eol = String(content ?? '').includes('\r\n') ? '\r\n' : '\n';
+  const normalized = String(content ?? '').replace(/\r\n/g, '\n');
+  const spans = parseCodeBlockSpans(normalized);
+  const target = spans.find((s) => s.codeIndex === codeIndex);
+  if (!target) return content;
+
+  const cleanCode = String(nextCode ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  const replacement = `\`\`\`${target.fenceHeader}\n${cleanCode}\n\`\`\``;
+  const updated = normalized.slice(0, target.start) + replacement + normalized.slice(target.end);
+  return eol === '\r\n' ? updated.replace(/\n/g, '\r\n') : updated;
+}
+
+/**
+ * Repositions one fenced code block (`fromCodeIndex` -> `toCodeIndex`) inside a
+ * single message by swapping its rendered fence block across the existing code-block
+ * slots while keeping intervening prose slots fixed.
+ */
+export function reorderCodeBlocksInMarkdown(
+  content: string,
+  fromCodeIndex: number,
+  toCodeIndex: number
+): string {
+  if (fromCodeIndex === toCodeIndex) return content;
+  const eol = String(content ?? '').includes('\r\n') ? '\r\n' : '\n';
+  const normalized = String(content ?? '').replace(/\r\n/g, '\n');
+  const spans = parseCodeBlockSpans(normalized);
+  if (
+    fromCodeIndex < 0 ||
+    toCodeIndex < 0 ||
+    fromCodeIndex >= spans.length ||
+    toCodeIndex >= spans.length
+  ) {
+    return content;
+  }
+
+  const rawBlocks = spans.map((s) => normalized.slice(s.start, s.end));
+  const [moved] = rawBlocks.splice(fromCodeIndex, 1);
+  rawBlocks.splice(toCodeIndex, 0, moved);
+
+  let out = '';
+  let prevEnd = 0;
+  for (let i = 0; i < spans.length; i += 1) {
+    out += normalized.slice(prevEnd, spans[i].start);
+    out += rawBlocks[i];
+    prevEnd = spans[i].end;
+  }
+  out += normalized.slice(prevEnd);
+  return eol === '\r\n' ? out.replace(/\n/g, '\r\n') : out;
+}
+
+/** Moves a fenced code block from one chat message into another message in place. */
+export function moveCodeBlockBetweenMessages(
+  fromContent: string,
+  fromCodeIndex: number,
+  toContent: string,
+  toCodeIndex?: number
+): { nextFrom: string; nextTo: string } {
+  const fromNorm = String(fromContent ?? '').replace(/\r\n/g, '\n');
+  const toNorm = String(toContent ?? '').replace(/\r\n/g, '\n');
+  const fromSpans = parseCodeBlockSpans(fromNorm);
+  const movedSpan = fromSpans.find((s) => s.codeIndex === fromCodeIndex);
+  if (!movedSpan) return { nextFrom: fromContent, nextTo: toContent };
+
+  const blockMarkdown = fromNorm.slice(movedSpan.start, movedSpan.end);
+  const nextFromRaw = (fromNorm.slice(0, movedSpan.start) + fromNorm.slice(movedSpan.end))
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  const toSpans = parseCodeBlockSpans(toNorm);
+  let nextToRaw: string;
+  if (typeof toCodeIndex === 'number' && toCodeIndex >= 0 && toCodeIndex < toSpans.length) {
+    const anchor = toSpans[toCodeIndex].start;
+    const before = toNorm.slice(0, anchor);
+    const after = toNorm.slice(anchor);
+    nextToRaw = `${before}${before && !before.endsWith('\n') ? '\n' : ''}${blockMarkdown}\n\n${after}`.trim();
+  } else {
+    nextToRaw = toNorm.trim() ? `${toNorm.trim()}\n\n${blockMarkdown}` : blockMarkdown;
+  }
+
+  return {
+    nextFrom: nextFromRaw || '(code block moved)',
+    nextTo: nextToRaw,
+  };
+}

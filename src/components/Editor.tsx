@@ -3,6 +3,7 @@ import * as monaco from 'monaco-editor';
 import { SPID3R_LANGUAGE } from '../lib/monaco-setup';
 import { recordSuggestionAccepted } from '../lib/completion';
 import { pathToUri } from '../lib/uri';
+import { detectCodeIssues, findFunctionsInSource } from '../lib/magic-fix';
 import { type IdeSettings } from '../lib/settings';
 import { isPreviewTab, useIde, type OpenTab } from '../state/ide';
 import { PreviewTabView } from './PreviewTabView';
@@ -19,10 +20,150 @@ function ensureQuickFixProvider() {
     }
   });
 
+  monaco.editor.registerCommand('spid3r.magicFixFunction', (_accessor, payload) => {
+    if (payload) {
+      window.dispatchEvent(new CustomEvent('spid3r:magic-fix-function', { detail: payload }));
+    }
+  });
+
+  // VS Code-style inline CodeLens ("✨ Magic Fix") above every function in Spid3r/JS/TS files.
+  for (const langId of [SPID3R_LANGUAGE, 'typescript', 'javascript']) {
+    monaco.languages.registerCodeLensProvider(langId, {
+      provideCodeLenses(model) {
+        const relPath = model.uri.path.replace(/^\/+/, '');
+        const text = model.getValue();
+        const functions = findFunctionsInSource(text, langId);
+        const markers = monaco.editor.getModelMarkers({ resource: model.uri });
+        const lenses: monaco.languages.CodeLens[] = [];
+
+        for (const fn of functions) {
+          const fnText = model.getValueInRange(
+            new monaco.Range(fn.startLine, 1, fn.endLine, model.getLineMaxColumn(fn.endLine))
+          );
+          const localIssues = detectCodeIssues(fnText, langId);
+          const markerIssues = markers.filter(
+            (m) => m.startLineNumber >= fn.startLine && m.startLineNumber <= fn.endLine
+          );
+          const totalIssues = markerIssues.length + localIssues.length;
+          const title = totalIssues > 0 ? `✨ Magic Fix (${totalIssues})` : '✨ Magic Fix';
+          lenses.push({
+            range: new monaco.Range(fn.startLine, 1, fn.startLine, 1),
+            id: `magic-fix-${fn.name}-${fn.startLine}`,
+            command: {
+              id: 'spid3r.magicFixFunction',
+              title,
+              tooltip:
+                totalIssues > 0
+                  ? `Auto-fix ${totalIssues} detected issue${totalIssues === 1 ? '' : 's'} inline in ${fn.name}()`
+                  : `Inspect & auto-fix ${fn.name}() inline`,
+              arguments: [
+                {
+                  path: relPath,
+                  fnName: fn.name,
+                  startLine: fn.startLine,
+                  endLine: fn.endLine,
+                  language: langId,
+                  diagnostic: markerIssues[0]
+                    ? {
+                        code: String(markerIssues[0].code || ''),
+                        message: markerIssues[0].message,
+                        line: markerIssues[0].startLineNumber,
+                      }
+                    : null,
+                },
+              ],
+            },
+          });
+        }
+        return { lenses, dispose: () => {} };
+      },
+    });
+  }
+
+  // Lightbulb Quick Fix action for JS/TS/JSON in addition to Spid3r.
+  for (const extraLang of ['typescript', 'javascript', 'json']) {
+    monaco.languages.registerCodeActionProvider(extraLang, {
+      provideCodeActions(model, range, context) {
+        const relPath = model.uri.path.replace(/^\/+/, '');
+        const text = model.getValue();
+        const functions = findFunctionsInSource(text, extraLang);
+        const enclosing = functions.find(
+          (fn) => range.startLineNumber >= fn.startLine && range.startLineNumber <= fn.endLine
+        );
+        const startLine = enclosing ? enclosing.startLine : 1;
+        const endLine = enclosing ? enclosing.endLine : model.getLineCount();
+        const blockText = model.getValueInRange(
+          new monaco.Range(startLine, 1, endLine, model.getLineMaxColumn(endLine))
+        );
+        const hasIssues = context.markers.length > 0 || detectCodeIssues(blockText, extraLang).length > 0;
+        if (!hasIssues) return { actions: [], dispose: () => {} };
+        return {
+          actions: [
+            {
+              title: enclosing ? `✨ Magic Fix '${enclosing.name}()' inline` : '✨ Magic Fix issues inline',
+              kind: 'quickfix',
+              diagnostics: context.markers,
+              isPreferred: true,
+              command: {
+                id: 'spid3r.magicFixFunction',
+                title: 'Magic Fix inline',
+                arguments: [
+                  {
+                    path: relPath,
+                    fnName: enclosing?.name || relPath,
+                    startLine,
+                    endLine,
+                    language: extraLang,
+                  },
+                ],
+              },
+            },
+          ],
+          dispose: () => {},
+        };
+      },
+    });
+  }
+
   monaco.languages.registerCodeActionProvider(SPID3R_LANGUAGE, {
-    provideCodeActions(model, _range, context) {
+    provideCodeActions(model, range, context) {
       const actions: monaco.languages.CodeAction[] = [];
       const relPath = model.uri.path.replace(/^\/+/, '');
+      const functions = findFunctionsInSource(model.getValue(), SPID3R_LANGUAGE);
+      const enclosing = functions.find(
+        (fn) => range.startLineNumber >= fn.startLine && range.startLineNumber <= fn.endLine
+      );
+      if (enclosing || context.markers.length > 0) {
+        const startLine = enclosing ? enclosing.startLine : Math.max(1, range.startLineNumber);
+        const endLine = enclosing ? enclosing.endLine : Math.min(model.getLineCount(), range.endLineNumber + 2);
+        const firstMarker = context.markers[0];
+        actions.push({
+          title: enclosing ? `✨ Magic Fix '${enclosing.name}()' inline` : '✨ Magic Fix inline',
+          kind: 'quickfix',
+          diagnostics: context.markers,
+          isPreferred: true,
+          command: {
+            id: 'spid3r.magicFixFunction',
+            title: 'Magic Fix inline',
+            arguments: [
+              {
+                path: relPath,
+                fnName: enclosing?.name || 'selection',
+                startLine,
+                endLine,
+                language: SPID3R_LANGUAGE,
+                diagnostic: firstMarker
+                  ? {
+                      code: String(firstMarker.code || ''),
+                      message: firstMarker.message,
+                      line: firstMarker.startLineNumber,
+                    }
+                  : null,
+              },
+            ],
+          },
+        });
+      }
       for (const m of context.markers) {
         const unused = /unused variable ['‘]?([A-Za-z_][A-Za-z0-9_]*)['’]?/i.exec(m.message);
         if (unused && unused[1] && !unused[1].startsWith('_')) {
@@ -297,6 +438,7 @@ export function Editor({
       selectionHighlight: true,
       links: true,
       colorDecorators: true,
+      codeLens: true,
       inlayHints: { enabled: 'on' },
       formatOnPaste: false,
     });

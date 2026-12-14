@@ -366,6 +366,8 @@ export class AiClient {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private pongTimer: ReturnType<typeof setTimeout> | null = null;
   private dedicatedSockets = new Map<string, WebSocket>();
+  private dedicatedTried = new Set<string>();
+  private lastCloseCode: number | null = null;
 
   /**
    * How long to wait for the bridge to acknowledge a request. It answers before
@@ -373,7 +375,7 @@ export class AiClient {
    * socket, killed bridge). Deliberately short: the answer is "resend", not
    * "keep waiting".
    */
-  private static readonly DELIVERY_MS = 6000;
+  private static readonly DELIVERY_MS = 8000;
   /**
    * How long a request may be silent *after* delivery. Tokens and 10s
    * keepalives reset this, so a slow 512-token answer or long CPU prefill is
@@ -386,7 +388,7 @@ export class AiClient {
    * when the main socket stalls, recovery happens within seconds; when the
    * bridge is actually down, the user learns quickly.
    */
-  private static readonly RETRY_MS = 6000;
+  private static readonly RETRY_MS = 8000;
   private static readonly HEARTBEAT_MS = 25000;
   private static readonly PONG_TIMEOUT_MS = 15000;
 
@@ -618,12 +620,12 @@ export class AiClient {
         }
       }
       if (msg.type === 'accepted') {
+        const id = msg.id != null ? String(msg.id) : '';
         // Delivery proven: switch from the short delivery timer to the silence
-        // timer, which tokens keep resetting. Only tracked for requests that
-        // have a watchdog (downloads manage their own liveness).
-        if (this.watchdogs.has(String(msg.id))) {
-          this.acked.add(String(msg.id));
-          this.touch(String(msg.id));
+        // timer, which tokens keep resetting.
+        if (id && this.pending.has(id)) {
+          this.acked.add(id);
+          this.touch(id);
         }
         return;
       }
@@ -684,11 +686,12 @@ export class AiClient {
         }
       }
     };
-    ws.onclose = () => {
+    ws.onclose = (ev) => {
       // A socket we already replaced (delivery retry) must not tear down the
       // state of its successor — that is how a retried request got cancelled
       // by the corpse of the connection it was retried on.
       if (this.ws !== ws) return;
+      this.lastCloseCode = ev?.code ?? null;
       this.stopHeartbeat();
       const wasConnected = this.connected;
       this.connected = false;
@@ -785,6 +788,7 @@ export class AiClient {
     this.acked.delete(id);
     this.sent.delete(id);
     this.retryCount.delete(id);
+    this.dedicatedTried.delete(id);
   }
 
   private silenceTimeoutFor(id: string): number {
@@ -807,6 +811,10 @@ export class AiClient {
 
     dws.onopen = () => {
       if (this.dedicatedSockets.get(id) !== dws) return;
+      // Only rebuild the background main socket once this dedicated handshake has
+      // finished so browsers that serialize per-host CONNECTING sockets (Firefox)
+      // never queue this request behind a competing reconnect.
+      if (!this.intentionalClose && !this.ws) this.connect();
       try {
         dws.send(JSON.stringify(message));
       } catch {
@@ -833,7 +841,7 @@ export class AiClient {
         return;
       }
       if (msg.type === 'accepted' && String(msg.id) === id) {
-        if (this.watchdogs.has(id)) {
+        if (this.pending.has(id)) {
           this.acked.add(id);
           this.touch(id);
         }
@@ -889,6 +897,7 @@ export class AiClient {
     const onEnd = () => {
       if (this.dedicatedSockets.get(id) !== dws) return;
       this.dedicatedSockets.delete(id);
+      if (!this.intentionalClose && !this.ws) this.connect();
       if (this.acked.has(id) && this.pending.has(id)) {
         const handlers = this.pending.get(id);
         this.pending.delete(id);
@@ -961,13 +970,13 @@ export class AiClient {
         this.send(message);
         return;
       }
-      if (attempts === 1) {
-        // Stage 2: rebuild the shared socket in the background AND bypass any
-        // stalled main socket using a dedicated one-shot /ai socket.
-        this.retryCount.set(id, 2);
+      if (!this.dedicatedTried.has(id)) {
+        // Stage 2: dedicate a clean one-shot /ai socket without racing a concurrent
+        // main-socket handshake; the main socket reconnects once dws opens or ends.
+        this.dedicatedTried.add(id);
+        this.retryCount.set(id, Math.max(attempts, 2));
         this.queue = this.queue.filter((item) => item.id !== id);
         this.dropSocket();
-        this.connect();
         this.armWatchdog(id, AiClient.RETRY_MS);
         this.sendViaDedicatedSocket(id, message);
         return;
@@ -991,6 +1000,7 @@ export class AiClient {
       );
       return;
     }
+    const closeHint = this.lastCloseCode != null ? ` (close=${this.lastCloseCode})` : '';
     void (async () => {
       let bridgeUp = false;
       try {
@@ -1004,7 +1014,7 @@ export class AiClient {
         this.dropSocket();
         this.connect();
         handlers.onError?.(
-          'AI request timed out — the bridge is running, but the /ai socket did not respond. Reconnecting — press Retry.'
+          `AI request timed out — the bridge is running, but the /ai socket did not respond${closeHint}. Reconnecting — press Retry.`
         );
       } else {
         handlers.onError?.(
@@ -1057,11 +1067,11 @@ export class AiClient {
       recommendation?: AiHardwareRecommendation;
     }> => {
       try {
-        return await AiClient.wsStatusOnce(8000);
-      } catch {
-        // WebSocket path failed (dead port, rejected upgrade, half-open
-        // socket). The REST endpoint shares nothing with it but the process.
+        // Prefer plain HTTP REST so status polling never spawns throwaway /ai
+        // WebSockets that contend with Firefox's per-host CONNECTING limit.
         return await AiClient.restStatus(5000);
+      } catch {
+        return await AiClient.wsStatusOnce(8000);
       }
     };
     return (async () => {
@@ -1229,9 +1239,7 @@ export class AiClient {
     settings?: AiSettings;
   }> {
     try {
-      return await AiClient.wsModelsOnce(8000);
-    } catch {
-      // The REST endpoint shares nothing with the WebSocket but the process.
+      // Prefer REST status to avoid opening a transient WebSocket when HTTP is healthy.
       const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(5000) });
       if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
       const body = await res.json();
@@ -1244,6 +1252,8 @@ export class AiClient {
         diskSpace: body.diskSpace as DiskSpaceInfo | undefined,
         settings: body.settings as AiSettings | undefined,
       };
+    } catch {
+      return await AiClient.wsModelsOnce(8000);
     }
   }
 
@@ -1635,6 +1645,7 @@ export class AiClient {
     this.acked.clear();
     this.sent.clear();
     this.retryCount.clear();
+    this.dedicatedTried.clear();
     this.queue = [];
     this.statusListeners.clear();
   }

@@ -4699,7 +4699,67 @@ button.debug-row:hover,
 .explorer__git-badge--a {
   color: var(--success);
 }
-.gitview__badge--del,
+.explorer__git-badge--del,
 .explorer__git-badge--d {
   color: var(--error);
+}
+
+/* ---------------------------------------------------------------- draggable chat code blocks & magic fix */
+
+.aipane__codeblock-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.aipane__codeblock-drag {
+  display: inline-grid;
+  place-items: center;
+  color: var(--fg-tertiary);
+  cursor: grab;
+  padding: 2px;
+  border-radius: 3px;
+}
+.aipane__codeblock-drag:hover {
+  color: var(--fg-primary);
+  background: var(--bg-hover);
+}
+.aipane__codeblock-drag:active {
+  cursor: grabbing;
+}
+.aipane__codeblock.is-dragging {
+  opacity: 0.55;
+  border-style: dashed;
+}
+.aipane__codeblock.is-drop-before {
+  box-shadow: 0 -2px 0 0 var(--accent);
+}
+.aipane__codeblock.is-drop-after {
+  box-shadow: 0 2px 0 0 var(--accent);
+}
+.aipane__codeblock-issues {
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--warning-bg);
+  color: var(--warning);
+}
+.aipane__codeblock-fixed {
+  padding: 1px 6px;
+  border-radius: 10px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: var(--success-bg);
+  color: var(--success);
+}
+.aipane__magic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.aipane__magic-btn.is-recommended {
+  border-color: var(--accent);
+  color: var(--fg-primary);
+  background: var(--accent-muted);
 }
