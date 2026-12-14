@@ -474,17 +474,24 @@ function buildMacDmg(versions) {
   fs.rmSync(outDmg, { force: true });
 
   console.log(`· packing macOS DMG -> ${path.relative(ROOT, outDmg)}`);
-  run('hdiutil', [
-    'create',
-    '-volname',
-    'ANSNEW IDE',
-    '-srcfolder',
-    dmgStageDir,
-    '-ov',
-    '-format',
-    'UDZO',
-    outDmg,
-  ]);
+  let hdiErr = null;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const res = spawnSync(
+      'hdiutil',
+      ['create', '-volname', 'ANSNEW IDE', '-srcfolder', dmgStageDir, '-ov', '-format', 'UDZO', outDmg],
+      { stdio: 'inherit' }
+    );
+    if (res.status === 0) {
+      hdiErr = null;
+      break;
+    }
+    hdiErr = new Error(`hdiutil create exited with code ${res.status}`);
+    if (attempt < 3) {
+      console.log(`  · hdiutil busy (attempt ${attempt}/3), retrying in 2s...`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+    }
+  }
+  if (hdiErr) throw hdiErr;
 
   fs.rmSync(dmgStageDir, { recursive: true, force: true });
   return outDmg;

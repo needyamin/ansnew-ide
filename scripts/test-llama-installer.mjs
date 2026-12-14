@@ -31,15 +31,24 @@ async function runTest(name, fn) {
   console.log(`  PASS  ${name}`);
 }
 
+const SAMPLE_LIB =
+  process.platform === 'win32'
+    ? 'ggml-cpu-x64.dll'
+    : process.platform === 'darwin'
+      ? 'libllama.dylib'
+      : 'libllama.so.0';
+const UNUSED_CLI = process.platform === 'win32' ? 'llama-connect.exe' : 'llama-bench';
+
 function populateFakeLlamaDir(dir, { includeCliExtras = false } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   for (const f of REQUIRED_LLAMA_FILES) {
     fs.writeFileSync(path.join(dir, f), `fake-${f}-bytes`, 'utf8');
   }
-  fs.writeFileSync(path.join(dir, 'ggml-cpu-x64.dll'), 'fake-cpu-dll', 'utf8');
+  fs.writeFileSync(path.join(dir, SAMPLE_LIB), 'fake-shared-lib', 'utf8');
   fs.writeFileSync(path.join(dir, 'LICENSE-LLVM-OpenMP'), 'MIT/Apache', 'utf8');
   if (includeCliExtras) {
     fs.writeFileSync(path.join(dir, 'llama-connect.exe'), 'unused-cli-11mb', 'utf8');
+    fs.writeFileSync(path.join(dir, 'llama-bench'), 'unused-bench-elf', 'utf8');
     fs.writeFileSync(path.join(dir, 'llama-bench.exe'), 'unused-bench', 'utf8');
   }
 }
@@ -212,9 +221,9 @@ try {
     assert.equal(a.ok, true);
     assert.equal(b.ok, true);
     assert.equal(isLlamaDirValid(dest), true);
-    assert.equal(fs.existsSync(path.join(dest, 'ggml-cpu-x64.dll')), true);
+    assert.equal(fs.existsSync(path.join(dest, SAMPLE_LIB)), true);
     assert.equal(fs.existsSync(path.join(dest, 'LICENSE-LLVM-OpenMP')), true);
-    assert.equal(fs.existsSync(path.join(dest, 'llama-connect.exe')), false, 'unused CLI binary should be excluded');
+    assert.equal(fs.existsSync(path.join(dest, UNUSED_CLI)), false, 'unused CLI binary should be excluded');
 
     // Subsequent call should be an instant idempotent no-op
     const c = await ensureLlamaEngine({ targetDir: dest, manifestPath: goodManifest, serverOnly: true });

@@ -192,7 +192,7 @@ jobs:
 
   build-macos:
     needs: resolve-meta
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -216,11 +216,11 @@ jobs:
           npm run test:llama-installer
           npm run test:model-discovery
 
-      - name: Restore Cached llama.cpp Runtime (darwin-arm64)
+      - name: Restore Cached llama.cpp Runtime (darwin-${{ runner.arch }})
         uses: actions/cache@v4
         with:
           path: vendor/llama
-          key: llama-darwin-arm64-${{ hashFiles('models/manifests/models.json') }}
+          key: llama-darwin-${{ runner.arch }}-${{ hashFiles('models/manifests/models.json') }}
 
       - name: Ensure Bundled llama.cpp Inference Engine
         run: node scripts/ensure-llama.mjs
@@ -228,7 +228,7 @@ jobs:
       - name: Build macOS DMG
         run: |
           node scripts/build-unix-installers.mjs --version "${{ needs.resolve-meta.outputs.version }}" --target dmg --skip-build
-          test -s "deliverables/ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-macos-arm64.dmg"
+          ls -lh deliverables/ANSNEW-IDE-${{ needs.resolve-meta.outputs.version }}-macos-*.dmg
 
       - name: Upload macOS Artifact
         uses: actions/upload-artifact@v4
