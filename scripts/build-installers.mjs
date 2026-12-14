@@ -382,6 +382,9 @@ function getSigningMaterial(tmpDir, storeConfig) {
     '\ufeff' +
       [
         "$ErrorActionPreference = 'Stop'",
+        "Import-Module Microsoft.PowerShell.Security -ErrorAction Stop",
+        "Import-Module PKI -ErrorAction Stop",
+        "if (-not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) { New-PSDrive -Name Cert -PSProvider Certificate -Root '' | Out-Null }",
         `$cert = New-SelfSignedCertificate -Type Custom -Subject '${esc(publisher)}' -KeyUsage DigitalSignature -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}') -CertStoreLocation 'Cert:\\CurrentUser\\My' -NotAfter (Get-Date).AddYears(3)`,
         `$pwd = ConvertTo-SecureString -String '${esc(genPass)}' -Force -AsPlainText`,
         `Export-PfxCertificate -Cert $cert -FilePath '${esc(pfxPath)}' -Password $pwd | Out-Null`,
@@ -411,7 +414,7 @@ function cleanupTempCert(thumbprint) {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `Get-Item "Cert:\\CurrentUser\\My\\${thumbprint}" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue`,
+      `Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; Get-Item "Cert:\\CurrentUser\\My\\${thumbprint}" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue`,
     ],
     { stdio: 'ignore' }
   );
@@ -436,7 +439,7 @@ function verifySignature(filePath, expectedPublisher) {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `$sig = Get-AuthenticodeSignature '${esc(filePath)}'; if (-not $sig.SignerCertificate) { throw 'Missing signature' }; if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') { throw ('Invalid signature status: ' + $sig.Status) }; Write-Output ($sig.Status.ToString() + ' | ' + $sig.SignerCertificate.Subject)`,
+      `Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; $sig = Get-AuthenticodeSignature '${esc(filePath)}'; if (-not $sig.SignerCertificate) { throw 'Missing signature' }; if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') { throw ('Invalid signature status: ' + $sig.Status) }; Write-Output ($sig.Status.ToString() + ' | ' + $sig.SignerCertificate.Subject)`,
     ],
     { encoding: 'utf8' }
   );
