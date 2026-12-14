@@ -359,6 +359,14 @@ function stagePayload(stageDir, launcherExePath) {
   );
 }
 
+function cleanWinPsEnv() {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toLowerCase() === 'psmodulepath') delete env[key];
+  }
+  return env;
+}
+
 function getSigningMaterial(tmpDir, storeConfig) {
   const b64 = String(process.env.WINDOWS_CERT_BASE64 || '').trim();
   const password = String(process.env.WINDOWS_CERT_PASSWORD || '').trim();
@@ -382,8 +390,6 @@ function getSigningMaterial(tmpDir, storeConfig) {
     '\ufeff' +
       [
         "$ErrorActionPreference = 'Stop'",
-        "Import-Module Microsoft.PowerShell.Security -ErrorAction Stop",
-        "Import-Module PKI -ErrorAction Stop",
         "if (-not (Get-PSDrive -Name Cert -ErrorAction SilentlyContinue)) { New-PSDrive -Name Cert -PSProvider Certificate -Root '' | Out-Null }",
         `$cert = New-SelfSignedCertificate -Type Custom -Subject '${esc(publisher)}' -KeyUsage DigitalSignature -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}') -CertStoreLocation 'Cert:\\CurrentUser\\My' -NotAfter (Get-Date).AddYears(3)`,
         `$pwd = ConvertTo-SecureString -String '${esc(genPass)}' -Force -AsPlainText`,
@@ -395,9 +401,9 @@ function getSigningMaterial(tmpDir, storeConfig) {
   );
 
   const res = spawnSync(
-    'powershell',
+    'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psPath],
-    { encoding: 'utf8' }
+    { encoding: 'utf8', env: cleanWinPsEnv() }
   );
   if (res.status !== 0) {
     throw new Error(`Failed creating self-signed certificate:\n${res.stdout}\n${res.stderr}`);
@@ -409,14 +415,14 @@ function getSigningMaterial(tmpDir, storeConfig) {
 function cleanupTempCert(thumbprint) {
   if (!thumbprint) return;
   spawnSync(
-    'powershell',
+    'powershell.exe',
     [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; Get-Item "Cert:\\CurrentUser\\My\\${thumbprint}" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue`,
+      `Get-Item "Cert:\\CurrentUser\\My\\${thumbprint}" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue`,
     ],
-    { stdio: 'ignore' }
+    { stdio: 'ignore', env: cleanWinPsEnv() }
   );
 }
 
@@ -434,14 +440,14 @@ function signBinary(signtoolExe, filePath, signing) {
 function verifySignature(filePath, expectedPublisher) {
   const esc = (s) => s.replace(/'/g, "''");
   const res = spawnSync(
-    'powershell',
+    'powershell.exe',
     [
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      `Import-Module Microsoft.PowerShell.Security -ErrorAction SilentlyContinue; $sig = Get-AuthenticodeSignature '${esc(filePath)}'; if (-not $sig.SignerCertificate) { throw 'Missing signature' }; if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') { throw ('Invalid signature status: ' + $sig.Status) }; Write-Output ($sig.Status.ToString() + ' | ' + $sig.SignerCertificate.Subject)`,
+      `$sig = Get-AuthenticodeSignature '${esc(filePath)}'; if (-not $sig.SignerCertificate) { throw 'Missing signature' }; if ($sig.Status -eq 'HashMismatch' -or $sig.Status -eq 'NotSigned') { throw ('Invalid signature status: ' + $sig.Status) }; Write-Output ($sig.Status.ToString() + ' | ' + $sig.SignerCertificate.Subject)`,
     ],
-    { encoding: 'utf8' }
+    { encoding: 'utf8', env: cleanWinPsEnv() }
   );
   if (res.status !== 0) {
     throw new Error(`Signature check failed for ${filePath}:\n${res.stdout}\n${res.stderr}`);
@@ -578,12 +584,16 @@ function main() {
       const zipOut = path.join(OUT_ROOT, `ANSNEW-IDE-${versions.semver}-win-x64-portable.zip`);
       fs.rmSync(zipOut, { force: true });
       console.log(`· compressing portable ZIP -> ${path.relative(ROOT, zipOut)}`);
-      run('powershell', [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        `Compress-Archive -Path '${stageDir}\\*' -DestinationPath '${zipOut}' -CompressionLevel Optimal -Force`,
-      ]);
+      run(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          `Compress-Archive -Path '${stageDir}\\*' -DestinationPath '${zipOut}' -CompressionLevel Optimal -Force`,
+        ],
+        { env: cleanWinPsEnv() }
+      );
       releaseFiles.push(zipOut);
     }
 
