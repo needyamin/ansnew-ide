@@ -350,6 +350,18 @@
       overflow-x: auto;
       white-space: pre;
     }
+    /* Torchlight / Laravel Docs Syntax Palette */
+    .tok-kw { color: #ff7b72; font-weight: 500; }
+    .tok-ty { color: #79c0ff; }
+    .tok-str { color: #a5d6ff; }
+    .tok-interp { color: #ffa657; }
+    .tok-num { color: #fbbf24; }
+    .tok-fn { color: #d2a8ff; }
+    .tok-cls { color: #4ec9b0; font-weight: 500; }
+    .tok-op { color: #ff7b72; }
+    .tok-cmt { color: #7d8590; font-style: italic; }
+    .tok-cmd { color: #34d399; font-weight: 600; }
+    .tok-flag { color: #79c0ff; }
 
     /* Callouts (Note / Tip / Warning) */
     .callout {
@@ -942,6 +954,119 @@ spid3r magic migrate &amp;&amp; spid3r magic serve # Spid3rWeb database &amp; de
           document.body.removeChild(ta);
         } catch {}
       }
+
+      // Syntax highlighting for Spid3r & CLI code blocks (preserves exact textContent for Copy)
+      function addSpan(parent, text, cls) {
+        if (!text) return;
+        if (!cls) {
+          parent.appendChild(document.createTextNode(text));
+          return;
+        }
+        const s = document.createElement('span');
+        s.className = cls;
+        s.textContent = text;
+        parent.appendChild(s);
+      }
+
+      const SPID3R_KW = new Set([
+        'public', 'private', 'import', 'from', 'as', 'fn', 'let', 'class',
+        'interface', 'extends', 'implements', 'return', 'match', 'if', 'elif',
+        'else', 'for', 'in', 'while', 'break', 'continue', 'try', 'catch',
+        'finally', 'throw', 'new', 'self', 'super', 'async', 'await', 'spawn',
+        'true', 'false', 'null', 'none', 'some', 'ok', 'err'
+      ]);
+      const SPID3R_TY = new Set(['int', 'float', 'bool', 'string', 'any', 'list', 'map']);
+      const SPID3R_CLI_SUB = new Set(['check', 'run', 'build', 'bundle', 'gui', 'test', 'fmt', 'debug', 'magic', 'compile', 'lsp']);
+
+      function appendSpid3rString(parent, lit) {
+        let idx = 0;
+        while (idx < lit.length) {
+          const open = lit.indexOf('{', idx);
+          if (open === -1) {
+            addSpan(parent, lit.slice(idx), 'tok-str');
+            break;
+          }
+          const close = lit.indexOf('}', open + 1);
+          if (close === -1) {
+            addSpan(parent, lit.slice(idx), 'tok-str');
+            break;
+          }
+          addSpan(parent, lit.slice(idx, open), 'tok-str');
+          addSpan(parent, lit.slice(open, close + 1), 'tok-interp');
+          idx = close + 1;
+        }
+      }
+
+      function highlightCli(pre, code) {
+        const frag = document.createDocumentFragment();
+        code.split('\n').forEach(function (line, li, arr) {
+          const hashIdx = line.indexOf('#');
+          const cmdPart = hashIdx >= 0 ? line.slice(0, hashIdx) : line;
+          const cmtPart = hashIdx >= 0 ? line.slice(hashIdx) : '';
+          const parts = cmdPart.split(/(\s+)/);
+          parts.forEach(function (part) {
+            if (!part || /^\s+$/.test(part)) {
+              addSpan(frag, part, null);
+            } else if (part === 'spid3r' || part === 'sp') {
+              addSpan(frag, part, 'tok-cmd');
+            } else if (part.startsWith('--') || /^-[a-zA-Z]$/.test(part)) {
+              addSpan(frag, part, 'tok-flag');
+            } else if (SPID3R_CLI_SUB.has(part)) {
+              addSpan(frag, part, 'tok-fn');
+            } else if (part === '&&') {
+              addSpan(frag, part, 'tok-op');
+            } else if (/\.(matrix|mt)$/.test(part)) {
+              addSpan(frag, part, 'tok-str');
+            } else {
+              addSpan(frag, part, null);
+            }
+          });
+          if (cmtPart) addSpan(frag, cmtPart, 'tok-cmt');
+          if (li < arr.length - 1) addSpan(frag, '\n', null);
+        });
+        pre.textContent = '';
+        pre.appendChild(frag);
+      }
+
+      function highlightSpid3r(pre, code) {
+        const frag = document.createDocumentFragment();
+        const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|\b\d+(?:\.\d+)?\b|\b[A-Za-z_][A-Za-z0-9_]*\b|->|=>|\?\?|\?\.)/g;
+        let last = 0;
+        let m;
+        while ((m = re.exec(code)) !== null) {
+          if (m.index > last) addSpan(frag, code.slice(last, m.index), null);
+          const tok = m[0];
+          if (tok.startsWith('//') || tok.startsWith('/*')) {
+            addSpan(frag, tok, 'tok-cmt');
+          } else if (tok.startsWith('"')) {
+            appendSpid3rString(frag, tok);
+          } else if (/^\d/.test(tok)) {
+            addSpan(frag, tok, 'tok-num');
+          } else if (tok === '->' || tok === '=>' || tok === '??' || tok === '?.') {
+            addSpan(frag, tok, 'tok-op');
+          } else if (SPID3R_KW.has(tok)) {
+            addSpan(frag, tok, 'tok-kw');
+          } else if (SPID3R_TY.has(tok)) {
+            addSpan(frag, tok, 'tok-ty');
+          } else if (/^[A-Z][A-Za-z0-9_]*$/.test(tok)) {
+            addSpan(frag, tok, 'tok-cls');
+          } else if (code[re.lastIndex] === '(') {
+            addSpan(frag, tok, 'tok-fn');
+          } else {
+            addSpan(frag, tok, null);
+          }
+          last = re.lastIndex;
+        }
+        if (last < code.length) addSpan(frag, code.slice(last), null);
+        pre.textContent = '';
+        pre.appendChild(frag);
+      }
+
+      document.querySelectorAll('.codebox pre').forEach(function (pre) {
+        const raw = pre.textContent || '';
+        if (/^\s*spid3r\s+/m.test(raw)) highlightCli(pre, raw);
+        else highlightSpid3r(pre, raw);
+      });
 
       document.querySelectorAll('.copy-btn').forEach(function (btn) {
         btn.addEventListener('click', function () {
