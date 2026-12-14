@@ -6,9 +6,12 @@ dist/
 *.tsbuildinfo
 
 # ------------------------------------------- packaged app / releases
-# 306 MB of built artefacts (bundled node.exe, zip). Rebuild with
-# scripts/phase8/package.mjs; they do not belong in source control.
+# 306 MB of built artefacts (bundled node.exe, zip, installers). Rebuild with
+# scripts/build-installers.mjs or scripts/phase8/package.mjs.
 deliverables/
+*.msix
+*.cer
+*.pfx
 
 # ------------------------------------- bundled inference runtime (bin)
 # llama.cpp b12977 binaries (65 MB). Fetched separately — see README.

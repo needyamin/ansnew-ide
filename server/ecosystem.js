@@ -20,7 +20,8 @@ import { buildManagedPathEnv, resolveSpid3rBin, runSpid3rBuffered } from './spid
 import { createStorageManager } from './storage-manager.js';
 
 export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
-  const PROJECTS_ROOT = path.join(projectRoot, 'projects');
+  const projectsOverride = String(process.env.SPID3R_PROJECTS_DIR || '').trim();
+  const PROJECTS_ROOT = projectsOverride ? path.resolve(projectsOverride) : path.join(projectRoot, 'projects');
   const storageManager = createStorageManager({ projectRoot });
   const sdkManager = createSdkManager({ projectRoot });
   const getAppStudioSdk = () => sdkManager.resolveSdk('appstudio').path;

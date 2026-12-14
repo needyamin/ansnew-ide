@@ -38,6 +38,8 @@ export function getLegacySdkDir() {
 }
 
 export function getInsideIdeDataRoot(projectRoot) {
+  const override = String(process.env.SPID3R_DATA_DIR || '').trim();
+  if (override) return path.resolve(override);
   return path.join(path.resolve(projectRoot), '.spid3r-data');
 }
 
