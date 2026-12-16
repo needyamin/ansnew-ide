@@ -18,6 +18,7 @@ import {
 import { EcosystemView } from './components/EcosystemView';
 import { SplashScreen } from './components/SplashScreen';
 import { EcosystemWizard } from './components/EcosystemWizard';
+import { OpenProjectModal } from './components/OpenProjectModal';
 import { Codicon, IconFileCode } from './components/icons';
 import {
   IdeContext,
@@ -38,7 +39,7 @@ import { setupMonaco, applyTheme } from './lib/monaco-setup';
 import { LspClient, pathToUri } from './lib/lsp';
 import { uriToPath } from './lib/uri';
 import { DapClient, type DapStackFrame, type DapVariable } from './lib/dap';
-import { AiClient, statusToAction, type Proposal } from './lib/ai';
+import { AiClient, shortModelName, statusToAction, type Proposal } from './lib/ai';
 import {
   isDestructiveSnippetOverwrite,
   minimalLineSpan,
@@ -208,6 +209,7 @@ export function App() {
   const [wizardOpen, setWizardOpen] = useState(() => !isAutomated && forceWizard);
   const [ecoProjects, setEcoProjects] = useState<EcosystemProjectMeta[]>([]);
   const [ecoBusy, setEcoBusy] = useState(false);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [contentMatches, setContentMatches] = useState<SearchMatch[]>([]);
   const [searchTruncated, setSearchTruncated] = useState(false);
@@ -1573,7 +1575,7 @@ export function App() {
         return;
       }
       if (!isSpid3rSource(tab.path)) {
-        toast('Only Spid3r files (.mt, .matrix, magic) can run with F5 — use Terminal for other files.', 'warning');
+        toast('Only Spid3r files (.mt, magic) can run with F5 — use Terminal for other files.', 'warning');
         return;
       }
 
@@ -1664,7 +1666,7 @@ export function App() {
   const loadBytecode = useCallback(
     async (path: string) => {
       if (!isSpid3rSource(path)) {
-        toast('Bytecode disassembly is only available for Spid3r source files (.mt, .matrix, magic).', 'warning');
+        toast('Bytecode disassembly is only available for Spid3r source files (.mt, magic).', 'warning');
         return;
       }
       const tab = stateRef.current.tabs.find((t) => t.path === path);
@@ -1937,7 +1939,7 @@ export function App() {
         ]);
       }
       if (!files.length) {
-        pushOutput([{ kind: 'info', text: 'No .matrix files under the workspace root.' }]);
+        pushOutput([{ kind: 'info', text: 'No .mt files under the workspace root.' }]);
       }
     } catch (err) {
       pushOutput([{ kind: 'error', text: `Project index: ${(err as Error).message}` }]);
@@ -2364,70 +2366,97 @@ export function App() {
       };
 
       const ai = aiRef.current;
+      const selectedModelId =
+        stateRef.current.ai.preferredChatModelId || stateRef.current.ai.modelId || undefined;
 
-      if (local.changed) {
-        applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
-        return;
-      }
-
+      // Magic Fix must communicate with the model selected in the AI pane and
+      // apply that model's repair. Local transforms are only the fallback when
+      // AI is disabled or the selected model cannot answer.
       if (ai && stateRef.current.ai.enabled) {
-        toast(`Running Magic Fix compiler/AI repair on ${scopeLabel}…`, 'info');
+        const modelLabel = selectedModelId ? shortModelName(selectedModelId) : 'selected AI model';
+        toast(`Magic Fix: asking ${modelLabel}…`, 'info');
         const fullText = model.getValue();
-        const candidateFull =
-          model.getValueInRange(new monaco.Range(1, 1, sLine, 1)) +
-          local.fixedCode +
-          model.getValueInRange(new monaco.Range(eLine, model.getLineMaxColumn(eLine), model.getLineCount(), model.getLineMaxColumn(model.getLineCount())));
         ai.repair(
           {
             text: fullText,
             path: detail.path,
-            code: local.fixedCode,
-            candidate: candidateFull,
+            code: fnText,
+            candidate: fullText,
             diagnostic: detail.diagnostic ?? null,
-            instruction: `Fix issues in ${detail.fnName || 'this function'} inline cleanly.`,
+            instruction:
+              `Fix issues in ${scopeLabel} (lines ${sLine}-${eLine}) inline cleanly.` +
+              (local.changed
+                ? ` A local formatter suggested: ${local.appliedFixes.join(', ') || 'formatting'}.`
+                : ''),
+            modelId: selectedModelId,
+            requireModel: true,
           },
           {
             onDone: (res) => {
-              const rawProposed = res.proposal?.proposed || res.text;
-              const proposed = rawProposed ? stripCodeFence(rawProposed).trim() : '';
-              if (proposed && proposed !== fnText) {
-                if (res.proposal && res.proposal.regionStart >= 0 && res.proposal.regionEnd >= res.proposal.regionStart) {
-                  const startPos = model.getPositionAt(res.proposal.regionStart);
-                  const endPos = model.getPositionAt(res.proposal.regionEnd);
-                  const propRange = new monaco.Range(
-                    startPos.lineNumber,
-                    startPos.column,
-                    endPos.lineNumber,
-                    endPos.column
-                  );
-                  const editors = monaco.editor.getEditors();
-                  const targetEditor = editors.find((ed) => ed.getModel() === model) ?? editors[0];
-                  if (targetEditor) {
-                    targetEditor.pushUndoStop();
-                    targetEditor.executeEdits('spid3r-magic-fix', [
-                      { range: propRange, text: proposed, forceMoveMarkers: true },
-                    ]);
-                    targetEditor.pushUndoStop();
-                  } else {
-                    model.pushStackElement();
-                    model.applyEdits([{ range: propRange, text: proposed, forceMoveMarkers: true }]);
-                    model.pushStackElement();
-                  }
-                  toast(`Magic Fix updated ${detail.fnName || detail.path} inline (AI repair)`, 'success');
-                  setMagicFixReview({ path: detail.path, uri: model.uri.toString(), fnName: detail.fnName || detail.path, summary: 'AI repair' });
-                  return;
+              const modelName = res.modelId ? shortModelName(res.modelId) : modelLabel;
+              const prop = res.proposal;
+              if (prop && prop.regionStart >= 0 && prop.regionEnd >= prop.regionStart && prop.proposed !== prop.original) {
+                const startPos = model.getPositionAt(prop.regionStart);
+                const endPos = model.getPositionAt(prop.regionEnd);
+                const propRange = new monaco.Range(
+                  startPos.lineNumber,
+                  startPos.column,
+                  endPos.lineNumber,
+                  endPos.column
+                );
+                const editors = monaco.editor.getEditors();
+                const targetEditor = editors.find((ed) => ed.getModel() === model) ?? editors[0];
+                if (targetEditor) {
+                  targetEditor.pushUndoStop();
+                  targetEditor.executeEdits('spid3r-magic-fix', [
+                    { range: propRange, text: prop.proposed, forceMoveMarkers: true },
+                  ]);
+                  targetEditor.pushUndoStop();
+                  targetEditor.focus();
+                } else {
+                  model.pushStackElement();
+                  model.applyEdits([{ range: propRange, text: prop.proposed, forceMoveMarkers: true }]);
+                  model.pushStackElement();
                 }
-                applyInlineEdit(proposed, 'AI repair');
+                toast(`Magic Fix updated ${detail.fnName || detail.path} inline (${modelName})`, 'success');
+                setMagicFixReview({
+                  path: detail.path,
+                  uri: model.uri.toString(),
+                  fnName: detail.fnName || detail.path,
+                  summary: `AI repair · ${modelName}`,
+                });
                 return;
               }
-              applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+              const proposed = !prop && res.text ? stripCodeFence(res.text).trim() : '';
+              if (proposed && proposed !== fnText) {
+                applyInlineEdit(proposed, `AI repair · ${modelName}`);
+                return;
+              }
+              if (local.changed) {
+                applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
+              } else {
+                toast(`No changes were needed in ${scopeLabel}${res.modelId ? ` (${modelName})` : ''}.`, 'info');
+              }
             },
             onError: (msg) => {
               const cleanMsg = String(msg || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-              toast(cleanMsg.slice(0, 140) || `No automatic fixes available for ${detail.fnName || 'this block'}.`, 'warning');
+              if (local.changed) {
+                applyInlineEdit(local.fixedCode, `${local.appliedFixes.join(', ') || 'local fix'} (local fallback)`);
+                toast(
+                  `Selected model could not repair ${scopeLabel} — applied local Magic Fix instead.`,
+                  'warning'
+                );
+              } else {
+                toast(cleanMsg.slice(0, 140) || `No automatic fixes available for ${detail.fnName || 'this block'}.`, 'warning');
+              }
             },
           }
         );
+        return;
+      }
+
+      if (local.changed) {
+        applyInlineEdit(local.fixedCode, local.appliedFixes.join(', ') || 'local fix');
         return;
       }
 
@@ -3202,20 +3231,26 @@ export function App() {
     [toast]
   );
 
-  const handleOpenExternalFolder = useCallback(
-    async (folderPath: string) => {
+  const refreshEcoProjects = useCallback(async () => {
+    const eco = await api.ecosystemStatus().catch(() => null);
+    if (eco) setEcoProjects(eco.projects);
+  }, []);
+
+  const handlePickerOpenProject = useCallback(
+    async (slug: string) => {
       const runOpen = async () => {
         setEcoBusy(true);
         try {
-          const res = await api.ecosystemOpenFolder(folderPath);
-          await applyEcosystemSwitch(res);
+          const res = await api.ecosystemSelect({ slug });
+          await applyEcosystemSwitch(res, true);
+          setProjectPickerOpen(false);
         } catch (err) {
-          toast(`Could not open folder: ${(err as Error).message}`, 'error');
+          toast(`Could not open project: ${(err as Error).message}`, 'error');
         } finally {
           setEcoBusy(false);
         }
       };
-      confirmUnsavedBeforeSwitch('opening folder', runOpen);
+      confirmUnsavedBeforeSwitch('switching project', runOpen);
     },
     [applyEcosystemSwitch, confirmUnsavedBeforeSwitch, toast]
   );
@@ -3371,20 +3406,9 @@ export function App() {
 
   const openFolderPrompt = useCallback(() => {
     closeAllModals();
-    setInputModal({
-      title: 'Open Folder',
-      subtitle: 'Enter an absolute local folder path to open as an ANSNEW IDE workspace.',
-      placeholder: stateRef.current.rootPath || 'C:\\path\\to\\project',
-      initialValue: stateRef.current.rootPath || '',
-      confirmLabel: 'Open Folder',
-      onConfirm: async (dirPath) => {
-        const cleaned = dirPath.trim();
-        if (!cleaned) return;
-        setInputModal(null);
-        await handleOpenExternalFolder(cleaned);
-      },
-    });
-  }, [closeAllModals, handleOpenExternalFolder]);
+    void refreshEcoProjects();
+    setProjectPickerOpen(true);
+  }, [closeAllModals, refreshEcoProjects]);
 
   const hasOpenModal = Boolean(
     palette ||
@@ -3395,6 +3419,7 @@ export function App() {
       shortcutsOpen ||
       settingsOpen ||
       inputModal ||
+      projectPickerOpen ||
       wizardOpen ||
       aboutOpen ||
       diffRequest ||
@@ -3625,7 +3650,7 @@ export function App() {
       },
       {
         id: 'file.openFolder',
-        title: 'File: Open Folder…',
+        title: 'File: Open Project Folder…',
         group: 'File',
         run: openFolderPrompt,
       },
@@ -4287,7 +4312,7 @@ export function App() {
           item('file.newFolder', 'New Folder'),
           'separator',
           item('file.openFile', 'Open File…'),
-          item('file.openFolder', 'Open Folder…'),
+          item('file.openFolder', 'Open Project Folder…'),
           item('file.openRecent', 'Open Recent…', { disabled: recentFiles.length === 0 }),
           'separator',
           item('file.save', 'Save', { disabled: noEditor }),
@@ -4877,7 +4902,7 @@ export function App() {
                           className="vsinput"
                           value={searchInclude}
                           onChange={(e) => setSearchInclude(e.target.value)}
-                          placeholder="files to include (e.g. *.matrix, src/**)"
+                          placeholder="files to include (e.g. *.mt, src/**)"
                           aria-label="Files to include"
                         />
                         <input
@@ -5458,7 +5483,6 @@ export function App() {
           onSelect={handleSelectEcosystem}
           onDelete={handleDeleteEcosystem}
           onRename={handleRenameEcosystem}
-          onOpenFolder={handleOpenExternalFolder}
           onSkip={() => {
             try {
               window.localStorage.setItem('spid3r.ide.wizardDone', '1');
@@ -5520,6 +5544,19 @@ export function App() {
       )}
 
       {diffRequest && <MonacoDiffModal request={diffRequest} onClose={() => setDiffRequest(null)} />}
+
+      {projectPickerOpen && (
+        <OpenProjectModal
+          projects={ecoProjects}
+          activeSlug={state.ecosystem.slug}
+          busy={ecoBusy}
+          onOpen={handlePickerOpenProject}
+          onDelete={handleDeleteEcosystem}
+          onRename={handleRenameEcosystem}
+          onRefresh={refreshEcoProjects}
+          onClose={() => setProjectPickerOpen(false)}
+        />
+      )}
 
       {confirmDialog && (
         <ConfirmDialog

@@ -207,15 +207,16 @@ check('tarball downloaded again', tarballHits === 2, String(tarballHits));
 console.log('[4] primer selects relevant docs/examples within budget');
 const classPrimer = await ref.referencePrimer({ instruction: 'how do I declare a class that implements an interface?', maxChars: 2600 });
 check('primer header names repo + commit', classPrimer.includes('OFFICIAL SPID3R REFERENCE') && classPrimer.includes('github.com/needyamin/spid3r @ bbbbbbb'));
-check('class/interface query selects LANGUAGE_SPEC section', /Classes and Interfaces|class\.matrix/.test(classPrimer), classPrimer.slice(0, 400));
-check('class query pulls in the official class example', classPrimer.includes('examples/class.matrix') && classPrimer.includes('implements Named'), classPrimer.slice(-400));
+check('class/interface query selects LANGUAGE_SPEC section', /Classes and Interfaces|class\.mt/.test(classPrimer), classPrimer.slice(0, 400));
+check('class query pulls in the official class example', classPrimer.includes('examples/class.mt') && classPrimer.includes('implements Named'), classPrimer.slice(-400));
+check('primer rewrites legacy .matrix mentions to .mt', !classPrimer.includes('.matrix'), classPrimer.slice(0, 400));
 check('primer respects character budget', classPrimer.length <= 2600 + 220, String(classPrimer.length));
 
 const consolePrimer = await ref.referencePrimer({ instruction: 'how do I print text to the console with println?', maxChars: 2200 });
-check('println query selects stdlib console section or hello example', /Console & output|hello\.matrix/.test(consolePrimer), consolePrimer.slice(0, 300));
+check('println query selects stdlib console section or hello example', /Console & output|hello\.mt/.test(consolePrimer), consolePrimer.slice(0, 300));
 
 const broadPrimer = await ref.referencePrimer({ instruction: 'explain the language', includeAll: true, maxChars: 14000 });
-check('includeAll covers multiple docs and examples', broadPrimer.includes('docs/LANGUAGE_SPEC.md') && broadPrimer.includes('docs/STANDARD_LIBRARY.md') && broadPrimer.includes('examples/hello.matrix'), broadPrimer.slice(0, 300));
+check('includeAll covers multiple docs and examples', broadPrimer.includes('docs/LANGUAGE_SPEC.md') && broadPrimer.includes('docs/STANDARD_LIBRARY.md') && broadPrimer.includes('examples/hello.mt'), broadPrimer.slice(0, 300));
 check('includeAll respects its larger budget', broadPrimer.length <= 14000 + 260, String(broadPrimer.length));
 
 console.log('[5] search endpoint helper');

@@ -151,8 +151,8 @@ export async function setupMonaco(): Promise<void> {
 
   monaco.languages.register({
     id: SPID3R_LANGUAGE,
-    extensions: ['.matrix', '.mt'],
-    aliases: ['Spid3r', 'spid3r', 'matrix'],
+    extensions: ['.mt', '.matrix'],
+    aliases: ['Spid3r', 'spid3r', 'mt', 'matrix'],
   });
 
   monaco.languages.setLanguageConfiguration(SPID3R_LANGUAGE, {

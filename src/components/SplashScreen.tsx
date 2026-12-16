@@ -40,7 +40,7 @@ export function SplashScreen({ booted, offline = false, onDone }: Props) {
           <img src="/company_logo.png" alt="ANSNEW IDE Logo" className="splash__logo" />
         </div>
         <div className="splash__title">ANSNEW IDE</div>
-        <div className="splash__subtitle">Unified IDE &middot; Language &middot; AppStudio &middot; Spid3rWeb</div>
+        <div className="splash__subtitle">One IDE for the Entire Spid3r Ecosystem</div>
         <div className="splash__bar">
           <div className="splash__bar-fill" />
         </div>

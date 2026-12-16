@@ -147,9 +147,11 @@ export function runPromptTests() {
       project: 'lib.matrix (2 lines) exports: fn add',
       primer: 'P',
     });
-    includes(messages[1].content, '=== FILE: relative/path.matrix');
+    includes(messages[1].content, '=== FILE: relative/path.mt');
     includes(messages[1].content, 'Do not invent a path');
     includes(messages[1].content, 'NOCHANGE');
+    // The system preamble must tell the model to always use .mt, never .matrix.
+    includes(messages[0].content, 'always use the .mt extension');
   });
 
   test('EDIT_PROTOCOL contains a worked example', () => {

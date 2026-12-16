@@ -24,6 +24,7 @@ import { getModelsDir, loadManifest } from './ai/models.js';
 export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   const projectsOverride = String(process.env.SPID3R_PROJECTS_DIR || '').trim();
   const PROJECTS_ROOT = projectsOverride ? path.resolve(projectsOverride) : path.join(projectRoot, 'projects');
+  const PROJECT_SLUG_PATTERN = /^[a-z0-9][a-z0-9._-]{0,48}$/;
   const storageManager = createStorageManager({ projectRoot });
   const sdkManager = createSdkManager({ projectRoot });
   const getAppStudioSdk = () => sdkManager.resolveSdk('appstudio').path;
@@ -50,7 +51,10 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       const resolved = path.resolve(saved);
       if (resolved === path.parse(resolved).root) return null;
       if (!existsSync(resolved) || !statSync(resolved).isDirectory()) return null;
-      return realpathNearest(resolved);
+      // Older builds let users open arbitrary external folders and persisted
+      // them here. Ignore anything outside the managed workspace area so a
+      // stale entry can never boot the IDE outside its own projects.
+      return resolveAllowedWorkspaceDir(resolved);
     } catch {
       return null;
     }
@@ -89,6 +93,48 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       }
     }
     return target;
+  }
+
+  function samePath(a, b) {
+    const na = process.platform === 'win32' ? path.resolve(a).toLowerCase() : path.resolve(a);
+    const nb = process.platform === 'win32' ? path.resolve(b).toLowerCase() : path.resolve(b);
+    return na === nb;
+  }
+
+  /** Returns the relative path when `child` is strictly inside `parent`, else null. */
+  function relativeInside(parent, child) {
+    const p = process.platform === 'win32' ? path.resolve(parent).toLowerCase() : path.resolve(parent);
+    const c = process.platform === 'win32' ? path.resolve(child).toLowerCase() : path.resolve(child);
+    const rel = path.relative(p, c);
+    if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+    return rel;
+  }
+
+  /**
+   * The IDE is Spid3r-only and must never browse arbitrary disk locations.
+   * Allowed workspace roots are exactly:
+   *   - the default `workspace/` root itself
+   *   - a top-level managed project folder under `projects/`
+   * Returns the canonical path, or null when the folder is outside that area.
+   */
+  function resolveAllowedWorkspaceDir(targetDir) {
+    const raw = typeof targetDir === 'string' ? targetDir.trim() : '';
+    if (!raw || !path.isAbsolute(raw) || raw.includes('\0')) return null;
+    const resolved = realpathNearest(path.resolve(raw));
+    if (samePath(resolved, realpathNearest(defaultWorkspaceRoot))) return resolved;
+    const rel = relativeInside(realpathNearest(PROJECTS_ROOT), resolved);
+    if (!rel) return null;
+    const segments = rel.split(path.sep).filter(Boolean);
+    return segments.length === 1 ? resolved : null;
+  }
+
+  /** Rejects invalid slugs instead of silently coercing them to another project. */
+  function requireProjectSlug(raw, actionLabel) {
+    const slug = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (!slug || !PROJECT_SLUG_PATTERN.test(slug)) {
+      throw new Error(`Invalid project folder name for ${actionLabel}: "${String(raw ?? '')}".`);
+    }
+    return slug;
   }
 
   function sanitizeSlug(raw) {
@@ -143,8 +189,12 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   function setWorkspaceRoot(absDir) {
-    activeWorkspaceRoot = absDir;
-    persistWorkspaceState(absDir);
+    const allowed = resolveAllowedWorkspaceDir(absDir);
+    if (!allowed) {
+      throw new Error('Refusing to switch workspace outside the ANSNEW IDE workspace area.');
+    }
+    activeWorkspaceRoot = allowed;
+    persistWorkspaceState(allowed);
   }
 
   function buildSpid3rEnv(wsRoot = activeWorkspaceRoot) {
@@ -190,7 +240,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   async function detectProjectMeta(dir) {
-    const isDefault = path.resolve(dir) === path.resolve(defaultWorkspaceRoot);
+    const isDefault = samePath(realpathNearest(dir), realpathNearest(defaultWorkspaceRoot));
     const slug = isDefault ? 'default' : path.basename(dir);
     const eco = await readJsonSafe(path.join(dir, 'ecosystem.json'));
     const studio = await readJsonSafe(path.join(dir, 'studio.json'));
@@ -504,10 +554,12 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
 
   async function selectProject(slug) {
     await stopAllEcosystemServers();
-    if (!slug || slug === 'default') {
+    const rawSlug = typeof slug === 'string' ? slug.trim() : '';
+    if (!rawSlug || rawSlug.toLowerCase() === 'default') {
       await fs.mkdir(defaultWorkspaceRoot, { recursive: true }).catch(() => {});
       setWorkspaceRoot(defaultWorkspaceRoot);
-      const openFiles = existsSync(path.join(defaultWorkspaceRoot, 'hello.matrix')) ? ['hello.matrix'] : [];
+      const defaultEntry = ['hello.mt', 'hello.matrix'].find((f) => existsSync(path.join(defaultWorkspaceRoot, f)));
+      const openFiles = defaultEntry ? [defaultEntry] : [];
       return {
         ok: true,
         workspace: defaultWorkspaceRoot,
@@ -517,7 +569,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       };
     }
 
-    const cleanSlug = sanitizeSlug(slug);
+    const cleanSlug = requireProjectSlug(rawSlug, 'select');
     const dest = path.join(PROJECTS_ROOT, cleanSlug);
     assertInsideProjects(dest);
     if (!existsSync(dest)) {
@@ -543,10 +595,11 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   async function deleteProject(slug) {
-    const cleanSlug = sanitizeSlug(slug);
-    if (!slug || cleanSlug === 'default') {
+    const rawSlug = typeof slug === 'string' ? slug.trim() : '';
+    if (!rawSlug || rawSlug.toLowerCase() === 'default') {
       throw new Error('Default workspace cannot be deleted.');
     }
+    const cleanSlug = requireProjectSlug(rawSlug, 'delete');
     const targetDir = path.join(PROJECTS_ROOT, cleanSlug);
     assertInsideProjects(targetDir);
     if (!existsSync(targetDir)) {
@@ -574,10 +627,11 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   async function renameProject({ slug, newName }) {
-    const cleanSlug = sanitizeSlug(slug);
-    if (!slug || cleanSlug === 'default') {
+    const rawSlug = typeof slug === 'string' ? slug.trim() : '';
+    if (!rawSlug || rawSlug.toLowerCase() === 'default') {
       throw new Error('Default workspace cannot be renamed.');
     }
+    const cleanSlug = requireProjectSlug(rawSlug, 'rename');
     const displayName = String(newName || '').trim();
     if (!displayName) throw new Error('New project name is required.');
     const nextSlug = sanitizeSlug(displayName);
@@ -634,18 +688,33 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     };
   }
 
-  async function openExternalFolder(folderPath) {
+  async function openWorkspaceFolder(folderPath) {
     const raw = String(folderPath || '').trim();
-    if (!raw || !path.isAbsolute(raw)) {
-      throw new Error('Absolute folder path is required.');
+    const outsideError = () => {
+      const err = new Error(
+        'Only Spid3r projects inside the ANSNEW IDE workspace can be opened. ' +
+          'Pick a project from the list or create a new project instead of opening external folders.'
+      );
+      err.statusCode = 403;
+      return err;
+    };
+    if (!raw) throw outsideError();
+
+    let resolved = null;
+    if (path.isAbsolute(raw)) {
+      resolved = resolveAllowedWorkspaceDir(raw);
+    } else {
+      const normalized = raw.replace(/^projects[\\/]+/i, '');
+      const lower = normalized.toLowerCase();
+      if (normalized === '.' || lower === 'default' || lower === 'workspace') {
+        resolved = resolveAllowedWorkspaceDir(defaultWorkspaceRoot);
+      } else {
+        resolved = resolveAllowedWorkspaceDir(path.join(PROJECTS_ROOT, normalized));
+      }
     }
-    const resolved = realpathNearest(path.resolve(raw));
-    const parsed = path.parse(resolved);
-    if (resolved === parsed.root) {
-      throw new Error(`Refusing to open filesystem root (${parsed.root}). Pick a project subfolder.`);
-    }
+    if (!resolved) throw outsideError();
     if (!existsSync(resolved)) {
-      throw new Error(`Folder not found: ${resolved}`);
+      throw new Error(`Project folder not found inside the IDE workspace: ${raw}`);
     }
     const st = await fs.stat(resolved);
     if (!st.isDirectory()) {
@@ -659,7 +728,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     else if (meta.mode === 'web') openFiles = ['routes/web.mt', 'server.mt'];
     else if (meta.mode === 'mobile' || meta.mode === 'native') openFiles = ['app.mt', 'views/HomeView.mt'];
     else {
-      for (const candidate of ['main.mt', 'hello.matrix', 'README.md']) {
+      for (const candidate of ['main.mt', 'hello.mt', 'hello.matrix', 'README.md']) {
         if (existsSync(path.join(resolved, candidate))) {
           openFiles.push(candidate);
           break;
@@ -1048,6 +1117,10 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       ok: true,
       active: await detectProjectMeta(getWorkspaceRoot()),
       projects: await listProjects(),
+      workspaceArea: {
+        defaultRoot: realpathNearest(defaultWorkspaceRoot),
+        projectsRoot: realpathNearest(PROJECTS_ROOT),
+      },
       servers: getServerStatuses(),
       sdk: {
         appStudioAvailable: Boolean(sdkState.sdks.appstudio?.available),
@@ -1136,7 +1209,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
     selectProject,
     deleteProject,
     renameProject,
-    openExternalFolder,
+    openWorkspaceFolder,
     runEcosystemAction,
     startEcosystemServer,
     stopEcosystemServer,

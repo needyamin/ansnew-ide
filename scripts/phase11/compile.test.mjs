@@ -39,17 +39,18 @@ function findSpid3r() {
 /** Runs `spid3r check --json` and returns parsed diagnostics. */
 function check(dir, file, bin) {
   const res = spawnSync(bin, ['check', file, '--json'], { cwd: dir, encoding: 'utf8', windowsHide: true });
-  const diagnostics = String(res.stdout ?? '')
-    .split(/\r?\n/)
-    .filter((l) => l.trim().startsWith('{'))
-    .map((l) => {
-      try {
-        return JSON.parse(l);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
+  const diagnostics = [];
+  for (const line of String(res.stdout ?? '').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed?.diagnostics)) diagnostics.push(...parsed.diagnostics);
+      else if (parsed) diagnostics.push(parsed);
+    } catch {
+      /* ignore malformed lines */
+    }
+  }
   return { status: res.status, diagnostics };
 }
 

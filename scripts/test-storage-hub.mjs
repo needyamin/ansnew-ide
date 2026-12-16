@@ -171,7 +171,7 @@ async function main() {
     assert.equal(existsSync(path.join(fakeTcDir, 'keep.txt')), false);
     ok('selective & full purgeAllIdeData preserve or clean toolchain accurately');
 
-    // 7. Numeric bundleID enforcement + project rename/delete/openExternalFolder
+    // 7. Numeric bundleID enforcement + workspace-only project management
     const wsDefault = path.join(fakeIdeRoot, 'workspace');
     await fs.mkdir(wsDefault, { recursive: true });
     const eco = createEcosystemManager({ projectRoot: fakeIdeRoot, defaultWorkspaceRoot: wsDefault });
@@ -190,12 +190,36 @@ async function main() {
     assert.equal(delResEco.switchedToDefault, true);
     assert.equal(existsSync(renamed.workspace), false);
 
+    // External folders, sibling directories and traversal slugs must be rejected.
     const extDir = path.join(tmpRoot, 'external-project');
     await fs.mkdir(extDir, { recursive: true });
     await fs.writeFile(path.join(extDir, 'main.mt'), 'fn main() -> int { return 0; }\n', 'utf8');
-    const extRes = await eco.openExternalFolder(extDir);
-    assert.equal(extRes.openFiles[0], 'main.mt');
-    ok('numeric bundleIDs, AppConfig.mt substitution, renameProject, deleteProject & openExternalFolder');
+    await assert.rejects(() => eco.openWorkspaceFolder(extDir), /workspace/i);
+    await assert.rejects(() => eco.openWorkspaceFolder(path.join(fakeIdeRoot, 'server')), /workspace/i);
+    await assert.rejects(() => eco.openWorkspaceFolder(path.join(wsDefault, '..', 'external-project')), /workspace/i);
+
+    // Managed workspace projects and the default workspace remain openable.
+    const createdInside = await eco.scaffoldProject({ mode: 'blank', name: 'inside-app', overwrite: true });
+    assert.equal(existsSync(path.join(createdInside.workspace, 'main.mt')), true);
+    const openedInside = await eco.openWorkspaceFolder(createdInside.workspace);
+    assert.equal(openedInside.project.slug, 'inside-app');
+    const openedDefault = await eco.openWorkspaceFolder('workspace');
+    assert.equal(openedDefault.project.slug, 'default');
+
+    // Invalid slugs are rejected instead of being coerced into another project.
+    await assert.rejects(() => eco.deleteProject('..'), /Invalid project folder name/i);
+    await assert.rejects(() => eco.selectProject('../inside-app'), /Invalid project folder name/i);
+    await assert.rejects(() => eco.deleteProject('default'), /cannot be deleted/i);
+    assert.equal(existsSync(createdInside.workspace), true);
+
+    // A legacy external workspace path persisted by older builds must not be restored.
+    const stateFile = path.join(fakeIdeRoot, '.spid3r-data', 'workspace-state.json');
+    await fs.mkdir(path.dirname(stateFile), { recursive: true });
+    await fs.writeFile(stateFile, JSON.stringify({ activeWorkspace: extDir }), 'utf8');
+    const ecoReloaded = createEcosystemManager({ projectRoot: fakeIdeRoot, defaultWorkspaceRoot: wsDefault });
+    assert.equal(path.resolve(ecoReloaded.getWorkspaceRoot()), path.resolve(wsDefault));
+
+    ok('numeric bundleIDs, AppConfig.mt substitution, renameProject, deleteProject & workspace-only open/delete');
 
     console.log(`\n[test:storage] All ${passed} checks passed.`);
   } finally {

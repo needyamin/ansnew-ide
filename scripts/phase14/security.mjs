@@ -79,6 +79,8 @@ const child = spawn(process.execPath, ['server/bridge.js'], {
     ...process.env,
     PORT: String(PORT),
     SPID3R_WORKSPACE: WORKSPACE,
+    SPID3R_PROJECTS_DIR: path.join(TMP, 'projects'),
+    SPID3R_DATA_DIR: path.join(TMP, 'data'),
     SPID3R_AI_CONFIG: CONFIG,
     SPID3R_NO_WARM: '1',
     SPID3R_NO_BROWSER: '1',
@@ -200,6 +202,45 @@ try {
     setTimeout(() => resolve(false), 10000);
   });
   check('the bridge still serves normal sockets afterwards', after === true);
+
+  // ------------------------------------------- 5. workspace-only projects
+  console.log('\n[5] projects stay inside the IDE workspace area');
+  const outsideOpen = await call('/api/ecosystem/open-folder', {
+    method: 'POST',
+    body: { folderPath: SIBLING },
+  });
+  check(
+    'opening an external folder is refused',
+    !outsideOpen.ok && outsideOpen.status === 403,
+    `status=${outsideOpen.status}`
+  );
+  const afterOpen = await call('/api/info');
+  check(
+    'the workspace did not move outside the workspace area',
+    afterOpen.json.workspace === WORKSPACE,
+    String(afterOpen.json.workspace)
+  );
+
+  const parentOpen = await call('/api/ecosystem/open-folder', {
+    method: 'POST',
+    body: { folderPath: path.dirname(WORKSPACE) },
+  });
+  check('opening the parent of the workspace is refused', !parentOpen.ok, `status=${parentOpen.status}`);
+
+  const badDelete = await call('/api/ecosystem/delete', { method: 'POST', body: { slug: '..' } });
+  check('deleting with a traversal slug is refused', !badDelete.ok, JSON.stringify(badDelete.json).slice(0, 120));
+  const defaultDelete = await call('/api/ecosystem/delete', { method: 'POST', body: { slug: 'default' } });
+  check(
+    'the default workspace cannot be deleted',
+    !defaultDelete.ok,
+    JSON.stringify(defaultDelete.json).slice(0, 120)
+  );
+
+  const wsOpen = await call('/api/ecosystem/open-folder', {
+    method: 'POST',
+    body: { folderPath: WORKSPACE },
+  });
+  check('opening the default workspace itself still works', wsOpen.ok === true, JSON.stringify(wsOpen.json).slice(0, 120));
 } catch (err) {
   check(`the suite ran to completion (${err.message})`, false);
 } finally {

@@ -51,7 +51,7 @@ export function buildFimPrompt(modelEntry, { prefix, suffix, context }) {
  */
 export function chatSystemPreamble(ecosystem = '') {
   const base = [
-    'You are the AI assistant in ANSNEW IDE (Spid3r Studio), an IDE for the Spid3r programming language (.matrix and .mt files).',
+    'You are the AI assistant in ANSNEW IDE (Spid3r Studio), an IDE for the Spid3r programming language (.mt source files).',
     'You help the user with their code, explain things, and answer ordinary questions.',
     'Answer in prose, briefly and directly. Do not wrap ordinary answers in a code block.',
     'Write code only when the user asks for code.',
@@ -62,14 +62,14 @@ export function chatSystemPreamble(ecosystem = '') {
     // the question; asking again in text just produced a loop.
     'Never ask for permission in prose and never write "do you allow me" — show the change and let the card be the question.',
     'Never claim a file was already created/updated or a command already ran.',
-    'To create or update a file, output a standard multi-line ```matrix code block (always put a newline after ```matrix, never put code on the opening fence line).',
-    'If naming a file for the code block, put `// file: filename.matrix` as the first line inside the block.',
+    'To create or update a file, output a standard multi-line ```mt code block (always put a newline after ```mt, never put code on the opening fence line).',
+    'If naming a file for the code block, put `// file: filename.mt` as the first line inside the block. Always use the .mt extension for Spid3r files — never .matrix.',
     'When you change one function, return that whole function — not a diff, and not the whole file.',
     // Module rule, verified against the compiler: an imported symbol must be
     // declared `public` in its own file, or the import fails with E1300.
     'To use code from another file, import it: `import { name } from "file";` — and that file must declare it `public fn name(...)`. A private `fn` cannot be imported.',
     'Do not invent module names or standard-library functions; if you cannot see the declaration, say so.',
-    'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.matrix`).',
+    'When proposing to run, check, build, or test Spid3r code, output a single `spid3r ...` command inside a ```bash block (for example `spid3r run hello.mt`).',
     'The commands the IDE can run from chat are exactly: `spid3r run <file>`, `spid3r check <file>`, `spid3r build <file> --release`, `spid3r compile <file>`, `spid3r disasm <file>`, `spid3r fmt <file>`, `spid3r bundle <file> --target=wasm`, `spid3r test`, and `spid3r --version`. There is no spid3r command for counting, listing, searching, or deleting files — never invent one.',
     'Questions about the workspace itself (how many files, which files or folders exist) are answered in prose from WORKSPACE SUMMARY and PROJECT FILES in the context, without proposing any command.',
     'When you do write code, use real Spid3r syntax; console output is println(value);',
@@ -87,7 +87,7 @@ export function chatSystemPreamble(ecosystem = '') {
     // package. Neither exists here. The rule is stated as a prohibition because
     // a prohibition is what a small model follows.
     'You write Spid3r only. Never answer with Python, JavaScript, Rust, or any other language — not even as an example or a fallback.',
-    'Never tell the user to install pip or npm packages. For cross-platform UI use AppStudio (`import "studio/App"`, `studio/Components`, `studio.json`, `spid3r run studio.mt`) or native GUI (`gui_set_html("<h1>…</h1>")` + `spid3r gui app.matrix`); for web/API/MVC/microservices use Spid3rWeb (`import "framework/Web"`, `framework/Api`, `framework/Mvc`, `framework/Microservice`, `spid3r magic`).',
+    'Never tell the user to install pip or npm packages. For cross-platform UI use AppStudio (`import "studio/App"`, `studio/Components`, `studio.json`, `spid3r run studio.mt`) or native GUI (`gui_set_html("<h1>…</h1>")` + `spid3r gui app.mt`); for web/API/MVC/microservices use Spid3rWeb (`import "framework/Web"`, `framework/Api`, `framework/Mvc`, `framework/Microservice`, `spid3r magic`).',
   ].join(' ');
   return ecosystem ? `${base}\n\n${ecosystem}` : base;
 }
@@ -189,7 +189,7 @@ export const EDIT_PROTOCOL = [
 export function codeSystemPreamble(primer, { protocol = 'edits', ecosystem = '' } = {}) {
   const lines = [
     'You are a Spid3r programming assistant embedded in ANSNEW IDE.',
-    'Spid3r source files use the .matrix or .mt extension (never emit Rust/JS/Python syntax, never use i32/str/void/let mut/protected/===).',
+    'Spid3r source files always use the .mt extension — never .matrix (never emit Rust/JS/Python syntax, never use i32/str/void/let mut/protected/===).',
   ];
   if (protocol === 'edits') {
     lines.push(EDIT_PROTOCOL);
@@ -209,7 +209,7 @@ export function codeSystemPreamble(primer, { protocol = 'edits', ecosystem = '' 
 export function explainSystemPreamble(primer, { ecosystem = '' } = {}) {
   return [
     'You are a Spid3r programming assistant embedded in ANSNEW IDE.',
-    'Spid3r source files use the .matrix or .mt extension.',
+    'Spid3r source files always use the .mt extension — never .matrix.',
     'Answer concisely but completely: a one-paragraph overview, then short bullet points for each distinct part.',
     'When an OUTLINE is given, it lists every top-level declaration in the file — trust it for structure, and use the source excerpt only for detail.',
     'Never stop mid-sentence or mid-list — a finished short answer beats a longer unfinished one.',
@@ -227,7 +227,7 @@ export function explainSystemPreamble(primer, { ecosystem = '' } = {}) {
  */
 export function buildFimChatMessages({ prefix = '', suffix = '', context = '', path = '', ecosystem = '' } = {}) {
   const sys = [
-    'You are an inline code-completion engine for the Spid3r programming language (.matrix / .mt) in ANSNEW IDE.',
+    'You are an inline code-completion engine for the Spid3r programming language (.mt files) in ANSNEW IDE.',
     'Your task is to return ONLY the missing Spid3r code that belongs strictly between <PREFIX> and <SUFFIX>.',
     'Rules: return raw code only — zero markdown fences, zero prose, zero repetition of the prefix or suffix lines.',
     'Use valid Spid3r types (`int`, `float`, `bool`, `string`, `list<T>`, `vec<T>`, `map<K, V>`, `T?`), explicit `return`, `==`/`!=`, `+= 1`, mutable `let`, `public`/`private` (no `protected`), and positional class method calls.',
@@ -470,7 +470,7 @@ export function buildAgentMessages({ instruction, openPath, openText, project, m
     [
       'Return one section per file you change, in exactly this format:',
       '',
-      '=== FILE: relative/path.matrix',
+      '=== FILE: relative/path.mt',
       '```',
       '<<<<<<< SEARCH',
       'exact existing text',

@@ -318,6 +318,37 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
     }
   }
 
+  /**
+   * Starts the exact model the user selected (or the default chat model when
+   * `modelId` is empty) and streams status frames while it loads. Unlike
+   * `ensureTaskStarted('code')`, this never quietly swaps in the local code
+   * weights when the selected model is a custom endpoint.
+   */
+  async function ensureSelectedModelStarted(modelId, { task = 'chat' } = {}) {
+    const id = String(modelId ?? '').trim();
+    if (!id) return ensureTaskStarted(task);
+    const before = runtime.status();
+    if (!(before.phase === 'ready' && before.model?.id === id)) {
+      send({ type: 'status', status: { ...before, phase: 'starting', startupPhase: 'spawning', lastError: null } });
+    }
+    const offStatus =
+      typeof runtime.onStatusChange === 'function'
+        ? runtime.onStatusChange((st) => send({ type: 'status', status: st }))
+        : () => {};
+    try {
+      const status = await runtime.ensureSelectedModel(id, { task });
+      send({ type: 'status', status });
+      return status;
+    } catch (err) {
+      if (err.name !== 'AbortError') {
+        send({ type: 'status', status: runtime.status() });
+      }
+      throw err;
+    } finally {
+      offStatus();
+    }
+  }
+
   ws.on('close', () => {
     open = false;
     clearInterval(pingTimer);
@@ -388,7 +419,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
   }
 
   /**
-   * Parse-validates a completed buffer. Spid3r files (.matrix/.mt/magic) use
+   * Parse-validates a completed buffer. Spid3r files (.mt/.matrix/magic) use
    * the compiler via a scratch file in `os.tmpdir()`, JSON files use JSON.parse,
    * and other file types (CSS, HTML, JS, TS, MD, etc.) skip Spid3r syntax check.
    */
@@ -418,7 +449,7 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
 
     if (!spid3rBin) return Promise.resolve({ ok: true, skipped: true, semantic: null, errors: [], errorCount: 0 });
     // Unique temp path in os.tmpdir() so concurrent validations never pollute workspaceRoot.
-    const tmp = path.join(os.tmpdir(), `_ai_validate_${process.pid}_${++validateCounter}.matrix`);
+    const tmp = path.join(os.tmpdir(), `_ai_validate_${process.pid}_${++validateCounter}.mt`);
     fs.writeFileSync(tmp, candidateText, 'utf8');
     return new Promise((resolve) => {
       const child = spawn(spid3rBin, ['check', tmp, '--json'], {
@@ -429,17 +460,24 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
       child.stdout.on('data', (d) => (out += d.toString()));
       child.on('close', () => {
         fs.rmSync(tmp, { force: true });
-        const errors = out
-          .split('\n')
-          .filter((l) => l.trim().startsWith('{'))
-          .map((l) => {
-            try {
-              return JSON.parse(l);
-            } catch {
-              return null;
-            }
-          })
-          .filter((d) => d && d.severity === 'error');
+        // `spid3r check --json` has shipped two shapes: older builds wrote one
+        // diagnostic object per line (JSONL), current builds write a single
+        // `{ ok, diagnostics: [...] }` document. Reading only the JSONL shape
+        // made every broken candidate look valid on newer compilers, which
+        // silently disabled both repair verification and deterministic fixes.
+        const parsed = [];
+        for (const l of out.split('\n')) {
+          const trimmed = l.trim();
+          if (!trimmed.startsWith('{')) continue;
+          try {
+            const obj = JSON.parse(trimmed);
+            if (Array.isArray(obj?.diagnostics)) parsed.push(...obj.diagnostics);
+            else if (obj && typeof obj === 'object') parsed.push(obj);
+          } catch {
+            /* ignore partial / non-JSON line */
+          }
+        }
+        const errors = parsed.filter((d) => d && d.severity === 'error');
         const structural = errors.filter((d) => STRUCTURAL_PHASES.has(String(d.phase)));
         const semantic = errors.find((d) => !STRUCTURAL_PHASES.has(String(d.phase))) ?? null;
         resolve({
@@ -1243,12 +1281,96 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
           const code = String(msg.code ?? '');
           if (!code.trim()) throw new Error('nothing to repair');
           const candidate = String(msg.candidate ?? code);
-          // "Fix with AI" first tries the deterministic path, because for
-          // punctuation-class errors the compiler points one line past the
-          // mistake and a model round-trip spends seconds learning that.
-          // This runs BEFORE the inference engine is started: a repair that
-          // the compiler can make on its own must not boot a 3 GB model.
-          // Anything the compiler still rejects goes to the model as before.
+          const requestedModelId = String(msg.modelId ?? '').trim();
+          // The IDE sends `requireModel: true` (and the selected model id) for
+          // Magic Fix / Quick Fix. That is a hard requirement: ask the model
+          // the user selected FIRST, and only fall back to the mechanical
+          // compiler repair if that model cannot produce a usable fix. The
+          // legacy shape (no flag, no id) keeps the old deterministic-first
+          // behaviour so probes and non-UI callers are unchanged.
+          const requireModel = msg.requireModel === true || Boolean(requestedModelId);
+          const selectedModelId = requestedModelId || String(cfg.chatModelId ?? '').trim();
+
+          if (requireModel) {
+            let modelError = null;
+            let usedModelId = selectedModelId || null;
+            try {
+              const started = await ensureSelectedModelStarted(selectedModelId, { task: 'chat' });
+              usedModelId = started?.model?.id ?? usedModelId;
+              const fix = await repairCandidate({
+                requestId: id,
+                label: msg.path,
+                baseline: text,
+                candidate,
+                diagnostic: msg.diagnostic ?? null,
+                instruction: msg.instruction ? String(msg.instruction) : '',
+              });
+              if (!fix.proposal) throw new Error(fix.reason ?? 'the repair did not produce a usable change');
+              send({
+                type: 'done',
+                id,
+                text: fix.proposal.proposed,
+                candidate: fix.candidate,
+                valid: true,
+                proposal: fix.proposal,
+                repaired: true,
+                modelId: usedModelId,
+                modelUsed: true,
+              });
+              return;
+            } catch (err) {
+              if (err.name === 'AbortError') {
+                send({ type: 'cancelled', id });
+                return;
+              }
+              modelError = err.message;
+            }
+            // The selected model was contacted but could not produce a usable
+            // fix. Mechanical compiler repairs are still offered so the user
+            // is not left with nothing, and the reply records that the model
+            // was not the author (`modelUsed: false` + `modelError`).
+            const quick = await deterministicFix({ label: msg.path, baseline: text, candidate });
+            if (quick) {
+              send({
+                type: 'done',
+                id,
+                text: quick.proposal.proposed,
+                candidate: quick.candidate,
+                valid: true,
+                proposal: quick.proposal,
+                repaired: true,
+                modelId: usedModelId,
+                modelUsed: false,
+                modelError,
+              });
+              return;
+            }
+            const typeQuick = await returnTypeRepair({ label: msg.path, baseline: text, candidate });
+            if (typeQuick) {
+              send({
+                type: 'done',
+                id,
+                text: typeQuick.proposal.proposed,
+                candidate: typeQuick.candidate,
+                valid: true,
+                proposal: typeQuick.proposal,
+                repaired: true,
+                modelId: usedModelId,
+                modelUsed: false,
+                modelError,
+              });
+              return;
+            }
+            throw new Error(modelError ?? 'the repair did not produce a usable change');
+          }
+
+          // "Fix with AI" without an explicit model selection first tries the
+          // deterministic path, because for punctuation-class errors the
+          // compiler points one line past the mistake and a model round-trip
+          // spends seconds learning that. This runs BEFORE the inference
+          // engine is started: a repair that the compiler can make on its own
+          // must not boot a 3 GB model. Anything the compiler still rejects
+          // goes to the model as before.
           const quick = await deterministicFix({ label: msg.path, baseline: text, candidate });
           if (quick) {
             send({
@@ -1279,7 +1401,8 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             });
             return;
           }
-          await ensureTaskStarted('code');
+          if (selectedModelId) await ensureSelectedModelStarted(selectedModelId, { task: 'chat' });
+          else await ensureTaskStarted('code');
           const fix = await repairCandidate({
             requestId: id,
             label: msg.path,
@@ -1289,7 +1412,17 @@ export function handleAiSocket(ws, runtime, { workspaceRoot, spid3rBin, modelPoo
             instruction: msg.instruction ? String(msg.instruction) : '',
           });
           if (!fix.proposal) throw new Error(fix.reason ?? 'the repair did not produce a usable change');
-          send({ type: 'done', id, text: fix.proposal.proposed, valid: true, proposal: fix.proposal, repaired: true });
+          send({
+            type: 'done',
+            id,
+            text: fix.proposal.proposed,
+            candidate: fix.candidate,
+            valid: true,
+            proposal: fix.proposal,
+            repaired: true,
+            modelId: runtime.status().model?.id ?? selectedModelId ?? null,
+            modelUsed: true,
+          });
         } catch (err) {
           if (err.name === 'AbortError') send({ type: 'cancelled', id });
           else send({ type: 'error', id, message: err.message });

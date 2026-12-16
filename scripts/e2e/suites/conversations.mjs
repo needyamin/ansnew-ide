@@ -87,6 +87,12 @@ try {
 
   section('[5] delete, then undo');
   await page.locator('.aipane__convos .iconbtn').nth(1).click();
+  // Delete is two-step on purpose: the first click arms the red "Confirm delete"
+  // button (so a misclick cannot lose a thread), the second click removes it.
+  const confirmDelete = page.locator('.aipane__convos button', { hasText: 'Confirm delete' });
+  await confirmDelete.waitFor({ state: 'visible', timeout: 5000 });
+  check('delete asks for confirmation first', (await titles()).length === 2, JSON.stringify(await titles()));
+  await confirmDelete.click();
   await poll(page, () => document.querySelectorAll('[data-testid="chat-convo-select"] option').length === 1, 8000, 'one thread left');
   check('the conversation was deleted', (await titles()).length === 1, JSON.stringify(await titles()));
   const undo = page.locator('.aipane__convos .mini', { hasText: 'Undo delete' });

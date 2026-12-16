@@ -410,7 +410,13 @@ export function reducer(state: IdeState, action: Action): IdeState {
       const seen = new Set<string>();
       const merged: Diagnostic[] = [];
       for (const d of rawMerged) {
-        const cleanMsg = d.message.replace(/\s*\[[A-Za-z0-9_-]+\]\s*$/, '').trim().toLowerCase();
+        // A malformed diagnostic must never take the whole IDE down: this
+        // reducer runs during render, so one bad entry used to unmount the
+        // app to a blank screen.
+        const cleanMsg = String(d.message ?? '')
+          .replace(/\s*\[[A-Za-z0-9_-]+\]\s*$/, '')
+          .trim()
+          .toLowerCase();
         const sig = `${d.line}:${d.col}:${d.code || cleanMsg}`;
         if (seen.has(sig)) continue;
         seen.add(sig);

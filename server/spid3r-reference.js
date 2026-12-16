@@ -469,6 +469,15 @@ function docWeight(docPath) {
   return 0.6;
 }
 
+/**
+ * Spid3r's canonical source extension is .mt. Upstream docs/examples still
+ * carry the legacy .matrix suffix, so every reference excerpt served to the AI
+ * (and to search) is rewritten to .mt — the model must always emit .mt files.
+ */
+export function toMtExtension(text) {
+  return String(text ?? '').replace(/\.matrix\b/gi, '.mt');
+}
+
 /** Splits a markdown doc into heading-scoped sections. */
 function splitMarkdownSections(docPath, text, weight) {
   const lines = text.split(/\r?\n/);
@@ -522,7 +531,7 @@ async function ensureIndex() {
   for (const entry of manifest.docs || []) {
     let text = '';
     try {
-      text = await fs.readFile(path.join(root, entry.path), 'utf8');
+      text = toMtExtension(await fs.readFile(path.join(root, entry.path), 'utf8'));
     } catch {
       continue;
     }
@@ -537,12 +546,14 @@ async function ensureIndex() {
     } catch {
       continue;
     }
-    const clipped = text.length > MAX_EXAMPLE_CHARS ? `${text.slice(0, MAX_EXAMPLE_CHARS)}\n…` : text;
+    const normalized = toMtExtension(text);
+    const clipped = normalized.length > MAX_EXAMPLE_CHARS ? `${normalized.slice(0, MAX_EXAMPLE_CHARS)}\n…` : normalized;
+    const displayPath = toMtExtension(entry.path);
     const isReadme = /\.md$/i.test(entry.path);
     examples.push({
-      path: entry.path,
+      path: displayPath,
       text: clipped,
-      terms: { heading: collectTerms(path.posix.basename(entry.path)), body: collectTerms(clipped) },
+      terms: { heading: collectTerms(path.posix.basename(displayPath)), body: collectTerms(clipped) },
       weight: isReadme ? 0.8 : 1.0,
     });
   }
@@ -731,7 +742,7 @@ export async function referencePrimer({ instruction = '', code = '', path: openP
     if (exampleCount >= maxExamples) break;
     if (/readme\.md$/i.test(entry.path) && pickedSections.length > 0) continue;
     const body = includeAll ? entry.text.trim() : fitText(entry.text.trim(), 760);
-    const fence = /\.matrix$|\.mt$/i.test(entry.path) ? 'matrix' : '';
+    const fence = /\.matrix$|\.mt$/i.test(entry.path) ? 'mt' : '';
     const head = `\n\n=== ${entry.path} (official example)`;
     const block = `${head}\n\`\`\`${fence}\n${body}\n\`\`\``;
     if (out.length + block.length > budget) {

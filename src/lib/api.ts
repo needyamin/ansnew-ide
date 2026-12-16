@@ -286,6 +286,10 @@ export interface EcosystemStatusResponse {
   ok: boolean;
   active: EcosystemProjectMeta;
   projects: EcosystemProjectMeta[];
+  workspaceArea?: {
+    defaultRoot: string;
+    projectsRoot: string;
+  };
   servers: {
     web: { running: boolean; port?: number; url?: string };
     mobilePreview: { running: boolean; port?: number; url?: string };
@@ -727,13 +731,48 @@ export interface Diagnostic {
   source?: 'lsp' | 'check';
 }
 
+/**
+ * Parses `spid3r check --json` output.
+ *
+ * Two shapes exist: current Spid3r (1.7+) emits ONE envelope object
+ * `{ ok, diagnostics: [...] }`, while older builds emitted JSON Lines, one
+ * diagnostic per line. Treating the envelope as a diagnostic pushed an object
+ * with no `message` into the reducer, which threw on `.replace` and unmounted
+ * the whole IDE on save. Both shapes are accepted and normalised here.
+ */
 export function parseCheckJsonl(stdout: string): Diagnostic[] {
   const out: Diagnostic[] = [];
+  const pushDiagnostic = (raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return;
+    const d = raw as Record<string, unknown>;
+    if (typeof d.message !== 'string') return;
+    out.push({
+      severity:
+        d.severity === 'warning' || d.severity === 'info' || d.severity === 'hint'
+          ? d.severity
+          : 'error',
+      code: String(d.code ?? ''),
+      phase: String(d.phase ?? 'parser'),
+      lint: d.lint == null ? null : String(d.lint),
+      message: d.message,
+      file: String(d.file ?? ''),
+      line: Number(d.line) || 1,
+      col: Number(d.col) || 1,
+      len: Number(d.len) || 0,
+      help: d.help == null ? null : String(d.help),
+      ...(d.source === 'lsp' || d.source === 'check' ? { source: d.source } : {}),
+    });
+  };
   for (const line of stdout.split('\n')) {
     const trimmed = line.trim();
     if (!trimmed.startsWith('{')) continue;
     try {
-      out.push(JSON.parse(trimmed));
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && Array.isArray(parsed.diagnostics)) {
+        for (const d of parsed.diagnostics) pushDiagnostic(d);
+      } else {
+        pushDiagnostic(parsed);
+      }
     } catch {
       /* partial line from a killed process */
     }

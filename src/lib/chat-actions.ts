@@ -293,7 +293,7 @@ export function extractProposedActions(
       continue;
     }
 
-    const targetPath = seg.path || promptFile || replyFile || activePath || 'hello.matrix';
+    const targetPath = seg.path || promptFile || replyFile || activePath || 'hello.mt';
     if (!isSafeWorkspacePath(targetPath)) continue;
 
     if (seg.action === 'write' && !knownPaths.has(targetPath)) {
@@ -315,7 +315,7 @@ export function extractProposedActions(
     }
   }
 
-  // Fallback for plain ```matrix / ```bash blocks when model did not emit spid3r:* tags.
+  // Fallback for plain ```mt / ```matrix / ```bash blocks when model did not emit spid3r:* tags.
   if (!hasExplicitAction) {
     for (const seg of segments) {
       if (seg.kind !== 'code') continue;
@@ -354,9 +354,9 @@ export function extractProposedActions(
           actions.push({
             id: `act-${seq++}`,
             kind: 'write_file',
-            path: 'hello.matrix',
+            path: 'hello.mt',
             content: cleanCode,
-            summary: 'Create new file hello.matrix',
+            summary: 'Create new file hello.mt',
           });
         }
       }

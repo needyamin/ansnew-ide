@@ -122,7 +122,7 @@ export function Tabs({
     state.ecosystem.mode === 'combined';
 
   const isSpid3r = isSpid3rSource(state.activePath);
-  const spid3rDisabledTitle = 'Requires an active .matrix, .mt, or magic file';
+  const spid3rDisabledTitle = 'Requires an active .mt or magic file';
 
   const tabMenuTab = tabMenu ? state.tabs.find((t) => t.path === tabMenu.path) : null;
   const hasSavedTabs = state.tabs.some((t) => !t.pinned && !isDirty(t));

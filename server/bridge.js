@@ -386,7 +386,7 @@ app.post('/api/ecosystem/open-folder', async (req, res) => {
         /* ignore */
       }
     }
-    const out = await ecosystem.openExternalFolder(folderPath);
+    const out = await ecosystem.openWorkspaceFolder(folderPath);
     bindWorkspaceWatcher();
     res.json(out);
   } catch (err) {

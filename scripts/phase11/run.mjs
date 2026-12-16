@@ -15,6 +15,7 @@ import { runHardwareTests } from './hardware.test.mjs';
 import { runModelsTests } from './models.test.mjs';
 import { runLanguageTests } from './language.test.mjs';
 import { runCompileTests } from './compile.test.mjs';
+import { runDiagnosticsTests } from './diagnostics.test.mjs';
 
 const t0 = Date.now();
 console.log('Spid3r Studio — Phase 11: AI editing');
@@ -23,6 +24,7 @@ runPatchTests();
 runPromptTests();
 runRepairTests();
 runHardwareTests();
+runDiagnosticsTests();
 await runModelsTests();
 await runLanguageTests();
 await runCompileTests();

@@ -159,7 +159,7 @@ export function RunView({
               data-testid="runview-run-btn"
               onClick={onRun}
               disabled={!isSpid3r}
-              title={isSpid3r ? 'Run active Spid3r file (F5)' : 'Open a .matrix, .mt, or magic file to run'}
+              title={isSpid3r ? 'Run active Spid3r file (F5)' : 'Open a .mt or magic file to run'}
             >
               <Codicon name="play" size={14} />
               <span>Run File (F5)</span>
@@ -167,8 +167,8 @@ export function RunView({
           )}
           <div className="runview__hint">
             {isSpid3r
-              ? 'Run active .matrix / .mt file (output appears in Output panel)'
-              : 'Open a .matrix, .mt, or magic file to enable Spid3r actions'}
+              ? 'Run active .mt file (output appears in Output panel)'
+              : 'Open a .mt or magic file to enable Spid3r actions'}
           </div>
         </div>
 

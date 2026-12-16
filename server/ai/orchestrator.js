@@ -289,7 +289,7 @@ export class AutonomousOrchestrator {
         messages: [
           {
             role: 'system',
-            content: `${primer}\n\nExplain code accurately. Cite only real file paths like \`src/file.matrix:12\` present in context.`,
+            content: `${primer}\n\nExplain code accurately. Cite only real file paths like \`src/file.mt:12\` present in context.`,
           },
           { role: 'user', content: `QUESTION: ${goal}\n\nCONTEXT:\n${slice.promptText}` },
         ],

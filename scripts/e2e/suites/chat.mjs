@@ -43,7 +43,7 @@ try {
   await page.waitForSelector('.aipane__model-select', { timeout: 30000 });
   await poll(
     page,
-    () => Array.from(document.querySelectorAll('.aipane__model-select option')).some((o) => (o.textContent ?? '').includes('qwen')),
+    () => Array.from(document.querySelectorAll('.aipane__model-select option')).some((o) => /qwen/i.test(o.textContent ?? '')),
     30000,
     'the bundled model in the picker'
   );
@@ -79,6 +79,15 @@ try {
   await refreshModels(page);
   await selectChatModel(page, 'QA Chat');
   await waitPhaseReady(page, 60000);
+  // The switch must actually land: a refused selectModel (e.g. a background
+  // request holding the engine) leaves the previous model active, and every
+  // later assertion would then be measuring the wrong model.
+  await poll(
+    page,
+    () => /QA Chat/.test(document.querySelector('.aipane__phase')?.textContent ?? ''),
+    30000,
+    'the QA Chat model to be active'
+  );
 
   await resetFrames(page);
   await sendChat(page, 'Write a Spid3r function named qaTwice that doubles n.');

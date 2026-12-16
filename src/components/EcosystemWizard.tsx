@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { EcosystemMode, EcosystemProjectMeta } from '../lib/api';
 import { useFocusTrap } from '../lib/useFocusTrap';
 import { Codicon } from './icons';
+import { ProjectFolderList } from './ProjectFolderList';
 
 interface ModeDef {
   id: EcosystemMode;
@@ -69,7 +70,6 @@ interface Props {
   onSelect: (slug: string) => Promise<void>;
   onDelete?: (slug: string) => Promise<void>;
   onRename?: (slug: string, newName: string) => Promise<void>;
-  onOpenFolder?: (folderPath: string) => Promise<void>;
   onSkip: () => void;
 }
 
@@ -83,14 +83,10 @@ function nextAvailableName(baseName: string, projects: EcosystemProjectMeta[]): 
   return `${baseName}-${Date.now()}`;
 }
 
-export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect, onDelete, onRename, onOpenFolder, onSkip }: Props) {
+export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect, onDelete, onRename, onSkip }: Props) {
   const [selected, setSelected] = useState<EcosystemMode>('combined');
   const [name, setName] = useState(() => nextAvailableName('fullstack-app', projects));
   const [dirtyName, setDirtyName] = useState(false);
-  const [folderPath, setFolderPath] = useState('');
-  const [renamingSlug, setRenamingSlug] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
-  const [confirmDelSlug, setConfirmDelSlug] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(dialogRef);
 
@@ -218,144 +214,20 @@ export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect
             </div>
           </div>
 
-          {onOpenFolder && (
-            <div className="ecowizard__folder">
-              <input
-                className="vsinput"
-                data-testid="wizard-open-folder-input"
-                value={folderPath}
-                disabled={busy}
-                onChange={(e) => setFolderPath(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && folderPath.trim() && !busy) {
-                    e.preventDefault();
-                    void onOpenFolder(folderPath.trim());
-                  }
-                }}
-                placeholder="Open existing folder path (e.g. C:\Projects\my-app)"
-                aria-label="Open External Folder Path"
-              />
-              <button
-                type="button"
-                className="vsbutton vsbutton--secondary"
-                data-testid="wizard-open-folder-btn"
-                disabled={busy || !folderPath.trim()}
-                onClick={() => void onOpenFolder(folderPath.trim())}
-              >
-                <Codicon name="folder-opened" size={14} />
-                <span>Open Folder</span>
-              </button>
-            </div>
-          )}
-
           {projects.length > 0 && (
             <div className="ecowizard__recent">
-              <div className="ecowizard__recent-label">Existing Workspaces &amp; Projects:</div>
-              <div className="ecowizard__recent-list">
-                {projects.map((p) => {
-                  const isRenaming = renamingSlug === p.slug;
-                  const confirmingDel = confirmDelSlug === p.slug;
-                  return (
-                    <div key={p.slug} className="ecowizard__pill-wrap">
-                      {isRenaming ? (
-                        <div className="ecowizard__rename-row">
-                          <input
-                            className="vsinput"
-                            data-testid={`wizard-rename-input-${p.slug}`}
-                            value={renameDraft}
-                            disabled={busy}
-                            onChange={(e) => setRenameDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && renameDraft.trim() && !busy) {
-                                e.preventDefault();
-                                void onRename?.(p.slug, renameDraft.trim()).then(() => setRenamingSlug(null));
-                              } else if (e.key === 'Escape') {
-                                setRenamingSlug(null);
-                              }
-                            }}
-                            aria-label={`Rename ${p.name}`}
-                          />
-                          <button
-                            type="button"
-                            className="mini mini--primary"
-                            data-testid={`wizard-rename-save-${p.slug}`}
-                            disabled={busy || !renameDraft.trim()}
-                            onClick={() => void onRename?.(p.slug, renameDraft.trim()).then(() => setRenamingSlug(null))}
-                          >
-                            Save
-                          </button>
-                          <button type="button" className="mini" onClick={() => setRenamingSlug(null)}>
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={busy}
-                            className={`ecowizard__pill${p.slug === activeSlug ? ' ecowizard__pill--active' : ''}`}
-                            onClick={() => void onSelect(p.slug)}
-                            title={p.path}
-                          >
-                            <Codicon
-                              name={
-                                p.mode === 'mobile'
-                                  ? 'device-mobile'
-                                  : p.mode === 'native'
-                                    ? 'vm'
-                                    : p.mode === 'web'
-                                      ? 'globe'
-                                      : p.mode === 'combined'
-                                        ? 'layers'
-                                        : 'folder'
-                              }
-                              size={13}
-                            />
-                            <span>{p.name}</span>
-                            <span className="ecowizard__pill-mode">{p.mode}</span>
-                          </button>
-                          {!p.isDefault && p.slug !== 'default' && onRename && (
-                            <button
-                              type="button"
-                              className="iconbtn ecowizard__pill-act"
-                              data-testid={`wizard-rename-btn-${p.slug}`}
-                              disabled={busy}
-                              title={`Rename ${p.name}`}
-                              onClick={() => {
-                                setConfirmDelSlug(null);
-                                setRenamingSlug(p.slug);
-                                setRenameDraft(p.name);
-                              }}
-                            >
-                              <Codicon name="edit" size={12} />
-                            </button>
-                          )}
-                          {!p.isDefault && p.slug !== 'default' && onDelete && (
-                            <button
-                              type="button"
-                              className={`iconbtn ecowizard__pill-act${confirmingDel ? ' is-danger' : ''}`}
-                              data-testid={`wizard-delete-btn-${p.slug}`}
-                              disabled={busy}
-                              title={confirmingDel ? `Click again to permanently delete ${p.name}` : `Delete ${p.name}`}
-                              onClick={() => {
-                                if (!confirmingDel) {
-                                  setConfirmDelSlug(p.slug);
-                                  setTimeout(() => setConfirmDelSlug((cur) => (cur === p.slug ? null : cur)), 5000);
-                                  return;
-                                }
-                                setConfirmDelSlug(null);
-                                void onDelete(p.slug);
-                              }}
-                            >
-                              {confirmingDel ? 'Confirm?' : <Codicon name="trash" size={12} />}
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
+              <div className="ecowizard__recent-label">
+                Existing Spid3r Workspaces &amp; Projects (inside the ANSNEW IDE workspace):
               </div>
+              <ProjectFolderList
+                projects={projects}
+                activeSlug={activeSlug}
+                busy={busy}
+                onOpen={onSelect}
+                onDelete={onDelete}
+                onRename={onRename}
+                testIdPrefix="wizard-folder"
+              />
             </div>
           )}
         </div>

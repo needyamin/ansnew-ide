@@ -922,12 +922,12 @@
           <button type="button" class="copy-btn" data-copy>Copy</button>
           <pre class="code">{
   "runId": "run_20261213_091522",
-  "goal": "Add async retry backoff helper in net.matrix and update all callers",
+  "goal": "Add async retry backoff helper in net.mt and update all callers",
   "phase": "SYNTHESIZE_PATCH",
   "checkpointId": "ckpt_02",
   "steps": [
-    { "id": "S1", "file": "src/net.matrix", "target": "fn fetch_with_retry", "status": "verified", "summary": "+28/-4 lines, spid3r check OK" },
-    { "id": "S2", "file": "src/client.matrix", "target": "fn sync_state", "status": "in_progress", "attempt": 2 }
+    { "id": "S1", "file": "src/net.mt", "target": "fn fetch_with_retry", "status": "verified", "summary": "+28/-4 lines, spid3r check OK" },
+    { "id": "S2", "file": "src/client.mt", "target": "fn sync_state", "status": "in_progress", "attempt": 2 }
   ],
   "negativeMemory": [
     { "stepId": "S2", "attempt": 1, "hash": "9f2a1c...", "whyFailed": "E1302 return type mismatch: expected Result<string>, got string" }
@@ -1237,11 +1237,11 @@
         <div class="code-wrap">
           <button type="button" class="copy-btn" data-copy>Copy</button>
           <pre class="code">// Client -&gt; Bridge (/ai WS, included in ACKED_TYPES)
-{ "type": "mission_start", "id": "m-1", "task": "multifile", "profile": "max", "goal": "...", "path": "src/main.matrix" }
+{ "type": "mission_start", "id": "m-1", "task": "multifile", "profile": "max", "goal": "...", "path": "src/main.mt" }
 
 // Bridge -&gt; Client live telemetry (resets AiClient silence timer automatically)
 { "type": "mission_event", "id": "m-1", "state": "SELF_HEAL_REPAIR", "tier": 3,
-  "actor": "ternary-bonsai-2-9b-q2_0", "step": { "id": "S2", "total": 4, "file": "src/client.matrix" },
+  "actor": "ternary-bonsai-2-9b-q2_0", "step": { "id": "S2", "total": 4, "file": "src/client.mt" },
   "gate": { "check": "fail", "errors": 1, "repairedBy": "bonsai-fault-tree" } }</pre>
         </div>
       </section>

@@ -51,14 +51,14 @@ export const LANGUAGE_CONTRACT = [
   'Spid3r language facts — verified against the compiler:',
 
   'SHAPE',
-  '- Files: .matrix / .mt. Runnable entry: `fn main() { … return 0; }` (bare top-level statements are invalid).',
+  '- Files: .mt only (always name Spid3r source files with the .mt extension — never .matrix). Runnable entry: `fn main() { … return 0; }` (bare top-level statements are invalid).',
   '- Braces `{}` wrap blocks; statements end with `;`. Variables use mutable `let` or immutable `const` (there is no `let mut`).',
   '- Typed `let`: put `: Type` BEFORE `=`: `let x: int = 1;` (`let x = 1: int;` is E1027). Annotations on params/`let` are optional; destructuring `let (a, b) = (1, 2);` takes no annotation.',
   '- Explicit `return expr;` is required — no implicit trailing-expression return (E1027).',
   '- Types: `int`, `float`, `bool`, `string`, `any`, `null`, `list<T>`, `vec<T>`, `map<K, V>`, `T?`, `A | B`, `set`, `bytes`, `tuple`. Avoid `i32`, `i64`, `u32`, `f64`, `str`, `void` (E1304).',
 
   'MODULES',
-  '- `import { add, Box } from "lib";` or `import "lib" as lib;` (`"lib"`, `"lib.matrix"`, `"./lib.matrix"` all resolve).',
+  '- `import { add, Box } from "lib";` or `import "lib" as lib;` (`"lib"`, `"lib.mt"`, `"./lib.mt"` all resolve).',
   '- Exported symbols need `public`; a non-public `fn helper` is private (E1300).',
   '- Builtins (`println`, `len`, `gui_*`, STDLIB) are global — do NOT import them.',
 
@@ -86,13 +86,13 @@ export const LANGUAGE_CONTRACT = [
   '- `spawn f;` + `await t;` (`await` only inside `async fn`, not plain `main`). `channel()` / `channel(n)`, `.send(v)`, `.recv()`, `.close()`.',
 
   'GUI — native window built in (do NOT suggest Python/Tkinter/Electron/bare HTML):',
-  '- `gui_set_html("<h1>hi</h1>");` (`#spid3r-root`), `gui_title("…");`, `gui_size(900, 600);`, `gui_on("ev", fn);`, `gui_emit("ev", val);`, `gui_eval("js");`, `gui_close()`, `gui_message_dialog`, `gui_open_url`. Run with `spid3r gui app.matrix`.',
+  '- `gui_set_html("<h1>hi</h1>");` (`#spid3r-root`), `gui_title("…");`, `gui_size(900, 600);`, `gui_on("ev", fn);`, `gui_emit("ev", val);`, `gui_eval("js");`, `gui_close()`, `gui_message_dialog`, `gui_open_url`. Run with `spid3r gui app.mt`.',
 
   'CANONICAL EXAMPLE',
-  '```matrix',
-  '// lib.matrix',
+  '```mt',
+  '// lib.mt',
   'public fn greet(name) -> string { return "hi " + name; }',
-  '// main.matrix',
+  '// main.mt',
   'import { greet } from "lib";',
   'class Counter {',
   '    private let n;',

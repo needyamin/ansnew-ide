@@ -36,8 +36,8 @@ const PLATFORM: PlatformItem[] = [
     name: 'Spid3r',
     kind: 'Programming Language',
     description:
-      'General-purpose language (.matrix / .mt) with one frontend, four backends and zero runtime dependencies.',
-    tags: ['.matrix', '4 Backends', 'Zero Deps'],
+      'General-purpose language (.mt) with one frontend, four backends and zero runtime dependencies.',
+    tags: ['.mt', '4 Backends', 'Zero Deps'],
     url: 'https://github.com/needyamin/spid3r',
     icon: 'code',
     tone: 'blue',
@@ -56,7 +56,7 @@ const PLATFORM: PlatformItem[] = [
     name: 'Spid3r Studio',
     kind: 'UI Framework',
     description:
-      'Declarative UI framework and scope-aware bundler: one .matrix codebase for Windows, macOS, Linux, Android, iOS and Web/PWA.',
+      'Declarative UI framework and scope-aware bundler: one .mt codebase for Windows, macOS, Linux, Android, iOS and Web/PWA.',
     tags: ['6 Platforms', 'WASM', 'Declarative UI'],
     url: 'https://github.com/needyamin/spid3r-studio',
     icon: 'layers',

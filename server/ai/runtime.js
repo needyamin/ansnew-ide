@@ -429,6 +429,32 @@ export class AiRuntime {
   }
 
   /**
+   * Starts the exact model the user picked, regardless of task routing.
+   *
+   * `ensureStarted(task)` deliberately maps `code` onto the local weights and
+   * skips a custom endpoint that did not opt into `supportsCode`. That is right
+   * for background generation, but wrong for an explicit "use my selected
+   * model" request such as Magic Fix / Quick Fix. `modelId` here is that
+   * explicit choice: custom endpoints are served remotely (they speak the chat
+   * shape repair uses), manifest entries are started by exact id.
+   */
+  async ensureSelectedModel(modelId, { task = 'chat' } = {}) {
+    const id = String(modelId ?? '').trim();
+    if (!id) return this.ensureStarted(task);
+    if (isCustomModelId(id)) return this.#ensureRemote(id);
+    const manifest = await loadManifest();
+    const entry = (manifest.models ?? []).find((m) => m.id === id);
+    if (!entry) {
+      throw new Error(`the selected model is not available anymore (${id}) — pick another model`);
+    }
+    const tasks = entry.tasks ?? [entry.task];
+    if (task && !tasks.includes(task) && !tasks.includes('code')) {
+      throw new Error(`${id} cannot serve ${task} requests — pick another model`);
+    }
+    return this.ensureModelStarted(id);
+  }
+
+  /**
    * Switches chat onto a user-supplied endpoint.
    *
    * Shares the single-resident rule with the local engines — the loopback

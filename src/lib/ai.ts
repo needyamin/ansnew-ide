@@ -209,6 +209,15 @@ export interface CompletionResult {
   diagnostic?: Record<string, unknown> | null;
   /** True when the bridge repaired a rejected proposal automatically. */
   repaired?: boolean;
+  /**
+   * The model id that actually answered a repair / Magic Fix request. Set on
+   * `repair` replies so the UI can name the selected model in its toast.
+   */
+  modelId?: string | null;
+  /** True when the selected model authored the repair, false on a local fallback. */
+  modelUsed?: boolean;
+  /** Why the selected model could not repair, when a deterministic fallback answered. */
+  modelError?: string | null;
   /** Present on an `agent` reply — one proposal per changed file. */
   proposals?: AgentProposal[];
   /** How many files the agent touched. */
@@ -464,6 +473,9 @@ export class AiClient {
       proposal: msg.proposal ?? null,
       diagnostic: msg.diagnostic ?? null,
       repaired: Boolean(msg.repaired),
+      modelId: msg.modelId ?? null,
+      modelUsed: typeof msg.modelUsed === 'boolean' ? msg.modelUsed : undefined,
+      modelError: msg.modelError ?? null,
       proposals: msg.proposals ?? undefined,
       files: typeof msg.files === 'number' ? msg.files : undefined,
       note: msg.note ?? null,
@@ -1386,6 +1398,14 @@ export class AiClient {
       candidate?: string;
       diagnostic?: Record<string, unknown> | null;
       instruction?: string;
+      /**
+       * The chat model selected in the AI pane. When set (or when
+       * `requireModel` is true), the bridge routes the repair to that exact
+       * model first and only falls back to mechanical compiler fixes if it
+       * cannot answer.
+       */
+      modelId?: string;
+      requireModel?: boolean;
     },
     handlers: CompleteHandlers
   ): { cancel: () => void } {

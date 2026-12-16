@@ -508,7 +508,7 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed, onTabsDeleted, onR
           className="tree__inline-input"
           data-testid="explorer-inline-input"
           value={inlineEdit.value}
-          placeholder={inlineEdit.kind === 'new-folder' ? 'folder-name' : 'file.matrix'}
+          placeholder={inlineEdit.kind === 'new-folder' ? 'folder-name' : 'file.mt'}
           onChange={(e) => setInlineEdit((prev) => (prev ? { ...prev, value: e.target.value } : null))}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {

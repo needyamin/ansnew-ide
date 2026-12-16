@@ -19,7 +19,7 @@
  * 512–1024 token completion budget).
  */
 const SYSTEM_PREAMBLE =
-  '// Spid3r (.matrix/.mt): complete code at fill marker, code only (no prose/markdown).\n' +
+  '// Spid3r (.mt): complete code at fill marker, code only (no prose/markdown).\n' +
   '// Types: int float bool string any null list<T> vec<T> map<K,V> T? (never i32/str/void).\n' +
   '// Syntax: "..." or r#"..."# strings, ==/!=, +=1 (no ++/--), let (no let mut), explicit return, private default (no protected), positional method args.\n';
 

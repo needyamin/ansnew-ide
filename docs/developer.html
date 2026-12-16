@@ -533,7 +533,7 @@
         <span class="hero__eyebrow">Developer Guide · ANSNEW TECH.</span>
         <h1>ANSNEW IDE &amp; Spid3r Language</h1>
         <p class="lead">
-          ANSNEW IDE is a fast, local-first workbench engineered specifically for the <strong>Spid3r programming language</strong> (<code>.matrix</code> / <code>.mt</code>) and its unified ecosystem—letting you build CLI tools, MVC/microservice APIs with <strong>Spid3rWeb</strong>, and cross-platform Desktop/Mobile/PWA apps with <strong>AppStudio</strong> from one cohesive IDE.
+          ANSNEW IDE is a fast, local-first workbench engineered specifically for the <strong>Spid3r programming language</strong> (<code>.mt</code>) and its unified ecosystem—letting you build CLI tools, MVC/microservice APIs with <strong>Spid3rWeb</strong>, and cross-platform Desktop/Mobile/PWA apps with <strong>AppStudio</strong> from one cohesive IDE.
         </p>
         <div class="pillar-grid">
           <div class="pillar">
@@ -629,20 +629,20 @@
       <section class="doc-section" id="language-tour">
         <h2><span class="hash">#</span>Spid3r Language: Syntax, Types &amp; Modules</h2>
         <p>
-          Spid3r source files use <code>.matrix</code> or <code>.mt</code> extensions. Runnable programs define a <code>fn main()</code> entry point, wrap blocks in curly braces <code>{}</code>, terminate statements with semicolons <code>;</code>, and return explicitly via <code>return expr;</code>.
+          Spid3r source files use the <code>.mt</code> extension. Runnable programs define a <code>fn main()</code> entry point, wrap blocks in curly braces <code>{}</code>, terminate statements with semicolons <code>;</code>, and return explicitly via <code>return expr;</code>.
         </p>
 
         <div class="codebox">
           <div class="codebox__head">
-            <span>lib.matrix + main.matrix — Verified Spid3r v1.7.1</span>
+            <span>lib.mt + main.mt — Verified Spid3r v1.7.1</span>
             <button type="button" class="copy-btn">Copy</button>
           </div>
-          <pre>// lib.matrix — Exported symbols require `public`
+          <pre>// lib.mt — Exported symbols require `public`
 public fn greet(name: string) -> string {
     return "Hello, {name}!";
 }
 
-// main.matrix
+// main.mt
 import { greet } from "lib";
 
 interface Rankable {
@@ -706,7 +706,7 @@ fn main() {
             </tr>
             <tr>
               <td><strong>Native AOT Executable</strong></td>
-              <td><code>spid3r build app.matrix --release</code></td>
+              <td><code>spid3r build app.mt --release</code></td>
               <td>Machine-code binaries compiled via <code>yamc</code> (YamLLVM) with optional embedded payloads (<code>--embed</code>, <code>--bytecode</code>, <code>--bundle-runtime</code>).</td>
             </tr>
           </tbody>
@@ -720,7 +720,7 @@ fn main() {
         </p>
         <div class="codebox">
           <div class="codebox__head">
-            <span>desktop_gui.matrix — Run with `spid3r gui desktop_gui.matrix`</span>
+            <span>desktop_gui.mt — Run with `spid3r gui desktop_gui.mt`</span>
             <button type="button" class="copy-btn">Copy</button>
           </div>
           <pre>fn main() {
@@ -776,7 +776,7 @@ app.listen(8000);</pre>
       <section class="doc-section" id="editor-lsp">
         <h2><span class="hash">#</span>Editor, LSP, Split Panes &amp; VM Debugger</h2>
         <ul>
-          <li><strong>Monaco Workbench:</strong> Syntax highlighting for <code>.matrix</code> / <code>.mt</code>, real-time <code>spid3r lsp</code> diagnostics, hover info, go-to-definition (<code>F12</code>), quick outline (<code>Ctrl+Shift+O</code>), and canonical formatting via <code>spid3r fmt</code> (<code>Shift+Alt+F</code>).</li>
+          <li><strong>Monaco Workbench:</strong> Syntax highlighting for <code>.mt</code>, real-time <code>spid3r lsp</code> diagnostics, hover info, go-to-definition (<code>F12</code>), quick outline (<code>Ctrl+Shift+O</code>), and canonical formatting via <code>spid3r fmt</code> (<code>Shift+Alt+F</code>).</li>
           <li><strong>Tab &amp; Split Management:</strong> Right-click any tab for <em>Close Others</em>, <em>Close to the Left</em>, <em>Close to the Right</em>, <em>Close Saved</em>, <em>Close All</em>, or reopen closed tabs; compare files in side-by-side Monaco Diff modals.</li>
           <li><strong>Lazy PTY Terminals &amp; Debugger:</strong> Integrated <code>xterm.js</code> + <code>node-pty</code> terminals spawn lazily only when opened; click gutter margins to set line breakpoints and step through Spid3r VM execution via DAP (<code>F5</code>).</li>
         </ul>
@@ -840,14 +840,14 @@ app.listen(8000);</pre>
             <span>spid3r (alias: sp) — Essential Developer Commands</span>
             <button type="button" class="copy-btn">Copy</button>
           </div>
-          <pre>spid3r check app.matrix --json            # Lex, parse & semantic check
+          <pre>spid3r check app.mt --json            # Lex, parse & semantic check
 spid3r run --engine vm --jit=auto main.mt # Run on Bytecode VM with Tier-1 JIT
 spid3r build main.mt --release            # Compile standalone native executable
 spid3r bundle app.mt --target wasm        # Bundle for WebAssembly / desktop / android
-spid3r gui app.matrix                     # Launch native built-in GUI window
+spid3r gui app.mt                     # Launch native built-in GUI window
 spid3r test --filter api                  # Differential tests across engines
 spid3r fmt --check .                      # Canonical source formatting check
-spid3r debug main.matrix --break 12       # Line-level VM debugger
+spid3r debug main.mt --break 12       # Line-level VM debugger
 spid3r magic migrate &amp;&amp; spid3r magic serve # Spid3rWeb database &amp; dev server</pre>
         </div>
       </section>

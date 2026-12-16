@@ -140,18 +140,19 @@ function check(name, src, extraFiles = {}) {
     }
   };
   const out = run();
-  const diags = out
-    .split('\n')
-    .filter((l) => l.trim().startsWith('{'))
-    .map((l) => {
-      try {
-        return JSON.parse(l);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-  const errors = diags.filter((d) => d.severity === 'error');
+  const diags = [];
+  for (const line of out.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('{')) continue;
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed?.diagnostics)) diags.push(...parsed.diagnostics);
+      else if (parsed) diags.push(parsed);
+    } catch {
+      /* ignore malformed lines */
+    }
+  }
+  const errors = diags.filter((d) => d && d.severity === 'error');
   return {
     ok: errors.length === 0,
     detail: errors.length ? `${errors[0].code ?? '?'}: ${errors[0].message ?? ''}` : '',

@@ -492,6 +492,8 @@ export async function installFrameRecorder(page) {
   await page.addInitScript(() => {
     const Native = window.WebSocket;
     window.__aiFrames = [];
+    /** Outgoing /ai frames, so a suite can assert which request actually left the page. */
+    window.__aiSent = [];
     window.__aiTokens = 0;
     const tap = (data) => {
       try {
@@ -506,6 +508,16 @@ export async function installFrameRecorder(page) {
     function Wrapped(url, protocols) {
       const ws = protocols === undefined ? new Native(url) : new Native(url, protocols);
       if (!String(url).includes('/ai')) return ws;
+      const nativeSend = ws.send.bind(ws);
+      ws.send = (data) => {
+        try {
+          const msg = JSON.parse(String(data));
+          if (msg && msg.type) window.__aiSent.push({ type: msg.type, id: msg.id, modelId: msg.modelId, task: msg.task, chars: typeof msg.message === 'string' ? msg.message.length : undefined });
+        } catch {
+          /* not JSON */
+        }
+        return nativeSend(data);
+      };
       const add = ws.addEventListener.bind(ws);
       ws.addEventListener = (type, fn, options) => {
         if (type === 'message' && typeof fn === 'function') {

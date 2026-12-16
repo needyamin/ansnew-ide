@@ -5,6 +5,7 @@ import {
   statusToAction,
   type AgentProposal,
   type AiModelInfo,
+  type CompletionResult,
   type MissionEvent,
   type Proposal,
 } from '../lib/ai';
@@ -303,8 +304,19 @@ interface PermissionItem {
   diagnostic?: Record<string, unknown> | null;
   /** True once the bridge has tried to repair this card, so it only tries once. */
   repaired?: boolean;
+  /** Visible progress note while "Fix with AI" is waiting on the selected model. */
+  repairing?: boolean;
+  repairNote?: string;
+  repairError?: string;
   status: 'pending' | 'running' | 'allowed' | 'denied' | 'failed';
   result?: { ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string };
+}
+
+/** Visible outcome of a Quick Fix / Magic Fix action on one chat code block. */
+type BlockFixStatusKind = 'working' | 'success' | 'info' | 'warning' | 'error';
+interface BlockFixStatus {
+  kind: BlockFixStatusKind;
+  message: string;
 }
 
 interface ChatMessage {
@@ -555,6 +567,8 @@ export function AIPane({
   const [fixingBlocks, setFixingBlocks] = useState<Record<string, boolean>>({});
   /** `${msgId}:${codeIdx}` -> previous code snapshot so inline Magic Fix can Undo in place. */
   const [blockUndoMap, setBlockUndoMap] = useState<Record<string, { prevCode: string; summary: string }>>({});
+  /** `${msgId}:${codeIdx}` -> visible result of the last Quick Fix / Magic Fix on that block. */
+  const [blockFixStatus, setBlockFixStatus] = useState<Record<string, BlockFixStatus>>({});
   /** Tracks active drag-and-drop source for code block repositioning across/within messages. */
   const dragBlockRef = useRef<{ msgIdx: number; codeIdx: number } | null>(null);
   const [draggingBlockKey, setDraggingBlockKey] = useState<string | null>(null);
@@ -581,6 +595,27 @@ export function AIPane({
   const stickToBottomRef = useRef(true);
   const idRef = useRef(0);
   const cancelRef = useRef<(() => void) | null>(null);
+  /**
+   * Cancels for background auto-repairs (one per invalid permission card).
+   *
+   * These run unprompted after a reply and cost a full local generation, so a
+   * new user message or a model switch must not queue behind them — and the
+   * bridge's single-resident-server guard counts them as in-flight requests,
+   * which refused a model switch with "a request is still running" even
+   * though the user had nothing to press Stop on. Any user-initiated action
+   * cancels them; the card says so instead of showing a stale spinner.
+   */
+  const autoRepairsRef = useRef<Set<{ cancel: () => void }>>(new Set());
+  const cancelAutoRepairs = () => {
+    for (const handle of autoRepairsRef.current) {
+      try {
+        handle.cancel();
+      } catch {
+        /* already settled */
+      }
+    }
+    autoRepairsRef.current.clear();
+  };
   const consumedRef = useRef<number | null>(null);
 
   // Live official-reference status for the header chip. Polls quickly while a
@@ -873,6 +908,7 @@ export function AIPane({
       if (!wsRoot) return;
       switchedWorkspaceRef.current = true;
       flushConversation();
+      cancelAutoRepairs();
       cancelRef.current?.();
       cancelRef.current = null;
       setBusy(false);
@@ -924,6 +960,7 @@ export function AIPane({
       if (!store.switchTo(id)) return;
       const conv = store.get(id);
       if (!conv) return;
+      cancelAutoRepairs();
       cancelRef.current?.();
       cancelRef.current = null;
       setBusy(false);
@@ -985,6 +1022,7 @@ export function AIPane({
   // re-enabling AI never leaves the textarea permanently locked.
   useEffect(() => {
     if (!state.ai.enabled) {
+      cancelAutoRepairs();
       cancelRef.current?.();
       cancelRef.current = null;
       setBusy(false);
@@ -999,6 +1037,7 @@ export function AIPane({
 
   useEffect(() => {
     return () => {
+      cancelAutoRepairs();
       cancelRef.current?.();
       cancelRef.current = null;
     };
@@ -1167,26 +1206,71 @@ export function AIPane({
     diagnostic: Record<string, unknown> | null
   ) => {
     if (!ai || !state.ai.enabled) return;
-    updatePermission(msgIdx, permId, (cur) => (cur.repaired ? cur : { ...cur, repaired: true }));
+    const selectedModelId = selectedModelIdForRepair();
+    const modelLabel = modelLabelForRepair(selectedModelId);
+    updatePermission(msgIdx, permId, (cur) =>
+      cur.repaired
+        ? cur
+        : { ...cur, repaired: true, repairing: true, repairNote: `Auto-repairing with ${modelLabel}…`, repairError: undefined }
+    );
     const candidate = baseline.slice(0, proposal.regionStart) + proposal.proposed + baseline.slice(proposal.regionEnd);
-    ai.repair(
-      { text: baseline, path: targetPath, code: proposal.proposed, candidate, diagnostic },
+    const handle = ai.repair(
+      {
+        text: baseline,
+        path: targetPath,
+        code: proposal.proposed,
+        candidate,
+        diagnostic,
+        modelId: selectedModelId,
+        requireModel: true,
+      },
       {
         onDone: (res) => {
-          if (!res.proposal) return;
+          autoRepairsRef.current.delete(handle);
+          if (!res.proposal) {
+            updatePermission(msgIdx, permId, (cur) => ({
+              ...cur,
+              repairing: false,
+              repairNote: undefined,
+              repairError: res.modelUsed === false && res.modelError
+                ? `Auto-repair skipped — ${sanitizeToastError(res.modelError)}`
+                : 'Auto-repair returned no changes.',
+            }));
+            return;
+          }
           updatePermission(msgIdx, permId, (cur) => ({
             ...cur,
             proposal: res.proposal ?? null,
             diagnostic: null,
             proposeError: undefined,
+            repairing: false,
+            repairNote: undefined,
+            repairError: undefined,
           }));
           onToast('The AI repaired its own change so it compiles.', 'info');
         },
-        onError: () => {
+        onError: (errMsg) => {
+          autoRepairsRef.current.delete(handle);
           /* the original card keeps its diagnostic — nothing is hidden */
+          updatePermission(msgIdx, permId, (cur) => ({
+            ...cur,
+            repairing: false,
+            repairNote: undefined,
+            repairError: `Auto-repair failed — ${sanitizeToastError(errMsg)}`,
+          }));
+        },
+        onCancelled: () => {
+          autoRepairsRef.current.delete(handle);
+          updatePermission(msgIdx, permId, (cur) => ({
+            ...cur,
+            repairing: false,
+            repairNote: undefined,
+            repairError: 'Auto-repair cancelled.',
+          }));
         },
       }
     );
+    autoRepairsRef.current.add(handle);
   };
 
   /**
@@ -1314,7 +1398,7 @@ export function AIPane({
     return hits
       .slice()
       .sort((a, b) => rank(a) - rank(b) || a.length - b.length || a.localeCompare(b))
-      .slice(0, 10);
+      .slice(0, 30);
   }, [atQuery, state.tree]);
 
   /** Splices the `@query` at the active caret (instead of always end of box). */
@@ -1479,6 +1563,7 @@ export function AIPane({
       .join('\n\n');
     const attachmentBlock = [rawAttachmentBlock, snippetBlock].filter(Boolean).join('\n\n');
     const message = attachmentBlock ? `${text}\n\n${attachmentBlock}` : text;
+    cancelAutoRepairs();
     cancelRef.current = ai.chat(
       {
         message,
@@ -2211,15 +2296,76 @@ export function AIPane({
   };
 
   /**
+   * Short, human-readable reason for a failed/fallback repair, suitable for the
+   * inline status bar: drops local filesystem paths and verbose tails.
+   */
+  const compactRepairReason = (raw: string): string => {
+    const plain = sanitizeToastError(raw)
+      .replace(/\s*\((?:expected|looked|searched|checked)\b.*$/i, '')
+      .replace(/[A-Za-z]:\\[^\s)]+/g, '…')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!plain) return 'model unavailable';
+    return plain.length > 96 ? `${plain.slice(0, 93).trim()}…` : plain;
+  };
+
+  /**
+   * The chat model currently selected in the model switcher. Magic Fix and
+   * Quick Fix send this id with every repair so the bridge answers from that
+   * exact model instead of falling back to another engine.
+   */
+  const selectedModelIdForRepair = (): string | undefined => {
+    const chatCandidates = models.filter((m) => (m.tasks ?? [m.task]).includes('chat'));
+    const pref = state.ai.preferredChatModelId;
+    if (pref && chatCandidates.some((m) => m.id === pref)) return pref;
+    const fallback =
+      chatCandidates.find((m) => m.recommended && m.usable !== false && m.present)?.id ??
+      chatCandidates.find((m) => m.usable !== false && m.present)?.id ??
+      state.ai.modelId ??
+      null;
+    return fallback ?? pref ?? state.ai.modelId ?? undefined;
+  };
+
+  const modelLabelForRepair = (modelId?: string): string =>
+    modelId ? shortModelName(modelId) : 'selected AI model';
+
+  const setFixStatus = (key: string, status: BlockFixStatus | null) => {
+    setBlockFixStatus((prev) => {
+      const next = { ...prev };
+      if (status) next[key] = status;
+      else delete next[key];
+      return next;
+    });
+  };
+
+  /**
+   * Rebuilds the full repaired text from a repair proposal. `proposal.proposed`
+   * is only the changed span (relative to the baseline we sent), never the
+   * whole file — treating it as the whole block truncated the code.
+   */
+  const repairedTextFromProposal = (baseline: string, res: CompletionResult): string => {
+    const prop = res.proposal;
+    if (prop && prop.regionStart >= 0 && prop.regionEnd >= prop.regionStart) {
+      return baseline.slice(0, prop.regionStart) + prop.proposed + baseline.slice(prop.regionEnd);
+    }
+    const raw = prop?.proposed || res.text;
+    return raw ? stripCodeFence(raw).trim() : '';
+  };
+
+  /**
    * Inline Magic Fix / Quick Fix for any code block inside an assistant message:
    * updates the existing code block in place instead of opening a new turn.
+   *
+   * Always asks the selected AI model first (when AI is enabled). Local
+   * transforms are only the fallback when the model cannot answer, so a click
+   * on Magic Fix / Quick Fix always communicates with the selected model id.
    */
   const magicFixCodeBlock = (
     msgIdx: number,
     codeIdx: number,
     seg: { lang: string; code: string; path?: string },
     singleIssue?: MagicFixIssue,
-    forceAi = false
+    _forceAi = false
   ) => {
     const msg = messages[msgIdx];
     if (!msg) return;
@@ -2229,7 +2375,9 @@ export function AIPane({
     const applyCodeToBlock = (finalCode: string, summary: string) => {
       const stripped = stripCodeFence(finalCode);
       if (stripped === seg.code) {
-        onToast('No automatic fix changes needed for this block.', 'info');
+        const message = 'No changes applied — the suggested fix matches the existing code.';
+        setFixStatus(key, { kind: 'info', message });
+        onToast(message, 'info');
         return;
       }
       setMessages((prev) =>
@@ -2246,45 +2394,50 @@ export function AIPane({
         ...prev,
         [key]: { prevCode: seg.code, summary },
       }));
+      setFixStatus(key, { kind: 'success', message: `Applied — ${summary}` });
       onToast(`Quick Fix applied inline (${summary})`, 'success');
     };
 
-    if (singleIssue && !forceAi) {
-      const single = applySingleIssueFix(seg.code, seg.lang, singleIssue);
-      if (single.changed) {
-        applyCodeToBlock(single.fixedCode, single.summary);
-        return;
-      }
-    }
-
     const local = applyLocalMagicFixes(seg.code, seg.lang);
-
-    if (!forceAi && local.changed) {
-      applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'formatted');
-      return;
-    }
+    const single = singleIssue ? applySingleIssueFix(seg.code, seg.lang, singleIssue) : null;
+    const localFix = single?.changed ? single : local;
+    const localSummary = single?.changed
+      ? single.summary
+      : local.appliedFixes.join(', ') || 'formatted';
+    const scope = singleIssue ? `L${singleIssue.line} (${singleIssue.message})` : 'this block';
 
     if (!ai || !state.ai.enabled) {
-      if (local.changed) {
-        applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'formatted');
+      if (localFix.changed) {
+        applyCodeToBlock(localFix.fixedCode, `Local fix · ${localSummary}`);
       } else {
-        onToast('No local fix found — connect an AI model for AI Quick Fix.', 'info');
+        const message =
+          'No changes applied — AI is off and no local rule matched. Turn AI on or download a model in the AI pane.';
+        setFixStatus(key, { kind: 'warning', message });
+        onToast(message, 'warning');
       }
       return;
     }
 
+    const selectedModelId = selectedModelIdForRepair();
+    const modelLabel = modelLabelForRepair(selectedModelId);
     setFixingBlocks((prev) => ({ ...prev, [key]: true }));
-    const targetPath = seg.path || activePath || 'magic.matrix';
-    const seedCode = singleIssue ? seg.code : local.fixedCode;
+    setFixStatus(key, { kind: 'working', message: `Asking ${modelLabel} to fix ${scope}…` });
+    onToast(`Quick Fix: asking ${modelLabel}…`, 'info');
+    const targetPath = seg.path || activePath || 'magic.mt';
     ai.repair(
       {
-        text: seedCode,
+        text: seg.code,
         path: targetPath,
-        code: seedCode,
-        candidate: seedCode,
+        code: seg.code,
+        candidate: seg.code,
+        diagnostic: singleIssue
+          ? { code: singleIssue.code, message: singleIssue.message, line: singleIssue.line }
+          : null,
         instruction: singleIssue
           ? `Fix L${singleIssue.line} (${singleIssue.message}) cleanly inline and keep behavior intact.`
           : 'Fix any syntax or language issues inline and keep behavior intact.',
+        modelId: selectedModelId,
+        requireModel: true,
       },
       {
         onDone: (res) => {
@@ -2293,14 +2446,28 @@ export function AIPane({
             delete next[key];
             return next;
           });
-          const rawAi = res.proposal?.proposed || res.text;
-          const aiProposed = rawAi ? stripCodeFence(rawAi).trim() : '';
-          const finalCode = aiProposed || local.fixedCode;
-          const summary =
-            aiProposed && aiProposed !== seedCode
-              ? 'AI Quick Fix'
-              : local.appliedFixes.join(', ') || 'compiler repair';
-          applyCodeToBlock(finalCode, summary);
+          const modelName = res.modelId ? shortModelName(res.modelId) : modelLabel;
+          const finalCode = repairedTextFromProposal(seg.code, res);
+          if (finalCode && stripCodeFence(finalCode) !== seg.code) {
+            const summary =
+              res.modelUsed === false
+                ? `Compiler repair · ${modelName} unavailable${
+                    res.modelError ? ` (${compactRepairReason(res.modelError)})` : ''
+                  }`
+                : `Fixed by ${modelName}`;
+            applyCodeToBlock(finalCode, summary);
+            return;
+          }
+          if (localFix.changed) {
+            applyCodeToBlock(localFix.fixedCode, `Local fallback · ${localSummary}`);
+            return;
+          }
+          const noChange =
+            res.modelUsed === false && res.modelError
+              ? `No changes applied — ${compactRepairReason(res.modelError)}`
+              : `No changes applied — ${modelName} returned no changes; the code already looks clean.`;
+          setFixStatus(key, { kind: res.modelUsed === false ? 'warning' : 'info', message: noChange });
+          onToast(noChange, res.modelUsed === false ? 'warning' : 'info');
         },
         onError: (errMsg) => {
           setFixingBlocks((prev) => {
@@ -2308,10 +2475,12 @@ export function AIPane({
             delete next[key];
             return next;
           });
-          if (local.changed) {
-            applyCodeToBlock(local.fixedCode, local.appliedFixes.join(', ') || 'local Magic Fix');
+          if (localFix.changed) {
+            applyCodeToBlock(localFix.fixedCode, `Local fallback · ${localSummary}`);
           } else {
-            onToast(sanitizeToastError(errMsg), 'warning');
+            const fail = `No changes applied — ${sanitizeToastError(errMsg)}`;
+            setFixStatus(key, { kind: 'error', message: fail });
+            onToast(fail, 'error');
           }
         },
       }
@@ -2331,22 +2500,105 @@ export function AIPane({
     const key = `${msg.id}:${codeIdx}`;
     if (fixingBlocks[key]) return;
 
+    const rangeLabel = `L${startLine}${endLine > startLine ? `-L${endLine}` : ''}`;
     const rangeRes = applyMagicFixToLineRange(seg.code, seg.lang, startLine, endLine);
-    if (!rangeRes.changed) {
-      onToast(`No automatic fixes needed on L${startLine}${endLine > startLine ? `-L${endLine}` : ''}.`, 'info');
+    const localLabel = rangeRes.appliedFixes.join(', ') || rangeLabel;
+
+    const applyRange = (finalCode: string, summary: string) => {
+      const stripped = stripCodeFence(finalCode);
+      if (stripped === seg.code) {
+        const message = `No changes applied — the fix matches the existing ${rangeLabel}.`;
+        setFixStatus(key, { kind: 'info', message });
+        onToast(message, 'info');
+        return;
+      }
+      setMessages((prev) =>
+        prev.map((m, idx) =>
+          idx === msgIdx ? { ...m, content: replaceCodeBlockInMarkdown(m.content, codeIdx, stripped) } : m
+        )
+      );
+      setBlockUndoMap((prev) => ({
+        ...prev,
+        [key]: { prevCode: seg.code, summary },
+      }));
+      setFixStatus(key, { kind: 'success', message: `Applied — ${summary}` });
+      onToast(`Magic Fix updated ${rangeLabel} inline (${summary})`, 'success');
+    };
+
+    if (!ai || !state.ai.enabled) {
+      if (rangeRes.changed) {
+        applyRange(rangeRes.fixedCode, `Local fix · ${localLabel}`);
+      } else {
+        const message =
+          'No changes applied — AI is off and no local rule matched. Turn AI on or download a model in the AI pane.';
+        setFixStatus(key, { kind: 'warning', message });
+        onToast(message, 'warning');
+      }
       return;
     }
-    const label = rangeRes.appliedFixes.join(', ') || `L${startLine}${endLine > startLine ? `-L${endLine}` : ''}`;
-    setMessages((prev) =>
-      prev.map((m, idx) =>
-        idx === msgIdx ? { ...m, content: replaceCodeBlockInMarkdown(m.content, codeIdx, rangeRes.fixedCode) } : m
-      )
+
+    const selectedModelId = selectedModelIdForRepair();
+    const modelLabel = modelLabelForRepair(selectedModelId);
+    setFixingBlocks((prev) => ({ ...prev, [key]: true }));
+    setFixStatus(key, { kind: 'working', message: `Asking ${modelLabel} to fix ${rangeLabel}…` });
+    onToast(`Magic Fix: asking ${modelLabel} for ${rangeLabel}…`, 'info');
+    const targetPath = seg.path || activePath || 'magic.mt';
+    ai.repair(
+      {
+        text: seg.code,
+        path: targetPath,
+        code: seg.code,
+        candidate: seg.code,
+        instruction: `Fix only ${rangeLabel} of this code cleanly inline; keep every other line identical.`,
+        modelId: selectedModelId,
+        requireModel: true,
+      },
+      {
+        onDone: (res) => {
+          setFixingBlocks((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          const modelName = res.modelId ? shortModelName(res.modelId) : modelLabel;
+          const finalCode = repairedTextFromProposal(seg.code, res);
+          if (finalCode && stripCodeFence(finalCode) !== seg.code) {
+            const summary =
+              res.modelUsed === false
+                ? `Compiler repair · ${modelName} unavailable${
+                    res.modelError ? ` (${compactRepairReason(res.modelError)})` : ''
+                  }`
+                : `Fixed by ${modelName}`;
+            applyRange(finalCode, summary);
+            return;
+          }
+          if (rangeRes.changed) {
+            applyRange(rangeRes.fixedCode, `Local fallback · ${localLabel}`);
+            return;
+          }
+          const noChange =
+            res.modelUsed === false && res.modelError
+              ? `No changes applied — ${compactRepairReason(res.modelError)}`
+              : `No changes applied — ${modelName} returned no changes on ${rangeLabel}.`;
+          setFixStatus(key, { kind: res.modelUsed === false ? 'warning' : 'info', message: noChange });
+          onToast(noChange, res.modelUsed === false ? 'warning' : 'info');
+        },
+        onError: (errMsg) => {
+          setFixingBlocks((prev) => {
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          if (rangeRes.changed) {
+            applyRange(rangeRes.fixedCode, `Local fallback · ${localLabel}`);
+          } else {
+            const fail = `No changes applied — ${sanitizeToastError(errMsg)}`;
+            setFixStatus(key, { kind: 'error', message: fail });
+            onToast(fail, 'error');
+          }
+        },
+      }
     );
-    setBlockUndoMap((prev) => ({
-      ...prev,
-      [key]: { prevCode: seg.code, summary: label },
-    }));
-    onToast(`Magic Fix updated L${startLine}${endLine > startLine ? `-L${endLine}` : ''} inline (${label})`, 'success');
   };
 
   const undoFixCodeBlock = (msgIdx: number, codeIdx: number) => {
@@ -2365,6 +2617,7 @@ export function AIPane({
       delete next[key];
       return next;
     });
+    setFixStatus(key, { kind: 'info', message: 'Undone — restored the original code.' });
     onToast('Restored original code block.', 'info');
   };
 
@@ -2428,21 +2681,39 @@ export function AIPane({
     }
     const target = onGetTarget();
     const baseline = target?.path === p.path ? target.text : p.original;
+    const selectedModelId = selectedModelIdForRepair();
+    const modelLabel = modelLabelForRepair(selectedModelId);
+    onToast(`Fix with AI: asking ${modelLabel}…`, 'info');
     ai.repair(
       {
         text: baseline || local.fixedCode,
-        path: p.path || target?.path || 'magic.matrix',
+        path: p.path || target?.path || 'magic.mt',
         code: local.fixedCode,
         candidate: local.fixedCode,
         diagnostic: p.semantic ?? (p.invalidReason ? { message: p.invalidReason } : null),
+        modelId: selectedModelId,
+        requireModel: true,
       },
       {
         onDone: (res) => {
-          if (res.proposal) applyPatched(res.proposal);
-          else if (local.changed) applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+          if (res.proposal) {
+            applyPatched(res.proposal);
+          } else if (local.changed) {
+            applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+          } else {
+            const note =
+              res.modelUsed === false && res.modelError
+                ? `No changes applied — ${compactRepairReason(res.modelError)}`
+                : `No changes applied — ${res.modelId ? shortModelName(res.modelId) : modelLabel} returned no changes.`;
+            onToast(note, 'warning');
+          }
         },
-        onError: () => {
-          if (local.changed) applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+        onError: (errMsg) => {
+          if (local.changed) {
+            applyPatched({ ...p, proposed: local.fixedCode, valid: true, invalidReason: null, repaired: true });
+          } else {
+            onToast(`No changes applied — ${sanitizeToastError(errMsg)}`, 'error');
+          }
         },
       }
     );
@@ -2454,37 +2725,88 @@ export function AIPane({
       item.proposal?.proposed ?? (item.action.kind !== 'run_command' ? item.action.content : '');
     if (!curContent) return;
     const local = applyLocalMagicFixes(curContent, 'spid3r');
-    const applyFixed = (nextCode: string, nextProp?: Proposal | null) => {
+    const applyFixed = (nextCode: string, nextProp?: Proposal | null, summary?: string) => {
       updatePermission(msgIdx, item.id, (cur) => ({
         ...cur,
         action: cur.action.kind !== 'run_command' ? { ...cur.action, content: nextCode } : cur.action,
         proposal: nextProp ?? (cur.proposal ? { ...cur.proposal, proposed: nextCode, valid: true, invalidReason: null, repaired: true } : cur.proposal),
         proposeError: undefined,
         repaired: true,
+        repairing: false,
+        repairNote: undefined,
+        repairError: undefined,
       }));
       setMessages((prev) =>
         prev.map((m, i) => (i === msgIdx ? { ...m, content: replaceCodeBlockInMarkdown(m.content, 0, nextCode) } : m))
       );
-      onToast('Repaired action card inline.', 'success');
+      onToast(summary ? `Repaired action card inline (${summary}).` : 'Repaired action card inline.', 'success');
     };
     if (!ai || !state.ai.enabled) {
-      if (local.changed) applyFixed(local.fixedCode);
+      if (local.changed) {
+        applyFixed(local.fixedCode);
+      } else {
+        const note = 'No changes applied — AI is off and no local rule matched this action.';
+        updatePermission(msgIdx, item.id, (cur) => ({ ...cur, repairing: false, repairError: note }));
+        onToast(note, 'warning');
+      }
       return;
     }
+    const selectedModelId = selectedModelIdForRepair();
+    const modelLabel = modelLabelForRepair(selectedModelId);
+    updatePermission(msgIdx, item.id, (cur) => ({
+      ...cur,
+      repairing: true,
+      repairNote: `Asking ${modelLabel} to repair this action…`,
+      repairError: undefined,
+    }));
+    onToast(`Fix with AI: asking ${modelLabel}…`, 'info');
     ai.repair(
       {
-        text: local.fixedCode,
-        path: item.editablePath ?? (item.action.kind !== 'run_command' ? item.action.path : 'magic.matrix'),
-        code: local.fixedCode,
-        candidate: local.fixedCode,
+        text: curContent,
+        path: item.editablePath ?? (item.action.kind !== 'run_command' ? item.action.path : 'magic.mt'),
+        code: curContent,
+        candidate: curContent,
         instruction: `Fix compiler/runtime error: ${errText.slice(0, 600)}`,
+        modelId: selectedModelId,
+        requireModel: true,
       },
       {
         onDone: (res) => {
-          applyFixed(res.proposal?.proposed || local.fixedCode, res.proposal ?? null);
+          const modelName = res.modelId ? shortModelName(res.modelId) : modelLabel;
+          const repaired = repairedTextFromProposal(curContent, res);
+          if (repaired && stripCodeFence(repaired) !== curContent) {
+            applyFixed(repaired, undefined, modelName);
+            return;
+          }
+          if (local.changed) {
+            applyFixed(local.fixedCode, undefined, 'local fallback');
+            return;
+          }
+          const note =
+            res.modelUsed === false && res.modelError
+              ? `No changes applied — ${compactRepairReason(res.modelError)}`
+              : `No changes applied — ${modelName} returned no changes.`;
+          updatePermission(msgIdx, item.id, (cur) => ({
+            ...cur,
+            repairing: false,
+            repairNote: undefined,
+            repairError: note,
+          }));
+          onToast(note, 'warning');
         },
-        onError: () => {
-          if (local.changed) applyFixed(local.fixedCode);
+        onError: (errMsg) => {
+          if (local.changed) {
+            applyFixed(local.fixedCode, undefined, 'local fallback');
+          } else {
+            const note = `No changes applied — ${sanitizeToastError(errMsg)}`;
+            updatePermission(msgIdx, item.id, (cur) => ({
+              ...cur,
+              repairing: false,
+              repairNote: undefined,
+              repairError: note,
+            }));
+            onToast(note, 'error');
+          }
         },
       }
     );
@@ -2514,6 +2836,7 @@ export function AIPane({
    * user wants to ask again or to continue.
    */
   const stopGeneration = () => {
+    cancelAutoRepairs();
     cancelRef.current?.();
     setMessages((prev) => {
       const next = [...prev];
@@ -2762,6 +3085,11 @@ export function AIPane({
     if (modelId === state.ai.preferredChatModelId && state.ai.phase !== 'error' && state.ai.phase !== 'stopped') {
       return;
     }
+    // A background auto-repair holds the bridge's single inference slot; drop
+    // it before switching so the guard sees no request in flight and the
+    // switch lands immediately instead of failing with "a request is still
+    // running".
+    cancelAutoRepairs();
     setSwitchingModel(modelId);
     dispatch({ type: 'setAiStatus', phase: 'starting', modelId, lastError: null });
     ai.selectModel(modelId, {
@@ -2849,7 +3177,7 @@ export function AIPane({
         <button
           className={`iconbtn${state.ai.projectContext ? ' iconbtn--active' : ''}`}
           onClick={() => dispatch({ type: 'toggleAiProjectContext' })}
-          title="Project context: include a real index of workspace .matrix files in AI requests"
+          title="Project context: include a real index of workspace .mt files in AI requests"
           aria-pressed={state.ai.projectContext}
         >
           <Codicon name="book" size={14} />
@@ -3202,6 +3530,7 @@ export function AIPane({
                         error={Boolean(m.error)}
                         fixingBlocks={fixingBlocks}
                         blockUndoMap={blockUndoMap}
+                        blockFixStatus={blockFixStatus}
                         draggingBlockKey={draggingBlockKey}
                         onDragStartBlock={(src) => {
                           dragBlockRef.current = src;
@@ -3235,6 +3564,7 @@ export function AIPane({
                           magicFixCodeBlockLines(i, codeIdx, seg, startLine, endLine)
                         }
                         onUndoFixBlock={(codeIdx) => undoFixCodeBlock(i, codeIdx)}
+                        onDismissFixStatus={(codeIdx) => setFixStatus(`${m.id}:${codeIdx}`, null)}
                         onQuoteCode={(text) => insertTextIntoComposer(text)}
                         onInsertCode={onInsertCode}
                         aiOnline={Boolean(ai && state.ai.enabled)}
@@ -4051,6 +4381,16 @@ function PermissionCard({
 
       {locating && <div className="perm-card__warn">Locating the region this code belongs to…</div>}
       {item.proposeError && <div className="perm-card__warn">{item.proposeError}</div>}
+      {item.repairNote && (
+        <div className="perm-card__warn" data-testid="ai-permission-repair-status">
+          {item.repairNote}
+        </div>
+      )}
+      {item.repairError && (
+        <div className="perm-card__warn" data-testid="ai-permission-repair-error">
+          {item.repairError}
+        </div>
+      )}
 
       {action.kind === 'write_file' && item.status === 'pending' && (
         <div className="perm-card__path-row">
@@ -4148,9 +4488,10 @@ function PermissionCard({
             {item.result && (
               <button
                 className="mini"
+                disabled={Boolean(item.repairing)}
                 onClick={() => onFixError(item.result?.stderr || item.result?.error || item.result?.stdout || '')}
               >
-                Fix with AI
+                {item.repairing ? 'Repairing…' : 'Fix with AI'}
               </button>
             )}
           </>
@@ -4238,6 +4579,7 @@ const FormattedReply = memo(function FormattedReply({
   error,
   fixingBlocks,
   blockUndoMap,
+  blockFixStatus,
   draggingBlockKey,
   onDragStartBlock,
   onDragEndBlock,
@@ -4246,6 +4588,7 @@ const FormattedReply = memo(function FormattedReply({
   onMagicFixBlock,
   onMagicFixLines,
   onUndoFixBlock,
+  onDismissFixStatus,
   onQuoteCode,
   onInsertCode,
   aiOnline,
@@ -4259,6 +4602,7 @@ const FormattedReply = memo(function FormattedReply({
   error: boolean;
   fixingBlocks: Record<string, boolean>;
   blockUndoMap: Record<string, { prevCode: string; summary: string }>;
+  blockFixStatus: Record<string, BlockFixStatus>;
   draggingBlockKey: string | null;
   onDragStartBlock: (src: { msgIdx: number; codeIdx: number }) => void;
   onDragEndBlock: () => void;
@@ -4277,6 +4621,7 @@ const FormattedReply = memo(function FormattedReply({
     endLine: number
   ) => void;
   onUndoFixBlock: (codeIdx: number) => void;
+  onDismissFixStatus?: (codeIdx: number) => void;
   onQuoteCode: (text: string) => void;
   onInsertCode: (text: string) => void;
   aiOnline: boolean;
@@ -4397,6 +4742,7 @@ const FormattedReply = memo(function FormattedReply({
         const blockKey = `${msgId}:${codeIdx}`;
         const isFixing = Boolean(fixingBlocks[blockKey]);
         const undoSnap = blockUndoMap[blockKey];
+        const fixState = blockFixStatus[blockKey];
         const issues =
           magicFixEnabled && !streaming && !error && seg.lang !== 'terminal'
             ? detectCodeIssues(seg.code, seg.lang)
@@ -4622,6 +4968,40 @@ const FormattedReply = memo(function FormattedReply({
                 )}
               </div>
             </div>
+            {fixState && (
+              <div
+                className={`aipane__fixstatus aipane__fixstatus--${fixState.kind}`}
+                data-testid={`codeblock-fix-status-${msgIdx}-${codeIdx}`}
+                role="status"
+                aria-live="polite"
+              >
+                <Codicon
+                  name={
+                    fixState.kind === 'working'
+                      ? 'loading'
+                      : fixState.kind === 'success'
+                        ? 'check'
+                        : fixState.kind === 'info'
+                          ? 'info'
+                          : 'warning'
+                  }
+                  size={12}
+                  className={fixState.kind === 'working' ? 'codicon-modifier-spin' : ''}
+                />
+                <span className="aipane__fixstatus-msg">{fixState.message}</span>
+                {fixState.kind !== 'working' && onDismissFixStatus && (
+                  <button
+                    type="button"
+                    className="aipane__fixstatus-close"
+                    title="Dismiss"
+                    aria-label="Dismiss fix status"
+                    onClick={() => onDismissFixStatus(codeIdx)}
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
+            )}
             {quickFixOpen && (
               <div className="aipane__quickfix-menu" data-testid={`codeblock-quickfix-menu-${msgIdx}-${codeIdx}`} role="menu">
                 <div className="aipane__quickfix-head">

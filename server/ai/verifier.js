@@ -118,7 +118,7 @@ export async function runSpid3rCheck({
   let cleanupTmp = false;
 
   if (candidateText !== null && candidateText !== undefined) {
-    const ext = path.extname(safe.abs) || '.matrix';
+    const ext = path.extname(safe.abs) || '.mt';
     const tmpName = `_ai_verify_${process.pid}_${randomBytes(4).toString('hex')}${ext}`;
     targetAbs = path.join(path.dirname(safe.abs), tmpName);
     await fs.mkdir(path.dirname(targetAbs), { recursive: true });
@@ -176,7 +176,7 @@ export async function runSpid3rDualEngine({
   let cleanupTmp = false;
 
   if (candidateText !== null && candidateText !== undefined) {
-    const ext = path.extname(safe.abs) || '.matrix';
+    const ext = path.extname(safe.abs) || '.mt';
     const tmpName = `_ai_run_${process.pid}_${randomBytes(4).toString('hex')}${ext}`;
     targetAbs = path.join(path.dirname(safe.abs), tmpName);
     await fs.mkdir(path.dirname(targetAbs), { recursive: true });
