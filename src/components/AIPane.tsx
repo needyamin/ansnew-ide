@@ -8,7 +8,7 @@ import {
   type MissionEvent,
   type Proposal,
 } from '../lib/ai';
-import { api } from '../lib/api';
+import { api, type ReferenceStatus } from '../lib/api';
 import {
   moveCodeBlockBetweenMessages,
   parseChatSegments,
@@ -560,6 +560,9 @@ export function AIPane({
   const [draggingBlockKey, setDraggingBlockKey] = useState<string | null>(null);
   /** Model id currently being switched to, so the dropdown can wait. */
   const [switchingModel, setSwitchingModel] = useState<string | null>(null);
+  /** Live-synced official Spid3r docs/examples mirror (github.com/needyamin/spid3r). */
+  const [refStatus, setRefStatus] = useState<ReferenceStatus | null>(null);
+  const [refSyncing, setRefSyncing] = useState(false);
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [missionState, setMissionState] = useState<{
     active: boolean;
@@ -579,6 +582,59 @@ export function AIPane({
   const idRef = useRef(0);
   const cancelRef = useRef<(() => void) | null>(null);
   const consumedRef = useRef<number | null>(null);
+
+  // Live official-reference status for the header chip. Polls quickly while a
+  // sync is in flight (or nothing is installed yet) so the chip reflects the
+  // background auto-sync as soon as it finishes, then settles to once a minute.
+  useEffect(() => {
+    let cancelled = false;
+    let timer: number | null = null;
+    const schedule = (ms: number) => {
+      if (timer) window.clearTimeout(timer);
+      timer = window.setTimeout(() => void load(), ms);
+    };
+    const load = async () => {
+      try {
+        const s = await api.referenceStatus();
+        if (cancelled) return;
+        setRefStatus(s);
+        schedule(s.syncing || !s.installed ? 2000 : 60_000);
+      } catch {
+        if (!cancelled) schedule(15_000);
+      }
+    };
+    void load();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') schedule(50);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
+
+  const syncReferenceNow = useCallback(async () => {
+    if (refSyncing) return;
+    setRefSyncing(true);
+    try {
+      const next = await api.referenceSync(true);
+      setRefStatus(next);
+      onToast(
+        next.updated
+          ? `Spid3r reference updated to ${next.shortCommit} (${next.docsCount} docs, ${next.examplesCount} examples).`
+          : `Spid3r reference is already up to date (${next.shortCommit}).`,
+        'success'
+      );
+    } catch (err) {
+      onToast(`Reference sync failed: ${(err as Error).message}`, 'error');
+      api.referenceStatus().then(setRefStatus).catch(() => {});
+    } finally {
+      setRefSyncing(false);
+    }
+  }, [onToast, refSyncing]);
+
   /**
    * Composer height, in the same spirit as the big IDEs: the box grows with
    * what you type, and you can drag its top edge for more room. `floor` is the
@@ -708,6 +764,8 @@ export function AIPane({
    * different project.
    */
   const restoredRef = useRef(false);
+  /** A workspace-switched event already scoped the store; the mount probe must not undo it. */
+  const switchedWorkspaceRef = useRef(false);
   const convIdRef = useRef<string | null>(null);
   convIdRef.current = convId;
 
@@ -733,7 +791,7 @@ export function AIPane({
       .info()
       .then((info) => {
         const wsRoot = info.workspace ?? null;
-        if (!wsRoot) return;
+        if (!wsRoot || switchedWorkspaceRef.current) return;
         store.setWorkspace(wsRoot);
         const scoped = store.ensure();
         setConvos(store.list());
@@ -802,6 +860,36 @@ export function AIPane({
     store.setMessages(id, latestRef.current.messages, { touch: false });
     store.setDraft(id, latestRef.current.input);
   }, [store]);
+
+  /**
+   * Switching workspaces (project picker or boot-time restore) must re-scope
+   * the transcript store: flush the thread being left, drop attachments that
+   * point at the old workspace, and show the thread that belongs to the new
+   * root instead of stranding the previous project's chat on screen.
+   */
+  useEffect(() => {
+    const onWorkspaceSwitched = (e: Event) => {
+      const wsRoot = (e as CustomEvent<{ rootPath?: string }>).detail?.rootPath;
+      if (!wsRoot) return;
+      switchedWorkspaceRef.current = true;
+      flushConversation();
+      cancelRef.current?.();
+      cancelRef.current = null;
+      setBusy(false);
+      setEditingIndex(null);
+      setAttached([]);
+      setAttachedSnippets([]);
+      store.setWorkspace(wsRoot);
+      const scoped = store.ensure();
+      setConvos(store.list());
+      setConvId(scoped.id);
+      setMessages(scoped.messages);
+      setInput(scoped.draft || '');
+      announceScope(scoped.id);
+    };
+    window.addEventListener('spid3r:workspace-switched', onWorkspaceSwitched);
+    return () => window.removeEventListener('spid3r:workspace-switched', onWorkspaceSwitched);
+  }, [announceScope, flushConversation, store]);
 
   useEffect(() => {
     if (!restoredRef.current || !convId) return;
@@ -2618,6 +2706,28 @@ export function AIPane({
               : state.ai.startupPhase === 'spawning'
                 ? 'starting engine…'
                 : 'starting…';
+  const refBusy = refSyncing || Boolean(refStatus?.syncing);
+  const refLabel = refBusy
+    ? 'Ref syncing…'
+    : refStatus?.installed
+      ? `Ref ${refStatus.shortCommit}${refStatus.lastError ? ' !' : ''}`
+      : refStatus?.lastError
+        ? 'Ref offline'
+        : 'Ref …';
+  const refTitle = refStatus
+    ? [
+        `Official Spid3r reference (github.com/${refStatus.repo})`,
+        refStatus.installed
+          ? `Synced: ${refStatus.docsCount} docs, ${refStatus.examplesCount} examples @ ${refStatus.shortCommit} (${
+              refStatus.syncedAt ? new Date(refStatus.syncedAt).toLocaleString() : 'unknown time'
+            })`
+          : 'Not synced yet — AI uses the built-in language guides until the first sync completes.',
+        refStatus.lastError ? `Last sync error: ${refStatus.lastError}` : '',
+        'Click to check GitHub now and update the local reference used by AI.',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : 'Official Spid3r reference status — click to sync';
   /**
    * Whether the fix for a failed engine lives in the model manager rather than
    * in "press Retry again". A missing/corrupt weight file or an engine that
@@ -2711,6 +2821,17 @@ export function AIPane({
           </button>
         ) : null}
         <div style={{ flex: 1 }} />
+        <button
+          type="button"
+          className="mini ref-chip"
+          data-testid="ref-chip"
+          data-state={refBusy ? 'syncing' : refStatus?.installed ? 'synced' : refStatus?.lastError ? 'offline' : 'pending'}
+          onClick={() => void syncReferenceNow()}
+          title={refTitle}
+          aria-label={refTitle}
+        >
+          {refLabel}
+        </button>
         <button
           className="mini"
           onClick={() => onOpenSetup()}

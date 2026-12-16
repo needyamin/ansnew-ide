@@ -8,8 +8,8 @@
  * verified llama.cpp server + shared libs, and app icon (`public/company_logo.png`).
  *
  * Usage:
- *   node scripts/build-unix-installers.mjs --target appimage [--version 0.1.0] [--skip-build] [--skip-llama-download]
- *   node scripts/build-unix-installers.mjs --target dmg      [--version 0.1.0] [--skip-build] [--skip-llama-download]
+ *   node scripts/build-unix-installers.mjs --target appimage [--version 0.2.0] [--skip-build] [--skip-llama-download]
+ *   node scripts/build-unix-installers.mjs --target dmg      [--version 0.2.0] [--skip-build] [--skip-llama-download]
  */
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -54,7 +54,7 @@ function parseArgs(argv) {
 }
 
 function normalizeVersions(rawVersion) {
-  const clean = String(rawVersion || '0.1.0').trim().replace(/^v/i, '');
+  const clean = String(rawVersion || '0.2.0').trim().replace(/^v/i, '');
   const coreMatch = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?/.exec(clean);
   if (!coreMatch) throw new Error(`Invalid semantic version "${rawVersion}"`);
   const [, major, minor, patch] = coreMatch;

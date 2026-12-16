@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import * as monaco from 'monaco-editor';
 import { Editor, isSpid3rSource, languageForPath } from './components/Editor';
 import { Explorer } from './components/Explorer';
-import { Panel } from './components/Panel';
+import { Panel, writeToTerminal } from './components/Panel';
 import { StatusBar } from './components/StatusBar';
 import { Tabs } from './components/Tabs';
 import { AIPane } from './components/AIPane';
@@ -24,12 +24,14 @@ import {
   initialState,
   isDirty,
   isPreviewTab,
+  isViewerTab,
   loadIdeSession,
   loadProjectSession,
   PREVIEW_TAB_MOBILE,
   PREVIEW_TAB_WEB,
   reducer,
   saveIdeSession,
+  type OpenTab,
   type SidebarView,
 } from './state/ide';
 import { setupMonaco, applyTheme } from './lib/monaco-setup';
@@ -50,6 +52,7 @@ import { ProvidersSetup } from './components/ProvidersSetup';
 import { StorageHubModal, type StorageHubTab } from './components/StorageHubModal';
 import { ToolchainSetupModal } from './components/ToolchainSetupModal';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import { AboutModal } from './components/AboutModal';
 import { SettingsModal } from './components/SettingsModal';
 import { loadIdeSettings, saveIdeSettings, setCodeSuggestionEnabled, setMagicFixEnabled, type IdeSettings } from './lib/settings';
 import { applyLocalMagicFixes, stripCodeFence } from './lib/magic-fix';
@@ -60,6 +63,7 @@ import { ConfirmDialog, type ConfirmDialogProps } from './components/ConfirmDial
 import { registerSpid3rInlineCompletion, setInlineCompletionEnabled, getAiAcceptanceTelemetry } from './lib/completion';
 import {
   api,
+  ApiError,
   streamExec,
   parseCheckJsonl,
   parseProfile,
@@ -74,6 +78,39 @@ import {
   type GitStatusResponse,
   type SearchMatch,
 } from './lib/api';
+import { isBinaryPath, isMediaPath } from './lib/file-viewers';
+
+/**
+ * Builds the tab payload for a workspace path. Binary media never goes through
+ * `/api/fs/read` (which rejects binaries); its viewer streams from
+ * `/api/fs/media` instead, so the tab keeps empty content and is never dirty.
+ * Other binaries (`.wasm`, `.exe`, archives, …) are refused by `/api/fs/read`
+ * with 415; those open in the read-only binary viewer instead of erroring.
+ */
+async function loadTabFromPath(rel: string): Promise<OpenTab> {
+  const name = rel.split('/').pop() || rel;
+  if (isMediaPath(rel)) {
+    return { path: rel, name, content: '', savedContent: '', language: 'plaintext', kind: 'media' };
+  }
+  if (isBinaryPath(rel)) {
+    return { path: rel, name, content: '', savedContent: '', language: 'plaintext', kind: 'binary' };
+  }
+  try {
+    const fileRes = await api.readFile(rel);
+    return {
+      path: rel,
+      name,
+      content: fileRes.content,
+      savedContent: fileRes.content,
+      language: languageForPath(rel),
+    };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 415) {
+      return { path: rel, name, content: '', savedContent: '', language: 'plaintext', kind: 'binary' };
+    }
+    throw err;
+  }
+}
 
 interface Toast {
   id: number;
@@ -125,6 +162,14 @@ export function App() {
   const [aboutOpen, setAboutOpen] = useState(false);
   const [outline, setOutline] = useState<Array<{ name: string; kind: number; line: number; depth: number }>>([]);
   const [booted, setBooted] = useState(false);
+  /**
+   * True while a workspace switch is applying. The session-persist effect must
+   * stay quiet during that window: it would otherwise save the reset state
+   * (empty tabs, default sidebar) under the *new* slug and clobber the very
+   * per-project session the switch is about to restore.
+   */
+  const switchingWorkspaceRef = useRef(false);
+  const [sessionEpoch, setSessionEpoch] = useState(0);
   const [bridgeOffline, setBridgeOffline] = useState<string | null>(null);
   const [themeMode, setThemeMode] = useState<'dark' | 'light'>(() => initialSession?.theme ?? 'dark');
   const [settings, setSettings] = useState<IdeSettings>(() => loadIdeSettings());
@@ -552,9 +597,11 @@ export function App() {
           toast('spid3r executable not found — install or link the toolchain inside IDE.', 'warning');
         }
         const eco = await api.ecosystemStatus().catch(() => null);
+        let effectiveSlug = eco?.active?.slug ?? savedSession?.slug;
         if (eco && !cancelled) {
           setEcoProjects(eco.projects);
           let activeEco = eco.active;
+          let switchedWorkspace: string | null = null;
           if (
             activeEco.slug === 'default' &&
             savedSession?.slug &&
@@ -565,10 +612,12 @@ export function App() {
             try {
               const switched = await api.ecosystemSelect({ slug: savedSession.slug });
               activeEco = switched.project;
+              switchedWorkspace = switched.workspace;
             } catch {
               /* fall back to bridge default */
             }
           }
+          effectiveSlug = activeEco.slug;
           dispatch({
             type: 'setEcosystem',
             patch: {
@@ -584,12 +633,33 @@ export function App() {
                   : null,
             },
           });
+          // The bridge can come up on the default workspace (e.g. after a
+          // restart) while the saved session belongs to another project. We
+          // just switched it back — every workspace-scoped surface (tree, root
+          // path, file index, git status, terminal, AI scope) must follow now
+          // instead of waiting for a manual reload.
+          if (switchedWorkspace && switchedWorkspace !== info.workspace) {
+            dispatch({
+              type: 'setInfo',
+              version: info.spid3r.version,
+              available: info.spid3r.available,
+              rootPath: switchedWorkspace,
+            });
+            // Drop anything the first render listed from the old workspace
+            // before the switch; the tree and file index reload for the new one.
+            dispatch({ type: 'setTree', tree: [], rootPath: switchedWorkspace });
+            window.dispatchEvent(
+              new CustomEvent('spid3r:workspace-switched', {
+                detail: { rootPath: switchedWorkspace, slug: activeEco.slug },
+              })
+            );
+          }
         }
 
         if (
           !cancelled &&
           savedSession &&
-          (!savedSession.slug || savedSession.slug === (eco?.active?.slug ?? savedSession.slug)) &&
+          (!savedSession.slug || savedSession.slug === (effectiveSlug ?? savedSession.slug)) &&
           Array.isArray(savedSession.tabs) &&
           savedSession.tabs.length > 0
         ) {
@@ -597,19 +667,9 @@ export function App() {
           for (const rel of savedSession.tabs) {
             if (isPreviewTab(rel)) continue;
             try {
-              const fileRes = await api.readFile(rel);
-              const name = rel.split('/').pop() || rel;
+              const tab = await loadTabFromPath(rel);
               openedPaths.push(rel);
-              dispatch({
-                type: 'openTab',
-                tab: {
-                  path: rel,
-                  name,
-                  content: fileRes.content,
-                  savedContent: fileRes.content,
-                  language: languageForPath(rel),
-                },
-              });
+              dispatch({ type: 'openTab', tab });
             } catch {
               /* skip deleted file from prior session */
             }
@@ -794,7 +854,7 @@ export function App() {
 
   // Persist workspace session & layout (F16)
   useEffect(() => {
-    if (!booted) return;
+    if (!booted || switchingWorkspaceRef.current) return;
     const persistedTabs = state.tabs.filter((t) => !isPreviewTab(t)).map((t) => t.path);
     saveIdeSession({
       slug: state.ecosystem.slug,
@@ -815,6 +875,7 @@ export function App() {
     });
   }, [
     booted,
+    sessionEpoch,
     state.ecosystem.slug,
     state.tabs,
     state.activePath,
@@ -833,24 +894,31 @@ export function App() {
   ]);
 
   // Recursive workspace file index for Ctrl+P Quick Open & Search filename matching.
+  // Responses can resolve out of order around a workspace switch (an in-flight
+  // listing from the old workspace landing after the new one), so only the
+  // newest request may commit its result.
+  const fileIndexSeqRef = useRef(0);
   const refreshFileIndex = useCallback(async () => {
+    const seq = ++fileIndexSeqRef.current;
     try {
       const res = await api.listFiles();
-      setWorkspaceFiles(res.files || []);
+      if (seq === fileIndexSeqRef.current) setWorkspaceFiles(res.files || []);
     } catch {
       /* ignore transient offline */
     }
   }, []);
 
+  const gitStatusSeqRef = useRef(0);
   const refreshGitStatus = useCallback(async () => {
+    const seq = ++gitStatusSeqRef.current;
     setGitBusy(true);
     try {
       const res = await api.gitStatus();
-      setGitStatus(res);
+      if (seq === gitStatusSeqRef.current) setGitStatus(res);
     } catch {
       /* ignore transient offline */
     } finally {
-      setGitBusy(false);
+      if (seq === gitStatusSeqRef.current) setGitBusy(false);
     }
   }, []);
 
@@ -936,14 +1004,11 @@ export function App() {
         return true;
       }
       try {
-        const res = await api.readFile(path);
-        dispatch({
-          type: 'openTab',
-          tab: { path, name, content: res.content, savedContent: res.content, language: languageForPath(path) },
-        });
+        const tab = await loadTabFromPath(path);
+        dispatch({ type: 'openTab', tab });
         recordRecentFile(path);
         if (isSpid3rSource(path)) {
-          lspRef.current?.openDocument(pathToUri(path), res.content);
+          lspRef.current?.openDocument(pathToUri(path), tab.content);
         }
         if (window.matchMedia('(max-width: 860px)').matches) {
           dispatch({ type: 'setSidebarVisible', visible: false });
@@ -1155,7 +1220,7 @@ export function App() {
   const saveActive = useCallback(async (targetPath?: string) => {
     const path = targetPath ?? stateRef.current.activePath;
     const tab = stateRef.current.tabs.find((t) => t.path === path);
-    if (!tab) return;
+    if (!tab || isPreviewTab(tab) || isViewerTab(tab)) return;
     let contentToWrite = tab.content;
     if (settingsRef.current.formatOnSave && isSpid3rSource(tab.path)) {
       try {
@@ -1206,6 +1271,10 @@ export function App() {
       toast('Open a file before saving as another name', 'warning');
       return;
     }
+    if (isViewerTab(tab)) {
+      toast('Media and binary previews cannot be saved as text files.', 'warning');
+      return;
+    }
     closeAllModals();
     setInputModal({
       title: 'Save As',
@@ -1233,7 +1302,7 @@ export function App() {
   const toggleActiveEol = useCallback(
     (nextEol: 'LF' | 'CRLF') => {
       const tab = stateRef.current.tabs.find((t) => t.path === stateRef.current.activePath);
-      if (!tab || isPreviewTab(tab)) return;
+      if (!tab || isPreviewTab(tab) || isViewerTab(tab)) return;
       const updated = nextEol === 'CRLF' ? tab.content.replace(/\r?\n/g, '\r\n') : tab.content.replace(/\r\n/g, '\n');
       const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(tab.path));
       if (model && model.getValue() !== updated) {
@@ -1249,6 +1318,8 @@ export function App() {
   const handleGoToLine = useCallback((line: number, column = 1) => {
     const active = stateRef.current.activePath;
     if (!active || isPreviewTab(active)) return;
+    const tab = stateRef.current.tabs.find((t) => t.path === active);
+    if (isViewerTab(tab)) return;
     window.dispatchEvent(new CustomEvent('spid3r:reveal', { detail: { path: active, line, column } }));
   }, []);
 
@@ -1391,6 +1462,17 @@ export function App() {
       jit?: string;
       displayCommand: string;
     }): Promise<{ ok: boolean; code: number; stdout: string; stderr: string; durationMs?: number; error?: string }> => {
+      // An approved command must be VISIBLE. It used to run silently: output
+      // went to the Output buffer while the panel stayed on Problems (or was
+      // closed), so clicking Allow looked like a no-op even though the bridge
+      // had executed it. Open the Terminal tab and echo the command and its
+      // real output there, so Allow behaves like running it in a terminal.
+      dispatch({ type: 'setPanelTab', tab: 'terminal' });
+      const cmdLine = req.displayCommand.trim().startsWith('$ ')
+        ? req.displayCommand.trim()
+        : `$ ${req.displayCommand.trim()}`;
+      writeToTerminal(`\x1b[36m${cmdLine}\x1b[0m\n`);
+      pushOutput([{ kind: 'command', text: req.displayCommand, channel: 'run' }]);
       try {
         if (req.file) {
           const tab = stateRef.current.tabs.find((t) => t.path === req.file);
@@ -1399,7 +1481,6 @@ export function App() {
             dispatch({ type: 'markSaved', path: tab.path, content: tab.content });
           }
         }
-        pushOutput([{ kind: 'command', text: req.displayCommand }]);
         const effectiveEngine = req.engine ?? (req.action.startsWith('run') ? stateRef.current.engine : undefined);
         const effectiveJit =
           req.jit ?? (req.action === 'run' && effectiveEngine === 'vm' ? stateRef.current.jit : undefined);
@@ -1410,17 +1491,28 @@ export function App() {
           jit: effectiveJit,
         });
         const lines: Array<{ kind: 'stdout' | 'stderr' | 'success' | 'error'; text: string }> = [];
-        if (res.stdout.trim()) lines.push({ kind: 'stdout', text: res.stdout.trimEnd() });
-        if (res.stderr.trim()) lines.push({ kind: 'stderr', text: res.stderr.trimEnd() });
+        if (res.stdout.trim()) {
+          lines.push({ kind: 'stdout', text: res.stdout.trimEnd() });
+          writeToTerminal(res.stdout.endsWith('\n') ? res.stdout : `${res.stdout}\n`);
+        }
+        if (res.stderr.trim()) {
+          lines.push({ kind: 'stderr', text: res.stderr.trimEnd() });
+          const errText = res.stderr.endsWith('\n') ? res.stderr : `${res.stderr}\n`;
+          writeToTerminal(`\x1b[31m${errText}\x1b[0m`);
+        }
         lines.push({
           kind: res.code === 0 ? 'success' : 'error',
           text: `Process exited with code ${res.code}${res.durationMs ? ` in ${res.durationMs}ms` : ''}`,
         });
-        pushOutput(lines);
+        pushOutput(lines.map((l) => ({ ...l, channel: 'run' as const })));
+        writeToTerminal(
+          `\x1b[90m[exit ${res.code}${res.durationMs ? ` · ${res.durationMs} ms` : ''}]\x1b[0m\n`
+        );
         return { ok: res.code === 0, code: res.code, stdout: res.stdout, stderr: res.stderr, durationMs: res.durationMs };
       } catch (err) {
         const message = (err as Error).message;
-        pushOutput([{ kind: 'error', text: `Command failed: ${message}` }]);
+        writeToTerminal(`\x1b[31mCommand failed: ${message}\x1b[0m\n`);
+        pushOutput([{ kind: 'error', text: `Command failed: ${message}`, channel: 'run' }]);
         return { ok: false, code: -1, stdout: '', stderr: message, error: message };
       }
     },
@@ -1759,7 +1851,7 @@ export function App() {
   const formatActive = useCallback(async (targetPath?: string) => {
     const path = targetPath ?? stateRef.current.activePath;
     const tab = stateRef.current.tabs.find((t) => t.path === path);
-    if (!tab) return;
+    if (!tab || isViewerTab(tab)) return;
     const model = monaco.editor.getModels().find((m) => m.uri.toString() === pathToUri(tab.path));
     if (!model) return;
     // `getEditors()[0]` is whichever editor Monaco registered first, which is
@@ -2863,105 +2955,107 @@ export function App() {
 
   const applyEcosystemSwitch = useCallback(
     async (res: EcosystemSwitchResponse, restoreSaved = false) => {
-      for (const tab of stateRef.current.tabs) {
-        if (isSpid3rSource(tab.path)) lspRef.current?.closeDocument(pathToUri(tab.path));
-      }
-      dispatch({
-        type: 'resetWorkspace',
-        rootPath: res.workspace,
-        mode: res.project.mode,
-        projectName: res.project.name,
-        slug: res.project.slug,
-      });
-      lspRef.current?.restart(wsUrl('/lsp'));
-      aiRef.current?.reconnect();
-      window.dispatchEvent(
-        new CustomEvent('spid3r:workspace-switched', { detail: { rootPath: res.workspace, slug: res.project.slug } })
-      );
-
-      const treeRes = await api.listDir('.');
-      const toNode = (e: { name: string; path: string; isDir: boolean }) => ({
-        name: e.name,
-        path: e.path,
-        isDir: e.isDir,
-        children: e.isDir ? [] : undefined,
-        expanded: false,
-      });
-      dispatch({ type: 'setTree', tree: treeRes.items.map(toNode), rootPath: res.workspace });
-
+      // Read the target project's saved session BEFORE resetWorkspace changes
+      // the active slug; otherwise the persist effect can overwrite it with
+      // the reset state mid-switch.
       const savedProj = restoreSaved ? loadProjectSession(res.project.slug) : null;
-      const desiredTabs =
-        savedProj && Array.isArray(savedProj.tabs) && savedProj.tabs.length > 0 ? savedProj.tabs : res.openFiles;
-      let openedCount = 0;
-      const openedPaths: string[] = [];
-
-      for (const rel of desiredTabs) {
-        if (isPreviewTab(rel)) continue;
-        try {
-          const f = await api.readFile(rel);
-          const name = rel.split('/').pop() || rel;
-          openedCount += 1;
-          openedPaths.push(rel);
-          dispatch({
-            type: 'openTab',
-            tab: { path: rel, name, content: f.content, savedContent: f.content, language: languageForPath(rel) },
-          });
-          if (isSpid3rSource(rel)) {
-            setTimeout(() => lspRef.current?.openDocument(pathToUri(rel), f.content), 350);
-          }
-        } catch {
-          /* skip missing optional file */
+      switchingWorkspaceRef.current = true;
+      try {
+        for (const tab of stateRef.current.tabs) {
+          if (isSpid3rSource(tab.path)) lspRef.current?.closeDocument(pathToUri(tab.path));
         }
-      }
-      if (openedCount === 0 && desiredTabs !== res.openFiles) {
-        for (const rel of res.openFiles) {
+        dispatch({
+          type: 'resetWorkspace',
+          rootPath: res.workspace,
+          mode: res.project.mode,
+          projectName: res.project.name,
+          slug: res.project.slug,
+        });
+        lspRef.current?.restart(wsUrl('/lsp'));
+        aiRef.current?.reconnect();
+        window.dispatchEvent(
+          new CustomEvent('spid3r:workspace-switched', { detail: { rootPath: res.workspace, slug: res.project.slug } })
+        );
+
+        const treeRes = await api.listDir('.');
+        const toNode = (e: { name: string; path: string; isDir: boolean }) => ({
+          name: e.name,
+          path: e.path,
+          isDir: e.isDir,
+          children: e.isDir ? [] : undefined,
+          expanded: false,
+        });
+        dispatch({ type: 'setTree', tree: treeRes.items.map(toNode), rootPath: res.workspace });
+
+        const desiredTabs =
+          savedProj && Array.isArray(savedProj.tabs) && savedProj.tabs.length > 0 ? savedProj.tabs : res.openFiles;
+        let openedCount = 0;
+        const openedPaths: string[] = [];
+
+        for (const rel of desiredTabs) {
+          if (isPreviewTab(rel)) continue;
           try {
-            const f = await api.readFile(rel);
-            const name = rel.split('/').pop() || rel;
+            const tab = await loadTabFromPath(rel);
+            openedCount += 1;
             openedPaths.push(rel);
-            dispatch({
-              type: 'openTab',
-              tab: { path: rel, name, content: f.content, savedContent: f.content, language: languageForPath(rel) },
-            });
+            dispatch({ type: 'openTab', tab });
             if (isSpid3rSource(rel)) {
-              setTimeout(() => lspRef.current?.openDocument(pathToUri(rel), f.content), 350);
+              setTimeout(() => lspRef.current?.openDocument(pathToUri(rel), tab.content), 350);
             }
           } catch {
             /* skip missing optional file */
           }
         }
-      }
-      const nextActive =
-        savedProj?.activePath && openedPaths.includes(savedProj.activePath)
-          ? savedProj.activePath
-          : res.activeFile ?? openedPaths[0] ?? null;
-      if (nextActive) dispatch({ type: 'activateTab', path: nextActive });
-      if (savedProj?.splitPath && openedPaths.includes(savedProj.splitPath) && savedProj.splitPath !== nextActive) {
-        dispatch({ type: 'setSplitPath', path: savedProj.splitPath });
-      }
+        if (openedCount === 0 && desiredTabs !== res.openFiles) {
+          for (const rel of res.openFiles) {
+            try {
+              const tab = await loadTabFromPath(rel);
+              openedPaths.push(rel);
+              dispatch({ type: 'openTab', tab });
+              if (isSpid3rSource(rel)) {
+                setTimeout(() => lspRef.current?.openDocument(pathToUri(rel), tab.content), 350);
+              }
+            } catch {
+              /* skip missing optional file */
+            }
+          }
+        }
+        const nextActive =
+          savedProj?.activePath && openedPaths.includes(savedProj.activePath)
+            ? savedProj.activePath
+            : res.activeFile ?? openedPaths[0] ?? null;
+        if (nextActive) dispatch({ type: 'activateTab', path: nextActive });
+        if (savedProj?.splitPath && openedPaths.includes(savedProj.splitPath) && savedProj.splitPath !== nextActive) {
+          dispatch({ type: 'setSplitPath', path: savedProj.splitPath });
+        }
 
-      const eco = await api.ecosystemStatus().catch(() => null);
-      if (eco) setEcoProjects(eco.projects);
+        const eco = await api.ecosystemStatus().catch(() => null);
+        if (eco) setEcoProjects(eco.projects);
 
-      if (savedProj?.sidebarView) {
-        dispatch({ type: 'setSidebarView', view: savedProj.sidebarView });
-      } else if (
-        res.project.mode === 'mobile' ||
-        res.project.mode === 'native' ||
-        res.project.mode === 'web' ||
-        res.project.mode === 'combined'
-      ) {
-        dispatch({ type: 'setSidebarView', view: 'ecosystem' });
-      } else {
-        dispatch({ type: 'setSidebarView', view: 'explorer' });
+        if (savedProj?.sidebarView) {
+          dispatch({ type: 'setSidebarView', view: savedProj.sidebarView });
+        } else if (
+          res.project.mode === 'mobile' ||
+          res.project.mode === 'native' ||
+          res.project.mode === 'web' ||
+          res.project.mode === 'combined'
+        ) {
+          dispatch({ type: 'setSidebarView', view: 'ecosystem' });
+        } else {
+          dispatch({ type: 'setSidebarView', view: 'explorer' });
+        }
+        try {
+          window.localStorage.setItem('spid3r.ide.wizardDone', '1');
+        } catch {
+          /* ignore */
+        }
+        setWizardOpen(false);
+        toast(`Opened ${res.project.name} (${res.project.mode})`, 'success');
+      } finally {
+        switchingWorkspaceRef.current = false;
+        // Re-run the persist effect now that the final state has settled.
+        setSessionEpoch((e) => e + 1);
       }
-      try {
-        window.localStorage.setItem('spid3r.ide.wizardDone', '1');
-      } catch {
-        /* ignore */
-      }
-      setWizardOpen(false);
-      toast(`Opened ${res.project.name} (${res.project.mode})`, 'success');
     },
     [toast]
   );
@@ -3133,12 +3227,14 @@ export function App() {
   }, [state.sidebarVisible, state.sidebarView]);
 
   useEffect(() => {
+    // A workspace switch must not leave results from the previous workspace on
+    // screen: clear immediately and re-run the query against the new root.
+    setContentMatches([]);
+    setSearchTruncated(false);
+    setSearchError(null);
     if (!state.sidebarVisible || state.sidebarView !== 'search') return;
     const q = searchQuery.trim();
     if (!q) {
-      setContentMatches([]);
-      setSearchTruncated(false);
-      setSearchError(null);
       setSearchBusy(false);
       return;
     }
@@ -3173,7 +3269,17 @@ export function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [searchQuery, searchCase, searchWord, searchRegex, searchInclude, searchExclude, state.sidebarVisible, state.sidebarView]);
+  }, [
+    searchQuery,
+    searchCase,
+    searchWord,
+    searchRegex,
+    searchInclude,
+    searchExclude,
+    state.sidebarVisible,
+    state.sidebarView,
+    state.rootPath,
+  ]);
 
   const executeReplaceAll = useCallback(async () => {
     const q = searchQuery.trim();
@@ -5288,40 +5394,15 @@ export function App() {
       )}
 
       {aboutOpen && (
-        <div
-          className="scrim"
-          role="dialog"
-          aria-modal="true"
-          aria-label="About ANSNEW IDE"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setAboutOpen(false);
-          }}
-        >
-          <div className="modal" onMouseDown={(e) => e.stopPropagation()} data-testid="about-modal">
-            <div className="modal__head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <img src="/company_logo.png" alt="ANSNEW IDE Logo" className="about__logo" />
-                <div>
-                  <div className="modal__title">About ANSNEW IDE</div>
-                  <div className="modal__sub">Unified IDE for Spid3r, AppStudio, and Spid3rWeb</div>
-                </div>
-              </div>
-              <button className="mini" onClick={() => setAboutOpen(false)}>
-                Close
-              </button>
-            </div>
-            <div className="modal__body" style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-              <div><strong>IDE Version:</strong> 0.1.0</div>
-              <div><strong>Publisher:</strong> ANSNEW TECH.</div>
-              <div>
-                <strong>Spid3r Compiler:</strong>{' '}
-                {state.spid3rAvailable ? `v${state.spid3rVersion || 'installed'}` : 'Not installed / not linked'}
-              </div>
-              <div><strong>Active Workspace:</strong> {state.ecosystem.projectName} ({state.ecosystem.mode})</div>
-              <div><strong>Theme:</strong> {themeMode === 'dark' ? 'Dark Modern' : 'Light Modern'}</div>
-            </div>
-          </div>
-        </div>
+        <AboutModal
+          version="0.2.0"
+          spid3rAvailable={state.spid3rAvailable}
+          spid3rVersion={state.spid3rVersion}
+          projectName={state.ecosystem.projectName}
+          mode={state.ecosystem.mode}
+          themeMode={themeMode}
+          onClose={() => setAboutOpen(false)}
+        />
       )}
 
       {palette && (

@@ -1004,7 +1004,7 @@ export class AiClient {
     void (async () => {
       let bridgeUp = false;
       try {
-        const res = await fetch('/api/info', { signal: AbortSignal.timeout(2000) });
+        const res = await fetch('/api/info', { signal: AbortSignal.timeout(2000), cache: 'no-store' });
         const body = res.ok ? await res.json().catch(() => null) : null;
         bridgeUp = Boolean(body?.ok);
       } catch {
@@ -1132,7 +1132,7 @@ export class AiClient {
     models: AiModelInfo[];
     recommendation?: AiHardwareRecommendation;
   }> {
-    const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(timeoutMs), cache: 'no-store' });
     if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
     const body = await res.json();
     if (!body?.ok || !body?.status) throw new Error('REST status payload malformed');
@@ -1240,7 +1240,7 @@ export class AiClient {
   }> {
     try {
       // Prefer REST status to avoid opening a transient WebSocket when HTTP is healthy.
-      const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(5000) });
+      const res = await fetch('/api/ai/status', { signal: AbortSignal.timeout(5000), cache: 'no-store' });
       if (!res.ok) throw new Error(`REST status HTTP ${res.status}`);
       const body = await res.json();
       if (!body?.ok || !Array.isArray(body?.models)) throw new Error('REST status payload malformed');

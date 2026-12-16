@@ -24,22 +24,64 @@ export interface ExecResult {
   argv: string[];
 }
 
+/** Error carrying the HTTP status so callers can branch on specific failures (e.g. 415 binary). */
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+export interface BinaryFileInfo {
+  ok: boolean;
+  path: string;
+  name: string;
+  size: number;
+  previewBase64: string;
+  previewLength: number;
+  truncated: boolean;
+}
+
+export interface ReferenceStatus {
+  ok: boolean;
+  installed: boolean;
+  repo: string;
+  branch: string;
+  commit: string | null;
+  shortCommit: string | null;
+  commitUpdatedAt: string | null;
+  syncedAt: string | null;
+  docsCount: number;
+  examplesCount: number;
+  docsBytes: number;
+  examplesBytes: number;
+  syncing: boolean;
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  autoSyncMs: number;
+  updated?: boolean;
+}
+
 async function parseJsonResponse<T extends { ok?: boolean; error?: string }>(res: Response, fallbackMsg: string): Promise<T> {
   const text = await res.text();
   let json: T;
   try {
     json = JSON.parse(text) as T;
   } catch {
-    throw new Error(`${fallbackMsg} (HTTP ${res.status} ${res.statusText || 'error'})`);
+    throw new ApiError(`${fallbackMsg} (HTTP ${res.status} ${res.statusText || 'error'})`, res.status);
   }
   if (!res.ok || json.ok === false) {
-    throw new Error(json.error || `${fallbackMsg} (HTTP ${res.status})`);
+    throw new ApiError(json.error || `${fallbackMsg} (HTTP ${res.status})`, res.status);
   }
   return json;
 }
 
 async function get<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  // Every endpoint here returns live workspace state; the desktop shell keeps a
+  // persistent browser profile, so never let a response be served from cache.
+  const res = await fetch(url, { cache: 'no-store' });
   return parseJsonResponse<T & { ok?: boolean; error?: string }>(res, `request failed: ${url}`);
 }
 
@@ -48,6 +90,7 @@ async function post<T>(url: string, body: unknown): Promise<T> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    cache: 'no-store',
   });
   return parseJsonResponse<T & { ok?: boolean; error?: string }>(res, `request failed: ${url}`);
 }
@@ -293,6 +336,10 @@ export interface EcosystemServerResponse {
 export const api = {
   info: () => get<InfoResponse>('/api/info'),
 
+  referenceStatus: () => get<ReferenceStatus>('/api/reference/status'),
+
+  referenceSync: (force = false) => post<ReferenceStatus>('/api/reference/sync', { force }),
+
   listDir: (path: string, showHidden = false) =>
     get<{ ok: boolean; path: string; items: FsEntry[] }>(
       `/api/fs/list?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=1' : ''}`
@@ -305,6 +352,9 @@ export const api = {
 
   readFile: (path: string) =>
     get<{ ok: boolean; path: string; content: string }>(`/api/fs/read?path=${encodeURIComponent(path)}`),
+
+  binaryInfo: (path: string) =>
+    get<BinaryFileInfo>(`/api/fs/binary?path=${encodeURIComponent(path)}`),
 
   writeFile: (path: string, content: string) => post<{ ok: boolean }>('/api/fs/write', { path, content }),
 

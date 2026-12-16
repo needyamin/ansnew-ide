@@ -748,16 +748,38 @@ namespace Spid3rIDE
             _trayIcon = new NotifyIcon();
             _trayIcon.Text = "ANSNEW IDE (" + _appUrl + ")";
             _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.Icon = LoadTrayIcon();
             _trayIcon.Visible = true;
             _trayIcon.DoubleClick += delegate { OpenIdeWindow(_appUrl); };
+        }
 
+        /// <summary>
+        /// Loads the compact 4-shape tray mark embedded in this executable so it
+        /// stays legible at tray size (the exe's own icon remains the company logo).
+        /// </summary>
+        private static Icon LoadTrayIcon()
+        {
             try
             {
-                _trayIcon.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("Spid3rIDE.tray.ico"))
+                {
+                    if (stream != null)
+                    {
+                        return new Icon(stream, SystemInformation.SmallIconSize);
+                    }
+                }
             }
             catch
             {
-                _trayIcon.Icon = SystemIcons.Application;
+            }
+
+            try
+            {
+                return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            }
+            catch
+            {
+                return SystemIcons.Application;
             }
         }
 

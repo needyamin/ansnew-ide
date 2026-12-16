@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { isPreviewTab, useIde, isDirty } from '../state/ide';
+import { isPreviewTab, useIde, isDirty, type TabKind } from '../state/ide';
 import { isSpid3rSource } from './Editor';
+import { isMarkdownPath, isMediaPath } from '../lib/file-viewers';
 import { Codicon } from './icons';
 
 interface Props {
@@ -40,10 +41,21 @@ function fileIconColor(name: string): string {
   if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return '#3178C6';
   if (lower.endsWith('.html')) return '#E37933';
   if (lower.endsWith('.json')) return '#CBCB41';
-  if (lower.endsWith('.md')) return '#519ABA';
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return '#519ABA';
   if (lower.endsWith('.css') || lower.endsWith('.scss')) return '#42A5F5';
   if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.jsx')) return '#F1E05A';
+  if (isMediaPath(lower)) return '#C586C0';
   return 'var(--fg-secondary)';
+}
+
+function tabIconName(tab: { path: string; kind?: TabKind; previewTarget?: 'web' | 'mobile-preview' }): string {
+  if (isPreviewTab(tab)) {
+    return tab.previewTarget === 'mobile-preview' ? 'device-mobile' : 'globe';
+  }
+  if (tab.kind === 'media') return 'file-media';
+  if (tab.kind === 'binary') return 'file-binary';
+  if (isMarkdownPath(tab.path)) return 'markdown';
+  return 'file-code';
 }
 
 export function Tabs({
@@ -164,16 +176,7 @@ export function Tabs({
               title={tab.path}
             >
               <span className="tab__icon" style={{ color: isPreviewTab(tab) ? 'var(--accent)' : fileIconColor(tab.name) }}>
-                <Codicon
-                  name={
-                    isPreviewTab(tab)
-                      ? tab.previewTarget === 'mobile-preview'
-                        ? 'device-mobile'
-                        : 'globe'
-                      : 'file-code'
-                  }
-                  size={14}
-                />
+                <Codicon name={tabIconName(tab)} size={14} />
               </span>
               <span className="tab__name">{tab.name}</span>
               {tab.pinned && (
@@ -311,18 +314,7 @@ export function Tabs({
                   }}
                 >
                   <span className="menu__icon" style={{ color: isPreviewTab(t) ? 'var(--accent)' : fileIconColor(t.name) }}>
-                    <Codicon
-                      name={
-                        t.pinned
-                          ? 'pin'
-                          : isPreviewTab(t)
-                            ? t.previewTarget === 'mobile-preview'
-                              ? 'device-mobile'
-                              : 'globe'
-                            : 'file-code'
-                      }
-                      size={13}
-                    />
+                    <Codicon name={t.pinned ? 'pin' : tabIconName(t)} size={13} />
                   </span>
                   <span className="menu__label">{t.name}</span>
                   {isDirty(t) && <span className="tab-overflow__dirty">●</span>}

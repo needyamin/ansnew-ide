@@ -6,8 +6,12 @@ import { normalizeCodeText, recordEditorCopy } from '../lib/editor-clipboard';
 import { pathToUri } from '../lib/uri';
 import { detectCodeIssues, findFunctionsInSource } from '../lib/magic-fix';
 import { isMagicFixEnabled, type IdeSettings } from '../lib/settings';
-import { isPreviewTab, useIde, type OpenTab } from '../state/ide';
+import { isPreviewTab, isViewerTab, useIde, type OpenTab } from '../state/ide';
 import { PreviewTabView } from './PreviewTabView';
+import { MediaTabView } from './MediaTabView';
+import { BinaryTabView } from './BinaryTabView';
+import { MarkdownTabView } from './MarkdownTabView';
+import { isMarkdownPath } from '../lib/file-viewers';
 import { Codicon, IconBigLogo } from './icons';
 
 let quickFixRegistered = false;
@@ -337,6 +341,9 @@ export function Editor({
   onToast,
 }: Props) {
   const [dropTargetPane, setDropTargetPane] = useState<'primary' | 'split' | null>(null);
+  // Markdown files open rendered; Source shows the Monaco model underneath.
+  const [mdPrimaryMode, setMdPrimaryMode] = useState<'preview' | 'source'>('preview');
+  const [mdSplitMode, setMdSplitMode] = useState<'preview' | 'source'>('preview');
   const hostRef = useRef<HTMLDivElement>(null);
   const splitHostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
@@ -739,7 +746,7 @@ export function Editor({
     if (!editor) return;
 
     const tab = state.tabs.find((t) => t.path === state.activePath);
-    if (!tab || isPreviewTab(tab)) {
+    if (!tab || isPreviewTab(tab) || isViewerTab(tab)) {
       if (currentPathRef.current) {
         viewStatesRef.current.set(currentPathRef.current, editor.saveViewState());
       }
@@ -781,7 +788,7 @@ export function Editor({
     const col = decorationsRef.current;
     const editor = editorRef.current;
     const activeTabObj = state.tabs.find((t) => t.path === state.activePath);
-    if (!col || !editor || !state.activePath || isPreviewTab(activeTabObj) || !editor.getModel()) {
+    if (!col || !editor || !state.activePath || isPreviewTab(activeTabObj) || isViewerTab(activeTabObj) || !editor.getModel()) {
       col?.clear();
       return;
     }
@@ -813,7 +820,7 @@ export function Editor({
   // Split editor lifecycle (F18)
   useEffect(() => {
     const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
-    if (!splitTab || isPreviewTab(splitTab) || !splitHostRef.current) {
+    if (!splitTab || isPreviewTab(splitTab) || isViewerTab(splitTab) || !splitHostRef.current) {
       if (focusedPaneRef.current === 'split') focusedPaneRef.current = 'primary';
       splitBindingsRef.current.forEach((d) => d.dispose());
       splitBindingsRef.current = [];
@@ -1111,6 +1118,23 @@ export function Editor({
   const splitTab = state.splitPath ? state.tabs.find((t) => t.path === state.splitPath) : null;
   const activeIsPreview = Boolean(activeTab && isPreviewTab(activeTab));
   const splitIsPreview = Boolean(splitTab && isPreviewTab(splitTab));
+  const activeIsMedia = Boolean(activeTab && activeTab.kind === 'media');
+  const splitIsMedia = Boolean(splitTab && splitTab.kind === 'media');
+  const activeIsBinary = Boolean(activeTab && activeTab.kind === 'binary');
+  const splitIsBinary = Boolean(splitTab && splitTab.kind === 'binary');
+  const activeIsMarkdown = Boolean(
+    activeTab && !activeIsPreview && !isViewerTab(activeTab) && isMarkdownPath(activeTab.path)
+  );
+  const splitIsMarkdown = Boolean(
+    splitTab && !splitIsPreview && !isViewerTab(splitTab) && isMarkdownPath(splitTab.path)
+  );
+
+  useEffect(() => {
+    setMdPrimaryMode('preview');
+  }, [state.activePath]);
+  useEffect(() => {
+    setMdSplitMode('preview');
+  }, [state.splitPath]);
 
   return (
     <div className="editorwrap">
@@ -1120,10 +1144,23 @@ export function Editor({
         style={{ display: activeTab ? 'flex' : 'none' }}
       >
         <div className="editor-split__primary">
+          {activeTab && activeIsMarkdown && (
+            <MarkdownTabView
+              tab={activeTab}
+              mode={mdPrimaryMode}
+              onModeChange={setMdPrimaryMode}
+              onOpenFile={onOpenFile}
+            />
+          )}
           <div
             ref={hostRef}
             className={`editor-host${dropTargetPane === 'primary' ? ' is-code-drop-target' : ''}`}
-            style={{ display: activeIsPreview ? 'none' : undefined }}
+            style={{
+              display:
+                activeIsPreview || isViewerTab(activeTab) || (activeIsMarkdown && mdPrimaryMode === 'preview')
+                  ? 'none'
+                  : undefined,
+            }}
             onDragOver={(e) => handleEditorDragOver(e, 'primary')}
             onDragLeave={(e) => {
               if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTargetPane(null);
@@ -1145,6 +1182,8 @@ export function Editor({
               onToast={onToast}
             />
           )}
+          {activeTab && activeIsMedia && <MediaTabView tab={activeTab} />}
+          {activeTab && activeIsBinary && <BinaryTabView tab={activeTab} />}
         </div>
         {activeTab && splitTab && (
           <div className="editor-split__secondary">
@@ -1184,16 +1223,31 @@ export function Editor({
                 }
                 onToast={onToast}
               />
+            ) : splitIsMedia ? (
+              <MediaTabView tab={splitTab} />
+            ) : splitIsBinary ? (
+              <BinaryTabView tab={splitTab} />
             ) : (
-              <div
-                ref={splitHostRef}
-                className={`editor-host editor-host--split${dropTargetPane === 'split' ? ' is-code-drop-target' : ''}`}
-                onDragOver={(e) => handleEditorDragOver(e, 'split')}
-                onDragLeave={(e) => {
-                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTargetPane(null);
-                }}
-                onDrop={(e) => handleEditorDrop(e, 'split')}
-              />
+              <>
+                {splitIsMarkdown && (
+                  <MarkdownTabView
+                    tab={splitTab}
+                    mode={mdSplitMode}
+                    onModeChange={setMdSplitMode}
+                    onOpenFile={onOpenFile}
+                  />
+                )}
+                <div
+                  ref={splitHostRef}
+                  className={`editor-host editor-host--split${dropTargetPane === 'split' ? ' is-code-drop-target' : ''}`}
+                  style={{ display: splitIsMarkdown && mdSplitMode === 'preview' ? 'none' : undefined }}
+                  onDragOver={(e) => handleEditorDragOver(e, 'split')}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTargetPane(null);
+                  }}
+                  onDrop={(e) => handleEditorDrop(e, 'split')}
+                />
+              </>
             )}
           </div>
         )}

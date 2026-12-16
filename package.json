@@ -1,6 +1,6 @@
 {
   "name": "spid3r-ide",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "A VSCode-like IDE for the Spid3r language",
   "type": "module",
@@ -37,7 +37,8 @@
     "test:live": "node scripts/run-verify.mjs scripts/phase14/live-qwen.mjs",
     "test:e2e": "node scripts/e2e/run.mjs all",
     "test:all": "npm run typecheck && npm run test:engine && npm run test:bridge && npm run test:editing && npm run test:providers && npm run test:language && npm run test:security && npm run test:e2e",
-    "test": "node scripts/phase11/run.mjs"
+    "test": "node scripts/phase11/run.mjs",
+    "test:reference": "node scripts/test-spid3r-reference.mjs"
   },
   "dependencies": {
     "@vscode/codicons": "^0.0.46-24",

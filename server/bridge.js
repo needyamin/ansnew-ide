@@ -15,7 +15,7 @@
 import express from 'express';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { createWriteStream, realpathSync, readdirSync, statSync, watch as fsWatch, existsSync } from 'node:fs';
+import { createReadStream, createWriteStream, realpathSync, readdirSync, statSync, watch as fsWatch, existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +36,12 @@ import { applyPatch } from './ai/patch.js';
 import { invalidateWorkspaceSymbolGraph } from './ai/symbol-graph.js';
 import { createEcosystemManager } from './ecosystem.js';
 import { createToolchainManager } from './toolchain-manager.js';
+import {
+  referenceStatus,
+  syncReference,
+  searchReference,
+  startReferenceAutoSync,
+} from './spid3r-reference.js';
 import {
   getGitStatus,
   getGitDiff,
@@ -115,6 +121,17 @@ app.use((req, res, next) => {
   if (origin && !isAllowedOrigin(origin)) {
     return res.status(403).json({ ok: false, error: 'forbidden origin' });
   }
+  next();
+});
+
+/**
+ * The desktop app runs inside a persistent browser profile, so an API response
+ * that lands in the HTTP cache outlives a bridge restart and would keep showing
+ * an old workspace's data. Live state must never be cached.
+ */
+app.use('/api', (_req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
   next();
 });
 
@@ -291,6 +308,30 @@ app.post('/api/ecosystem/select', async (req, res) => {
   } catch (err) {
     bindWorkspaceWatcher();
     fail(res, err);
+  }
+});
+
+app.get('/api/reference/status', (_req, res) => {
+  res.json(referenceStatus());
+});
+
+app.post('/api/reference/sync', async (req, res) => {
+  try {
+    const result = await syncReference({ force: Boolean(req.body?.force) });
+    res.json(result);
+  } catch (err) {
+    fail(res, err, 502);
+  }
+});
+
+app.get('/api/reference/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').slice(0, 500);
+    const limit = Math.max(1, Math.min(20, Number(req.query.limit) || 8));
+    const out = await searchReference(q, { limit });
+    res.json({ ok: true, query: q, ...out });
+  } catch (err) {
+    fail(res, err, 500);
   }
 });
 
@@ -1058,6 +1099,178 @@ app.get('/api/fs/read', async (req, res) => {
     res.json({ ok: true, path: req.query.path, content: buf.toString('utf8') });
   } catch (err) {
     fail(res, err, 404);
+  }
+});
+
+/**
+ * Streams previewable media (images, audio, video, PDF) for the tab viewers.
+ *
+ * `/api/fs/read` intentionally rejects binaries; the media viewer needs raw
+ * bytes instead. Only an allow-list of extensions is served, with `nosniff`
+ * and (for SVG, which can carry script) a sandbox CSP so opening the URL
+ * directly can never execute workspace content in the bridge's origin.
+ * Range requests are honoured so `<video>`/`<audio>` can seek.
+ */
+const MEDIA_MIME_TYPES = new Map([
+  ['.png', 'image/png'],
+  ['.jpg', 'image/jpeg'],
+  ['.jpeg', 'image/jpeg'],
+  ['.gif', 'image/gif'],
+  ['.webp', 'image/webp'],
+  ['.bmp', 'image/bmp'],
+  ['.ico', 'image/x-icon'],
+  ['.avif', 'image/avif'],
+  ['.svg', 'image/svg+xml'],
+  ['.mp3', 'audio/mpeg'],
+  ['.wav', 'audio/wav'],
+  ['.ogg', 'audio/ogg'],
+  ['.oga', 'audio/ogg'],
+  ['.m4a', 'audio/mp4'],
+  ['.aac', 'audio/aac'],
+  ['.flac', 'audio/flac'],
+  ['.opus', 'audio/ogg'],
+  ['.weba', 'audio/webm'],
+  ['.mp4', 'video/mp4'],
+  ['.m4v', 'video/mp4'],
+  ['.webm', 'video/webm'],
+  ['.ogv', 'video/ogg'],
+  ['.mov', 'video/quicktime'],
+  ['.mkv', 'video/x-matroska'],
+  ['.pdf', 'application/pdf'],
+]);
+
+app.get('/api/fs/media', async (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    const ext = path.extname(file).toLowerCase();
+    const mime = MEDIA_MIME_TYPES.get(ext);
+    if (!mime) throw withStatus(`unsupported media type: ${ext || '(none)'}`, 415);
+    let stat;
+    try {
+      stat = await fs.stat(file);
+    } catch (err) {
+      if (err?.code === 'ENOENT') throw withStatus(`file not found: ${req.query.path}`, 404);
+      throw err;
+    }
+    if (!stat.isFile()) throw withStatus(`not a file: ${req.query.path}`, 400);
+
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', 'inline');
+    if (ext === '.svg') {
+      // An SVG opened directly in a browser tab is a same-origin document;
+      // sandboxing it keeps any embedded script from calling the bridge API.
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    }
+
+    const pipe = (stream) => {
+      stream.on('error', () => res.destroy());
+      stream.pipe(res);
+    };
+
+    const rangeHeader = req.headers.range;
+    if (rangeHeader) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(String(rangeHeader).trim());
+      if (match && (match[1] || match[2])) {
+        let start;
+        let end;
+        if (match[1] === '') {
+          const suffix = Number(match[2]);
+          start = Math.max(0, stat.size - suffix);
+          end = stat.size - 1;
+        } else {
+          start = Number(match[1]);
+          end = match[2] === '' ? stat.size - 1 : Math.min(Number(match[2]), stat.size - 1);
+        }
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= stat.size) {
+          res.status(416);
+          res.setHeader('Content-Range', `bytes */${stat.size}`);
+          res.end();
+          return;
+        }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        pipe(createReadStream(file, { start, end }));
+        return;
+      }
+    }
+
+    res.setHeader('Content-Length', String(stat.size));
+    pipe(createReadStream(file));
+  } catch (err) {
+    if (!res.headersSent) fail(res, err, 404);
+    else res.end();
+  }
+});
+
+const BINARY_PREVIEW_BYTES = 1024;
+
+/**
+ * Metadata + hex preview for files `/api/fs/read` refuses as UTF-8 text.
+ * Reads only the first KiB so multi-megabyte binaries (.wasm, .exe, archives)
+ * stay cheap to inspect in the binary tab.
+ */
+app.get('/api/fs/binary', async (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    let stat;
+    try {
+      stat = await fs.stat(file);
+    } catch (err) {
+      if (err?.code === 'ENOENT') throw withStatus(`file not found: ${req.query.path}`, 404);
+      throw err;
+    }
+    if (!stat.isFile()) throw withStatus(`not a file: ${req.query.path}`, 400);
+    const length = Math.min(stat.size, BINARY_PREVIEW_BYTES);
+    const buf = Buffer.alloc(length);
+    if (length > 0) {
+      const handle = await fs.open(file, 'r');
+      try {
+        await handle.read(buf, 0, length, 0);
+      } finally {
+        await handle.close();
+      }
+    }
+    res.json({
+      ok: true,
+      path: req.query.path,
+      name: path.basename(file),
+      size: stat.size,
+      previewBase64: buf.toString('base64'),
+      previewLength: length,
+      truncated: stat.size > length,
+    });
+  } catch (err) {
+    fail(res, err, 404);
+  }
+});
+
+/** Raw byte download for binary files the text viewer cannot render. */
+app.get('/api/fs/download', async (req, res) => {
+  try {
+    const file = safeResolve(req.query.path);
+    let stat;
+    try {
+      stat = await fs.stat(file);
+    } catch (err) {
+      if (err?.code === 'ENOENT') throw withStatus(`file not found: ${req.query.path}`, 404);
+      throw err;
+    }
+    if (!stat.isFile()) throw withStatus(`not a file: ${req.query.path}`, 400);
+    const name = path.basename(file);
+    const asciiName = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Disposition', `attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.setHeader('Content-Length', String(stat.size));
+    const stream = createReadStream(file);
+    stream.on('error', () => res.destroy());
+    stream.pipe(res);
+  } catch (err) {
+    if (!res.headersSent) fail(res, err, 404);
+    else res.end();
   }
 });
 
@@ -2375,6 +2588,9 @@ server.listen(PORT, HOST, async () => {
   // Resolve the toolchain version once, in the background, so the health
   // endpoint never has to spawn anything (see /api/info).
   primeSpid3rVersion();
+  // Keep the local Spid3r docs/examples mirror fresh in the background
+  // (unref'd timer; failures are swallowed and retried on the next tick).
+  startReferenceAutoSync();
   await fs.mkdir(DEFAULT_WORKSPACE_ROOT, { recursive: true }).catch(() => {});
   bindWorkspaceWatcher();
   const { bin, source } = resolveSpid3rBin();

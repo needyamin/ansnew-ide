@@ -60,7 +60,12 @@ export function languageLabel(path: string | null, override?: string | null): st
   if (lower.endsWith('.scss')) return 'SCSS';
   if (lower.endsWith('.less')) return 'Less';
   if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'YAML';
-  if (lower.endsWith('.xml') || lower.endsWith('.svg')) return 'XML';
+  if (lower.endsWith('.xml')) return 'XML';
+  if (/\.(png|jpe?g|gif|webp|bmp|ico|avif|svg)$/i.test(lower)) return 'Image';
+  if (/\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|weba)$/i.test(lower)) return 'Audio';
+  if (/\.(mp4|m4v|webm|ogv|mov|mkv)$/i.test(lower)) return 'Video';
+  if (lower.endsWith('.pdf')) return 'PDF';
+  if (lower.endsWith('.wasm')) return 'WebAssembly';
   if (lower.endsWith('.sql')) return 'SQL';
   if (lower.endsWith('.py')) return 'Python';
   if (lower.endsWith('.rs')) return 'Rust';

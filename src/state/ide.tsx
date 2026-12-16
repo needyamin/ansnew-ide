@@ -16,7 +16,7 @@ export type Engine = 'tree' | 'vm' | 'native';
 export type JitMode = 'off' | 'auto' | 'eager';
 export type SidebarView = 'explorer' | 'search' | 'git' | 'outline' | 'run' | 'ecosystem';
 export type PanelTab = 'problems' | 'output' | 'terminal' | 'bytecode' | 'profile';
-export type TabKind = 'file' | 'preview';
+export type TabKind = 'file' | 'preview' | 'media' | 'binary';
 
 export const PREVIEW_TAB_WEB = '__preview__:web';
 export const PREVIEW_TAB_MOBILE = '__preview__:mobile-preview';
@@ -25,6 +25,11 @@ export function isPreviewTab(tabOrPath: Pick<OpenTab, 'path' | 'kind'> | string 
   if (!tabOrPath) return false;
   if (typeof tabOrPath === 'string') return tabOrPath.startsWith('__preview__:');
   return tabOrPath.kind === 'preview' || tabOrPath.path.startsWith('__preview__:');
+}
+
+/** Media and binary tabs are rendered by read-only viewers, never bound to a Monaco text model. */
+export function isViewerTab(tab: Pick<OpenTab, 'kind'> | null | undefined): boolean {
+  return tab?.kind === 'media' || tab?.kind === 'binary';
 }
 
 /**

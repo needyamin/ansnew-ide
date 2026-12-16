@@ -7,7 +7,7 @@
  *   - SHA-256 checksums (`deliverables/SHA256SUMS.txt`)
  *
  * Usage:
- *   node scripts/build-installers.mjs [--version 0.1.0] [--target nsis|msix|all] [--skip-build] [--no-zip] [--no-sign]
+ *   node scripts/build-installers.mjs [--version 0.2.0] [--target nsis|msix|all] [--skip-build] [--no-zip] [--no-sign]
  */
 import crypto from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -87,7 +87,7 @@ function parseArgs(argv) {
 }
 
 function normalizeVersions(rawVersion) {
-  const clean = String(rawVersion || '0.1.0').trim().replace(/^v/i, '');
+  const clean = String(rawVersion || '0.2.0').trim().replace(/^v/i, '');
   const coreMatch = /^(\d+)\.(\d+)\.(\d+)(?:\.(\d+))?/.exec(clean);
   if (!coreMatch) {
     throw new Error(`Invalid semantic version "${rawVersion}"`);
@@ -208,6 +208,7 @@ function copyDirFiltered(src, dst, filterFn = () => true) {
 function ensureIconsReady() {
   const requiredAssets = [
     path.join(ASSETS_DIR, 'spid3r-ide.ico'),
+    path.join(ASSETS_DIR, 'tray.ico'),
     path.join(ASSETS_DIR, 'nsis-header.bmp'),
     path.join(ASSETS_DIR, 'nsis-welcome.bmp'),
     path.join(MSIX_ASSETS_DIR, 'StoreLogo.png'),
@@ -224,7 +225,7 @@ function ensureIconsReady() {
   }
 }
 
-function compileLauncher(cscExe, versions, outExePath, iconPath) {
+function compileLauncher(cscExe, versions, outExePath, iconPath, trayIconPath) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'spid3r-csc-'));
   try {
     const asmInfoPath = path.join(tmpDir, 'AssemblyInfo.cs');
@@ -251,6 +252,8 @@ function compileLauncher(cscExe, versions, outExePath, iconPath) {
       '/platform:x64',
       '/optimize+',
       `/win32icon:${iconPath}`,
+      // Compact 4-shape mark used only for the system tray icon (main exe icon stays the company logo).
+      `/resource:${trayIconPath},Spid3rIDE.tray.ico`,
       '/r:System.Windows.Forms.dll',
       '/r:System.Drawing.dll',
       `/out:${outExePath}`,
@@ -555,7 +558,13 @@ async function main() {
 
     const compiledExe = path.join(tmpSignDir, 'ANSNEWIDE.exe');
     console.log(`· compiling native Windows launcher (v${versions.fourPart})`);
-    compileLauncher(cscExe, versions, compiledExe, path.join(ASSETS_DIR, 'spid3r-ide.ico'));
+    compileLauncher(
+      cscExe,
+      versions,
+      compiledExe,
+      path.join(ASSETS_DIR, 'spid3r-ide.ico'),
+      path.join(ASSETS_DIR, 'tray.ico')
+    );
     if (signing && signtoolExe) {
       signBinary(signtoolExe, compiledExe, signing);
     }

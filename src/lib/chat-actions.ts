@@ -182,12 +182,13 @@ export function parseSpid3rCommand(raw: string): ParsedSpid3rCommand {
     }
 
     if (!file) return { valid: false, displayCommand, reason: 'Missing file path for `spid3r run`' };
-    if (!isSafeWorkspacePath(file)) return { valid: false, displayCommand, reason: `Unsafe path: ${file}` };
+    const normFile = normalizeWorkspacePath(file);
+    if (!isSafeWorkspacePath(normFile)) return { valid: false, displayCommand, reason: `Unsafe path: ${file}` };
     return {
       valid: true,
       displayCommand,
       action: prof ? 'run-prof' : cov ? 'run-coverage' : 'run',
-      file,
+      file: normFile,
       engine,
       jit,
     };
@@ -210,12 +211,13 @@ export function parseSpid3rCommand(raw: string): ParsedSpid3rCommand {
       else return { valid: false, displayCommand, reason: `Unexpected argument: ${t}` };
     }
     if (!file) return { valid: false, displayCommand, reason: `Missing file path for spid3r ${sub}` };
-    if (!isSafeWorkspacePath(file)) return { valid: false, displayCommand, reason: `Unsafe path: ${file}` };
+    const normFile = normalizeWorkspacePath(file);
+    if (!isSafeWorkspacePath(normFile)) return { valid: false, displayCommand, reason: `Unsafe path: ${file}` };
     return {
       valid: true,
       displayCommand,
       action: sub === 'bundle' ? 'bundle-wasm' : sub,
-      file,
+      file: normFile,
     };
   }
 

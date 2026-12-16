@@ -5,6 +5,8 @@
  *   - installer/assets/nsis-header.bmp (150x57, 24-bit BMP for MUI2 header)
  *   - installer/assets/nsis-welcome.bmp (164x314, 24-bit BMP for MUI2 welcome/finish)
  *   - installer/assets/msix/*.png (Store, Square44/150/310, targetsize, Wide310x150, SplashScreen)
+ *   - installer/assets/tray.ico (tight-cropped company logo, DIB ICO: 16..64 px, for the system tray)
+ *   - public/favicon.ico + public/favicon-32x32.png (tight-cropped company logo for browser tab)
  *
  * If `public/company_logo.png` is missing, generates a fallback 512x512 RGBA PNG first.
  *
@@ -15,6 +17,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -23,6 +26,8 @@ const ASSETS_DIR = path.join(ROOT, 'installer', 'assets');
 const MSIX_ASSETS_DIR = path.join(ASSETS_DIR, 'msix');
 
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
+const TRAY_ICO_SIZES = [16, 20, 24, 32, 40, 48, 64];
+const FAVICON_SIZES = [16, 32, 48];
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function ensureDir(dir) {
@@ -97,6 +102,174 @@ function validateIco(icoPath, expectedCount) {
     const frame = buf.subarray(dataOffset, dataOffset + size);
     if (!frame.subarray(0, 8).equals(PNG_MAGIC)) {
       throw new Error(`ICO frame ${i} does not start with PNG magic bytes`);
+    }
+  }
+}
+
+/**
+ * Decode an 8-bit RGB/RGBA PNG (as written by System.Drawing) into top-down RGBA.
+ */
+function decodePngToRgba(pngBuf) {
+  if (!pngBuf.subarray(0, 8).equals(PNG_MAGIC)) throw new Error('Not a PNG buffer');
+  let off = 8;
+  let width = 0;
+  let height = 0;
+  let colorType = 0;
+  const idat = [];
+  while (off < pngBuf.length) {
+    const len = pngBuf.readUInt32BE(off);
+    const type = pngBuf.toString('ascii', off + 4, off + 8);
+    const data = pngBuf.subarray(off + 8, off + 8 + len);
+    if (type === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      if (data[8] !== 8) throw new Error(`Unsupported PNG bit depth: ${data[8]}`);
+      colorType = data[9];
+    } else if (type === 'IDAT') {
+      idat.push(data);
+    } else if (type === 'IEND') {
+      break;
+    }
+    off += 12 + len;
+  }
+  const channels = colorType === 6 ? 4 : colorType === 2 ? 3 : 0;
+  if (!channels) throw new Error(`Unsupported PNG color type: ${colorType}`);
+
+  const raw = zlib.inflateSync(Buffer.concat(idat));
+  const stride = width * channels;
+  const pixels = Buffer.alloc(height * stride);
+  let pos = 0;
+  for (let y = 0; y < height; y += 1) {
+    const filter = raw[pos++];
+    for (let x = 0; x < stride; x += 1) {
+      const cur = raw[pos++];
+      const a = x >= channels ? pixels[y * stride + x - channels] : 0;
+      const b = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const c = x >= channels && y > 0 ? pixels[(y - 1) * stride + x - channels] : 0;
+      let v;
+      if (filter === 0) v = cur;
+      else if (filter === 1) v = cur + a;
+      else if (filter === 2) v = cur + b;
+      else if (filter === 3) v = cur + ((a + b) >> 1);
+      else {
+        const p = a + b - c;
+        const pa = Math.abs(p - a);
+        const pb = Math.abs(p - b);
+        const pc = Math.abs(p - c);
+        v = cur + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c);
+      }
+      pixels[y * stride + x] = v & 255;
+    }
+  }
+
+  const rgba = Buffer.alloc(width * height * 4);
+  for (let i = 0; i < width * height; i += 1) {
+    rgba[i * 4] = pixels[i * channels];
+    rgba[i * 4 + 1] = pixels[i * channels + 1];
+    rgba[i * 4 + 2] = pixels[i * channels + 2];
+    rgba[i * 4 + 3] = channels === 4 ? pixels[i * channels + 3] : 255;
+  }
+  return { width, height, rgba };
+}
+
+/**
+ * Encode a frame as an uncompressed 32-bit DIB. The .NET Framework `Icon`
+ * class used by the C# launcher loads DIB frames reliably (PNG-compressed
+ * frames can fail), so the tray ICO uses this format.
+ */
+function buildDibFrame(size, rgba) {
+  const header = Buffer.alloc(40);
+  header.writeUInt32LE(40, 0); // biSize
+  header.writeInt32LE(size, 4); // biWidth
+  header.writeInt32LE(size * 2, 8); // biHeight (XOR + AND)
+  header.writeUInt16LE(1, 12); // biPlanes
+  header.writeUInt16LE(32, 14); // biBitCount
+  header.writeUInt32LE(0, 16); // BI_RGB
+  header.writeUInt32LE(size * size * 4, 20); // biSizeImage
+
+  const xor = Buffer.alloc(size * size * 4);
+  for (let y = 0; y < size; y += 1) {
+    const srcRow = y * size * 4;
+    const dstRow = (size - 1 - y) * size * 4; // bottom-up
+    for (let x = 0; x < size; x += 1) {
+      const s = srcRow + x * 4;
+      const d = dstRow + x * 4;
+      xor[d] = rgba[s + 2]; // B
+      xor[d + 1] = rgba[s + 1]; // G
+      xor[d + 2] = rgba[s]; // R
+      xor[d + 3] = rgba[s + 3]; // A
+    }
+  }
+
+  const maskStride = Math.ceil(size / 32) * 4;
+  const and = Buffer.alloc(maskStride * size);
+  for (let y = 0; y < size; y += 1) {
+    const srcRow = y * size * 4;
+    const dstRow = (size - 1 - y) * maskStride; // bottom-up
+    for (let x = 0; x < size; x += 1) {
+      if (rgba[srcRow + x * 4 + 3] < 128) {
+        and[dstRow + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+  }
+
+  return Buffer.concat([header, xor, and]);
+}
+
+function buildIcoFromPngFiles(pngFrames, outIcoPath) {
+  const frames = pngFrames.map(({ size, data }) => {
+    const { width, height, rgba } = decodePngToRgba(data);
+    if (width !== size || height !== size) {
+      throw new Error(`Frame for ${size}px decoded as ${width}x${height}`);
+    }
+    return { size, data: buildDibFrame(size, rgba) };
+  });
+
+  const header = Buffer.alloc(6);
+  header.writeUInt16LE(0, 0);
+  header.writeUInt16LE(1, 2);
+  header.writeUInt16LE(frames.length, 4);
+
+  const entries = [];
+  const blobs = [];
+  let offset = 6 + frames.length * 16;
+  for (const { size, data } of frames) {
+    const entry = Buffer.alloc(16);
+    entry.writeUInt8(size >= 256 ? 0 : size, 0);
+    entry.writeUInt8(size >= 256 ? 0 : size, 1);
+    entry.writeUInt8(0, 2);
+    entry.writeUInt8(0, 3);
+    entry.writeUInt16LE(1, 4);
+    entry.writeUInt16LE(32, 6);
+    entry.writeUInt32LE(data.length, 8);
+    entry.writeUInt32LE(offset, 12);
+    entries.push(entry);
+    blobs.push(data);
+    offset += data.length;
+  }
+  fs.writeFileSync(outIcoPath, Buffer.concat([header, ...entries, ...blobs]));
+  validateDibIco(outIcoPath, frames.length);
+}
+
+function validateDibIco(icoPath, expectedCount) {
+  const buf = fs.readFileSync(icoPath);
+  if (buf.length < 6) throw new Error(`ICO too small: ${icoPath}`);
+  const reserved = buf.readUInt16LE(0);
+  const type = buf.readUInt16LE(2);
+  const count = buf.readUInt16LE(4);
+  if (reserved !== 0 || type !== 1 || count !== expectedCount) {
+    throw new Error(`Invalid ICO header in ${icoPath}: reserved=${reserved}, type=${type}, count=${count}`);
+  }
+  for (let i = 0; i < count; i += 1) {
+    const entryOffset = 6 + i * 16;
+    const size = buf.readUInt32LE(entryOffset + 8);
+    const dataOffset = buf.readUInt32LE(entryOffset + 12);
+    if (dataOffset + size > buf.length) throw new Error(`ICO frame ${i} in ${icoPath} is truncated`);
+    const biSize = buf.readUInt32LE(dataOffset);
+    const biWidth = buf.readInt32LE(dataOffset + 4);
+    const biHeight = buf.readInt32LE(dataOffset + 8);
+    if (biSize !== 40 || biWidth !== (buf[entryOffset] || 256) || biHeight !== biWidth * 2) {
+      throw new Error(`ICO frame ${i} in ${icoPath} has an invalid DIB header`);
     }
   }
 }
@@ -329,8 +502,16 @@ try {
   $crop = Get-OpaqueBounds $srcBmp
 
   foreach ($s in @(${ICO_SIZES.join(',')})) {
-    $scale = if ($s -le 24) { 0.96 } else { 0.90 }
+    $scale = if ($s -le 24) { 0.98 } else { 0.95 }
     Save-CenteredPng $srcBmp $crop $s $s $scale (Join-Path $icoTmpDir ('icon-' + $s + '.png'))
+  }
+
+  foreach ($s in @(${TRAY_ICO_SIZES.join(',')})) {
+    Save-CenteredPng $srcBmp $crop $s $s 0.98 (Join-Path $icoTmpDir ('tray-' + $s + '.png'))
+  }
+
+  foreach ($s in @(${FAVICON_SIZES.join(',')})) {
+    Save-CenteredPng $srcBmp $crop $s $s 0.98 (Join-Path $icoTmpDir ('fav-' + $s + '.png'))
   }
 
   Save-NsisHeader $srcBmp $crop (Join-Path $assetsDir 'nsis-header.bmp')
@@ -367,6 +548,33 @@ try {
     console.log(`  - ${path.relative(ROOT, path.join(ASSETS_DIR, 'nsis-header.bmp'))}`);
     console.log(`  - ${path.relative(ROOT, path.join(ASSETS_DIR, 'nsis-welcome.bmp'))}`);
     console.log(`  - ${path.relative(ROOT, MSIX_ASSETS_DIR)} (9 MSIX PNG tiles)`);
+
+    // Tight-cropped company logo for the system tray (DIB frames for .NET Icon).
+    const trayIcoPath = path.join(ASSETS_DIR, 'tray.ico');
+    buildIcoFromPngFiles(
+      TRAY_ICO_SIZES.map((size) => ({
+        size,
+        data: fs.readFileSync(path.join(icoTmpDir, `tray-${size}.png`)),
+      })),
+      trayIcoPath
+    );
+
+    // Tight-cropped company logo for browser tab / app-window taskbar icon.
+    const faviconIcoPath = path.join(ROOT, 'public', 'favicon.ico');
+    buildIcoFromPngFiles(
+      FAVICON_SIZES.map((size) => ({
+        size,
+        data: fs.readFileSync(path.join(icoTmpDir, `fav-${size}.png`)),
+      })),
+      faviconIcoPath
+    );
+    const favicon32Path = path.join(ROOT, 'public', 'favicon-32x32.png');
+    fs.copyFileSync(path.join(icoTmpDir, 'fav-32.png'), favicon32Path);
+
+    console.log('Generated tray & favicon assets from company logo (tight-cropped):');
+    console.log(`  - ${path.relative(ROOT, trayIcoPath)} (${TRAY_ICO_SIZES.join('/')} px)`);
+    console.log(`  - ${path.relative(ROOT, faviconIcoPath)} (${FAVICON_SIZES.join('/')} px)`);
+    console.log(`  - ${path.relative(ROOT, favicon32Path)} (32 px)`);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

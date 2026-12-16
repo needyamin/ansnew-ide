@@ -208,18 +208,38 @@ function runExecFile(bin, args, opts = {}) {
   });
 }
 
+/**
+ * Extracts an archive with `tar`. On Windows we run tar from the archive's
+ * folder using relative paths: GNU tar (e.g. Git Bash in PATH) treats a drive
+ * letter like `C:` as a remote host, while Windows' built-in bsdtar accepts
+ * relative paths just as happily. Cross-drive layouts keep absolute paths
+ * because bsdtar handles those and no relative path exists.
+ */
+async function runTarExtract(archivePath, destDir, extractFlags) {
+  const archiveAbs = path.resolve(archivePath);
+  const destAbs = path.resolve(destDir);
+  const archiveDir = path.dirname(archiveAbs);
+  const relDest = path.relative(archiveDir, destAbs);
+  const canUseRelative = process.platform === 'win32' && relDest && !path.isAbsolute(relDest);
+  if (!canUseRelative) {
+    await runExecFile('tar', [...extractFlags, archiveAbs, '-C', destAbs]);
+    return;
+  }
+  await runExecFile('tar', [...extractFlags, path.basename(archiveAbs), '-C', relDest], { cwd: archiveDir });
+}
+
 async function extractArchive(archivePath, destDir, archiveKind = null) {
   await fs.mkdir(destDir, { recursive: true });
   const low = String(archivePath || '').toLowerCase();
   const isTarGz = archiveKind === 'tar.gz' || low.endsWith('.tar.gz') || low.endsWith('.tgz');
   if (isTarGz) {
-    await runExecFile('tar', ['-xzf', archivePath, '-C', destDir]);
+    await runTarExtract(archivePath, destDir, ['-xzf']);
     return;
   }
   // Prefer Windows 10/11 built-in tar.exe (fast, no PowerShell profile/escaping quirks)
   // and fall back to Expand-Archive if tar is unavailable.
   try {
-    await runExecFile('tar', ['-xf', archivePath, '-C', destDir]);
+    await runTarExtract(archivePath, destDir, ['-xf']);
     return;
   } catch (tarErr) {
     if (process.platform !== 'win32') {
@@ -231,8 +251,25 @@ async function extractArchive(archivePath, destDir, archiveKind = null) {
       }
     }
   }
-  const psScript = `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
-  await runExecFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript]);
+  // Expand-Archive refuses files without a .zip extension, but downloads land
+  // in an atomic "<name>.zip.part" temp file — link/copy to a .zip sibling.
+  let psArchive = archivePath;
+  let psTemp = null;
+  if (!low.endsWith('.zip')) {
+    psArchive = `${archivePath}.zip`;
+    try {
+      await fs.link(archivePath, psArchive);
+    } catch {
+      await fs.copyFile(archivePath, psArchive);
+    }
+    psTemp = psArchive;
+  }
+  try {
+    const psScript = `Expand-Archive -LiteralPath '${psArchive.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
+    await runExecFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript]);
+  } finally {
+    if (psTemp) await fs.rm(psTemp, { force: true }).catch(() => {});
+  }
 }
 
 async function findDirContaining(rootDir, targetFileName, depth = 0) {

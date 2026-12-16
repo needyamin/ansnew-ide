@@ -4,7 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ANSNEW IDE</title>
-    <link rel="icon" type="image/png" href="/company_logo.png" />
+    <!-- Keep the ?v= cache-buster when the icon artwork changes: the IDE's
+         persistent Edge/Chrome app profile caches favicons by URL and would
+         otherwise keep showing the previous icon in the taskbar/start menu. -->
+    <link rel="icon" type="image/x-icon" href="/favicon.ico?v=2" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png?v=2" />
+    <link rel="apple-touch-icon" href="/favicon-32x32.png?v=2" />
   </head>
   <body>
     <div id="root"></div>

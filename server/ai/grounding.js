@@ -37,6 +37,7 @@ import {
   resetEcosystemSignalsCache,
   selectEcosystemSections,
 } from './ecosystem-knowledge.js';
+import { referencePrimer } from '../spid3r-reference.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, '..', '..');
@@ -457,16 +458,22 @@ export async function moduleSources(root, filePath, { maxFiles = 2, perFile = 40
 }
 
 /**
- * Targeted AppStudio, Spid3rWeb, and deep Spid3r OOP/type grounding.
+ * Targeted AppStudio, Spid3rWeb, and deep Spid3r OOP/type grounding, plus the
+ * live-synced official Spid3r reference (docs/ + examples/ mirror).
  *
  * Local GGUF models with tight KV budgets receive only the guides matching the
  * workspace/file/query (within `maxChars`), whereas 3rd-party Custom APIs or
  * high-context models (`includeAll: true`) receive the entire Spid3r + OOP +
  * AppStudio + Spid3rWeb reference.
+ *
+ * The reference block comes from `spid3r-reference.js` — the real upstream
+ * docs/ and examples/ kept on disk and refreshed in the background. It is
+ * additive to the static guides (and absent until the first sync completes),
+ * so offline installs keep the previous behaviour.
  */
 export async function ecosystemPrimer(
   workspaceRoot,
-  { openPath = '', code = '', instruction = '', includeAll = false, includeOop = true, maxChars } = {}
+  { openPath = '', code = '', instruction = '', includeAll = false, includeOop = true, maxChars, referenceMaxChars } = {}
 ) {
   const signals = await detectEcosystemSignals(
     workspaceRoot,
@@ -474,7 +481,15 @@ export async function ecosystemPrimer(
     fs
   );
   const effectiveMax = maxChars ?? (includeAll ? 9500 : 5400);
-  return selectEcosystemSections(signals, { includeAll, includeOop, maxChars: effectiveMax });
+  const staticGuides = selectEcosystemSections(signals, { includeAll, includeOop, maxChars: effectiveMax });
+  const liveReference = await referencePrimer({
+    instruction,
+    code,
+    path: openPath,
+    includeAll,
+    maxChars: referenceMaxChars ?? (includeAll ? 14000 : 2800),
+  }).catch(() => '');
+  return [staticGuides, liveReference].filter(Boolean).join('\n\n');
 }
 
 /** Test hook — the index is cached for 10 s. */

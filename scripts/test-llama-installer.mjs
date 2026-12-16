@@ -144,7 +144,10 @@ try {
   const zipSha = createHash('sha256').update(zipBytes).digest('hex');
 
   const tgzFile = path.join(tmp, 'llama-fixture.tar.gz');
-  execFileSync('tar', ['-czf', tgzFile, '-C', path.join(tmp, 'zip-src'), 'llama-b12977'], { windowsHide: true });
+  execFileSync('tar', ['-czf', 'llama-fixture.tar.gz', '-C', 'zip-src', 'llama-b12977'], {
+    cwd: tmp,
+    windowsHide: true,
+  });
   const tgzBytes = fs.readFileSync(tgzFile);
   const tgzSha = createHash('sha256').update(tgzBytes).digest('hex');
 

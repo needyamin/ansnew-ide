@@ -97,9 +97,16 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed, onTabsDeleted, onR
   treeRef.current = state.tree;
   const stateRef = useRef(state);
   stateRef.current = state;
+  /**
+   * A refresh started before a workspace switch can resolve after the new
+   * workspace's tree has landed; without a sequence check it would overwrite
+   * the new tree with the old workspace's files.
+   */
+  const refreshSeqRef = useRef(0);
 
   const refreshRoot = useCallback(
     async (hiddenOverride?: boolean, extraExpand?: string[]) => {
+      const seq = ++refreshSeqRef.current;
       const hidden = hiddenOverride ?? showHidden;
       try {
         const expandedSet = collectExpandedPaths(treeRef.current);
@@ -107,6 +114,7 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed, onTabsDeleted, onR
           if (p) expandedSet.add(p);
         }
         const rootRes = await api.listDir('.', hidden);
+        if (seq !== refreshSeqRef.current) return;
         const rootNodes = rootRes.items.map(toNode);
         const childMap = new Map<string, FileNode[]>();
 
@@ -132,10 +140,11 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed, onTabsDeleted, onR
           levelDirs = nextLevelDirs;
         }
 
+        if (seq !== refreshSeqRef.current) return;
         const mergedTree = attachExpandedChildren(rootNodes, childMap);
         dispatch({ type: 'setTree', tree: mergedTree, rootPath: rootRes.path });
       } catch (err) {
-        onToast(`Could not read workspace: ${(err as Error).message}`, 'error');
+        if (seq === refreshSeqRef.current) onToast(`Could not read workspace: ${(err as Error).message}`, 'error');
       }
     },
     [dispatch, onToast, showHidden]
@@ -143,12 +152,22 @@ export function Explorer({ onOpenFile, onToast, onTabRenamed, onTabsDeleted, onR
 
   useEffect(() => {
     void refreshRoot();
+    return () => {
+      // Unmounting (e.g. switching to another sidebar view or workspace) must
+      // cancel this refresh: a late listing from the old workspace would
+      // otherwise repopulate the shared tree after the new workspace loaded.
+      refreshSeqRef.current += 1;
+    };
   }, [refreshRoot]);
 
   useEffect(() => {
     const onChanged = () => void refreshRoot();
     window.addEventListener('spid3r:fs-changed', onChanged);
-    return () => window.removeEventListener('spid3r:fs-changed', onChanged);
+    window.addEventListener('spid3r:workspace-switched', onChanged);
+    return () => {
+      window.removeEventListener('spid3r:fs-changed', onChanged);
+      window.removeEventListener('spid3r:workspace-switched', onChanged);
+    };
   }, [refreshRoot]);
 
   useEffect(() => {

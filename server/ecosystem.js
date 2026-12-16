@@ -10,14 +10,14 @@
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createSdkManager } from './sdk-manager.js';
 import { buildManagedPathEnv, resolveSpid3rBin, runSpid3rBuffered } from './spid3r-bin.js';
-import { createStorageManager } from './storage-manager.js';
+import { createStorageManager, getInsideIdeDataRoot } from './storage-manager.js';
 import { adoptDiscoveredModel, discoverExternalModels } from './ai/model-discovery.js';
 import { getModelsDir, loadManifest } from './ai/models.js';
 
@@ -30,6 +30,43 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   const getSpid3rWebSdk = () => sdkManager.resolveSdk('spid3r_web').path;
 
   let activeWorkspaceRoot = defaultWorkspaceRoot;
+
+  /**
+   * The selected workspace used to live only in memory, so every bridge restart
+   * silently fell back to the default workspace while the browser still held
+   * the previous slug in localStorage. The client then switched the server back
+   * after its first render, leaving the file tree, root path and terminal on the
+   * old workspace until a manual reload. Persisting the choice here keeps
+   * `/api/info`, `/api/ecosystem/status` and every workspace-scoped endpoint in
+   * agreement from the very first request after a restart.
+   */
+  const workspaceStateFile = path.join(getInsideIdeDataRoot(projectRoot), 'workspace-state.json');
+
+  function readPersistedWorkspace() {
+    try {
+      const parsed = JSON.parse(readFileSync(workspaceStateFile, 'utf8'));
+      const saved = typeof parsed?.activeWorkspace === 'string' ? parsed.activeWorkspace.trim() : '';
+      if (!saved || !path.isAbsolute(saved)) return null;
+      const resolved = path.resolve(saved);
+      if (resolved === path.parse(resolved).root) return null;
+      if (!existsSync(resolved) || !statSync(resolved).isDirectory()) return null;
+      return realpathNearest(resolved);
+    } catch {
+      return null;
+    }
+  }
+
+  function persistWorkspaceState(root) {
+    try {
+      mkdirSync(path.dirname(workspaceStateFile), { recursive: true });
+      writeFileSync(workspaceStateFile, JSON.stringify({ activeWorkspace: root }, null, 2) + '\n', 'utf8');
+    } catch {
+      /* best-effort: a read-only data dir must not break workspace switching */
+    }
+  }
+
+  const restoredWorkspace = readPersistedWorkspace();
+  if (restoredWorkspace) activeWorkspaceRoot = restoredWorkspace;
 
   /** Managed background preview/web servers keyed by `'web' | 'mobile-preview'`. */
   const servers = {
@@ -107,6 +144,7 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
 
   function setWorkspaceRoot(absDir) {
     activeWorkspaceRoot = absDir;
+    persistWorkspaceState(absDir);
   }
 
   function buildSpid3rEnv(wsRoot = activeWorkspaceRoot) {
