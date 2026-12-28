@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="FMSP app icon">
+  <defs>
+    <linearGradient id="tile" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0B2A44" />
+      <stop offset="55%" stop-color="#08203A" />
+      <stop offset="100%" stop-color="#04101F" />
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#tile)" />
+  <rect x="6" y="6" width="500" height="500" rx="112" fill="none" stroke="url(#accent)" stroke-width="5" stroke-opacity="0.3" />
+  <g fill="none" stroke="url(#accent)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 128 176 h 96 l 28 32 h 132 a 14 14 0 0 1 14 14 v 130 a 14 14 0 0 1 -14 14 H 128 a 14 14 0 0 1 -14 -14 V 190 a 14 14 0 0 1 14 -14 Z" />
+    <path d="M 152 262 h 208" stroke-opacity="0.55" />
+    <path d="M 152 300 h 208" stroke-opacity="0.35" />
+  </g>
+  <circle cx="360" cy="140" r="34" fill="url(#accent)" />
+  <path d="M 346 140 l 10 10 20 -20" fill="none" stroke="#04101F" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

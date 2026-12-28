@@ -1,0 +1,70 @@
+# Local Docker environment for Spid3rWeb.
+#
+#   cp .env.example .env && spid3r magic key:generate
+#   docker compose -f deploy/docker-compose.yml up --build -d
+#   open http://localhost:8090
+#
+# Database services stay on the internal Docker network only (ports are NOT
+# published to the host). Set required passwords via `.env` or shell env.
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    container_name: spid3rweb-app
+    ports:
+      - "8090:8000"
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_KEY: ${APP_KEY:?Set APP_KEY (run 'spid3r magic key:generate')}
+      SPID3R_DB_DRIVER: ${SPID3R_DB_DRIVER:-mysql}
+      SPID3R_MYSQL_HOST: mysql
+      SPID3R_MYSQL_PORT: "3306"
+      SPID3R_MYSQL_USER: ${SPID3R_MYSQL_USER:-spid3r}
+      SPID3R_MYSQL_PASSWORD: ${SPID3R_MYSQL_PASSWORD:?Set SPID3R_MYSQL_PASSWORD}
+      SPID3R_MYSQL_DATABASE: ${SPID3R_MYSQL_DATABASE:-spid3r}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.0
+    container_name: spid3rweb-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${SPID3R_MYSQL_DATABASE:-spid3r}
+      MYSQL_USER: ${SPID3R_MYSQL_USER:-spid3r}
+      MYSQL_PASSWORD: ${SPID3R_MYSQL_PASSWORD:?Set SPID3R_MYSQL_PASSWORD}
+    # The framework's MySQL client speaks mysql_native_password (MySQL 8
+    # defaults to caching_sha2_password), so create the app user explicitly.
+    command: --default-authentication-plugin=mysql_native_password
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$MYSQL_ROOT_PASSWORD\" mysqladmin ping -h 127.0.0.1 -uroot"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16
+    container_name: spid3rweb-postgres
+    environment:
+      POSTGRES_DB: ${SPID3R_PG_DATABASE:-spid3r}
+      POSTGRES_USER: ${SPID3R_PG_USER:-spid3r}
+      POSTGRES_PASSWORD: ${SPID3R_PG_PASSWORD:?Set SPID3R_PG_PASSWORD}
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  pg-data:

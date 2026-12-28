@@ -1,0 +1,58 @@
+SPID3R STUDIO (AppStudio) - READ THIS FIRST (any agent)
+=========================================================
+Full project map + gotchas live in AGENTS.md. This file is the short "start working now" brief.
+
+1. WHAT THIS IS
+   Zero-dependency cross-platform UI framework + CLI + GUI Control Panel, written in Spid3r (.mt files).
+   Targets: iOS, Android, Windows, macOS, Linux, Web/PWA.
+   3 layers: (1) SDK source in this repo: frameworks/ core/ packages/ docs/ examples/
+             (2) per-user SDK home: %LOCALAPPDATA%\AppStudio (or ~/.appstudio, override APPSTUDIO_DATA)
+             (3) user apps anywhere on disk (studio new <Name>)
+
+2. CORE PRINCIPLES
+   - Do NOT scan the repo. Use the file index in AGENTS.md and read only the line ranges you need.
+   - Every source file is `.mt`, UTF-8 WITHOUT BOM. No `.matrix` anywhere.
+   - Members/top-level decls are private by default: mark exports `public`.
+   - No `../` imports (ARCH-06). Imports resolve against CWD + SPID3R_PATH.
+   - Regular "..." strings interpolate {x}: use raw strings r#"..."# for JS/CSS/PowerShell blocks.
+   - Builtins (is_dir, file_exists, exec_capture, ...) are global; never call via a module alias.
+   - env("X") returns an Option: use string(v) != "none" and v.unwrap().
+   - client.js and ClientJS.mt must always be edited together.
+   - Security first: escape output, SSRF-guarded Http, CSP per app, secrets redacted in logs.
+   - Keep the GUI NEVER STUCK: every long task runs via jobs.run_async (spawn), streams output into the
+     console, and must be stoppable (Stop Task / Kill All). Never block the UI thread.
+   - Stop/Kill must only kill job processes (allowlist in Jobs.mt kill_script). Never kill every child of
+     the GUI: that kills its own web-view helpers and crashes the GUI.
+   - When a user action is required (plug in phone, Trust, Apple ID login, admin approval) show a popup via
+     jobs.need_user(title, body, button_label, action_id) instead of only logging.
+   - Spid3r/.mt language bugs go in bugs.html (LOCAL ONLY, git-ignored, NEVER push it).
+   - Keep AGENTS.md (< 24,000 bytes) and this file in sync when architecture changes.
+
+3. IPHONE INSTALL (hard-won facts)
+   - Chain on Windows: iPhone -> usbipd-win -> WSL2 Ubuntu -> usbmuxd -> xtool/libimobiledevice.
+   - `killall` is NOT in WSL: use `pkill -x usbmuxd`, remove /var/run/usbmuxd, start with `setsid usbmuxd`.
+   - A stale usbmuxd lists the phone but fails with "Mux error -8" / LockdownClient.Error.muxError:
+     probe with `ideviceinfo -k ProductVersion` and restart usbmuxd if it fails.
+   - `xtool dev` uploads in 1 MB AFC writes: hangs after "[Connecting] 100%" or "AFC Write error: 30" over usbip.
+     Use `xtool dev build --sign --ipa` then core/tools/ios_install_ipa.py (16 KB paced chunks). `xtool dev`
+     is only the one-time fallback to register the device.
+   - Captured runs must close stdin (< /dev/null); interactive logins (xtool auth login) need a real terminal.
+   - GUI entry point: Build > iOS > "One-Click Install on iPhone" (Toolchain.mt auto_install_iphone).
+     CLI equivalent: spid3r run studio.mt ios run <appdir>
+   - Do not run `pkill -f` patterns that match your own command line; write scripts to a file for `wsl -e bash`.
+
+4. HOW TO START A JOB
+   a. Read AGENTS.md section 3 (file index) and jump straight to the target file.
+   b. Make the change; run formatter: `spid3r fmt <files>` (fmt --check has no exclude list: keep scratch
+      files OUTSIDE the repo, e.g. %TEMP%).
+   c. Verify:
+        Remove-Item Env:SPID3R_PATH -ErrorAction SilentlyContinue
+        spid3r run studio.mt test            (fmt + checks + 6 suites; expect "all 6 test suites passed")
+        node --test core/tests/client_js.test.mjs
+        $env:SPID3R_PATH='.;frameworks;core;core/cli'
+        spid3r gui core/gui/main.mt --html core/gui/host.html --dry-run once   (GUI headless render)
+   d. Update AGENTS.md / this file if files, CLI, or architecture changed.
+
+5. KEY ENTRY POINTS
+   studio.mt (CLI router) | core/cli/*.mt (commands) | core/gui/ (Control Panel: app.mt, Shell.mt, Jobs.mt,
+   Toolchain.mt, pages/*) | frameworks/studio/*.mt (runtime) | examples/demo, examples/LiveTV (showcases).

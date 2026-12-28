@@ -1,0 +1,1629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Spid3rWeb — Modern, Lightweight, High-Performance MVC Framework Documentation for the Spid3r Programming Language.">
+<title>Spid3rWeb — Full-Stack MVC Developer Documentation</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --bg-soft: #f8fafc;
+    --bg-code: #0f172a;
+    --bg-code-inline: #f1f5f9;
+    --border: #e2e8f0;
+    --text: #1e293b;
+    --text-soft: #64748b;
+    --accent: #2563eb;
+    --accent-soft: #dbeafe;
+    --green: #16a34a;
+    --amber: #d97706;
+    --red: #dc2626;
+    --purple: #7c3aed;
+    --sidebar-w: 280px;
+    --radius: 10px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 80px; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    background: var(--bg-soft);
+    color: var(--text);
+    line-height: 1.65;
+    font-size: 15px;
+  }
+
+  /* ---------- Top bar ---------- */
+  .topbar {
+    position: fixed; top: 0; left: 0; right: 0; height: 60px; z-index: 50;
+    background: #ffffffee; backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 14px; padding: 0 24px;
+  }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 17px; letter-spacing: -0.3px; }
+  .logo .spider { font-size: 22px; }
+  .logo .web { color: var(--accent); }
+  .version-badge {
+    font-size: 11px; font-weight: 700; color: var(--accent);
+    background: var(--accent-soft); padding: 3px 9px; border-radius: 999px;
+  }
+  .topbar .links { margin-left: auto; display: flex; gap: 18px; font-size: 13px; }
+  .topbar .links a { color: var(--text-soft); text-decoration: none; font-weight: 600; }
+  .topbar .links a:hover { color: var(--accent); }
+
+  /* ---------- Layout ---------- */
+  .layout { display: flex; padding-top: 60px; max-width: 1400px; margin: 0 auto; }
+  aside.sidebar {
+    width: var(--sidebar-w); flex-shrink: 0;
+    position: sticky; top: 60px; height: calc(100vh - 60px); overflow-y: auto;
+    padding: 24px 16px 40px 24px; border-right: 1px solid var(--border);
+    background: var(--bg); font-size: 13.5px;
+  }
+  .sidebar .group { margin-bottom: 22px; }
+  .sidebar .group-title {
+    font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.8px;
+    color: var(--text-soft); margin-bottom: 8px; padding-left: 10px;
+  }
+  .sidebar a {
+    display: block; padding: 5px 10px; border-radius: 6px;
+    color: var(--text); text-decoration: none; font-weight: 500;
+    border-left: 2px solid transparent;
+  }
+  .sidebar a:hover { background: var(--bg-soft); color: var(--accent); }
+  .sidebar a.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
+  main { flex: 1; min-width: 0; padding: 36px 48px 100px; background: var(--bg); }
+
+  /* ---------- Typography ---------- */
+  h1 { font-size: 30px; letter-spacing: -0.5px; margin-bottom: 8px; }
+  h2 {
+    font-size: 22px; letter-spacing: -0.3px; margin: 0 0 18px;
+    padding-bottom: 10px; border-bottom: 2px solid var(--border);
+  }
+  h3 { font-size: 17px; margin: 30px 0 10px; }
+  h4 { font-size: 14.5px; margin: 20px 0 8px; }
+  p { margin-bottom: 12px; color: #334155; }
+  ul, ol { margin: 0 0 14px 22px; color: #334155; }
+  li { margin-bottom: 5px; }
+  strong { color: var(--text); }
+  section { margin-bottom: 64px; }
+  .lead { font-size: 16px; color: var(--text-soft); margin-bottom: 24px; }
+  a.inline { color: var(--accent); text-decoration: none; font-weight: 600; }
+  a.inline:hover { text-decoration: underline; }
+
+  code {
+    font-family: "Cascadia Code", "Fira Code", Consolas, monospace;
+    font-size: 13px; background: var(--bg-code-inline);
+    padding: 2px 6px; border-radius: 5px; color: #be185d;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  pre {
+    position: relative;
+    background: linear-gradient(180deg, #0d1526 0%, #0f172a 100%);
+    color: #e2e8f0; border-radius: var(--radius);
+    padding: 16px 18px; overflow-x: auto; margin: 14px 0 20px;
+    font-size: 13px; line-height: 1.6;
+    border: 1px solid #1e293b;
+    box-shadow: 0 2px 10px rgba(15, 23, 42, 0.12);
+  }
+  pre code { background: transparent; color: inherit; padding: 0; font-size: 13px; }
+
+  /* ---------- Code block toolbar (language badge + copy) ---------- */
+  .code-toolbar {
+    position: absolute; top: 0; right: 0;
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 10px; pointer-events: none;
+  }
+  .lang-badge {
+    font-size: 10px; font-weight: 800; letter-spacing: 0.8px; text-transform: uppercase;
+    color: #94a3b8; background: #1e293b; border: 1px solid #334155;
+    padding: 2px 8px; border-radius: 999px;
+  }
+  .copy-btn {
+    pointer-events: auto; cursor: pointer;
+    font-size: 11px; font-weight: 700; color: #cbd5e1;
+    background: #1e293b; border: 1px solid #334155; border-radius: 6px;
+    padding: 3px 9px; transition: all 0.15s ease;
+  }
+  .copy-btn:hover { background: #334155; color: #ffffff; border-color: #475569; }
+  .copy-btn.copied { color: #4ade80; border-color: #166534; background: #14532d; }
+
+  /* ---------- Syntax token colors (dark editor theme) ---------- */
+  .cmt  { color: #6a7f9e; font-style: italic; }              /* comments            */
+  .kw   { color: #f472b6; font-weight: 600; }                /* keywords            */
+  .str  { color: #a5d6a7; }                                  /* strings             */
+  .num  { color: #fbbf24; }                                  /* numbers             */
+  .fn   { color: #60d8f8; }                                  /* function calls      */
+  .var  { color: #7dd3fc; }                                  /* declared variables  */
+  .dir  { color: #f0abfc; font-weight: 700; }                /* @directives         */
+  .tg   { color: #fb923c; }                                  /* HTML template tags  */
+  .op   { color: #94a3b8; }                                  /* operators => -> ??  */
+  .interp { color: #fde68a; font-weight: 600; }              /* "{name}" in strings */
+  .flag { color: #c4b5fd; }                                  /* CLI flags --port    */
+  .type { color: #5eead4; }                                  /* type annotations    */
+
+  /* ---------- Components ---------- */
+  table { width: 100%; border-collapse: collapse; margin: 14px 0 22px; font-size: 13.5px; background: var(--bg); }
+  th { text-align: left; background: var(--bg-soft); font-weight: 700; }
+  th, td { border: 1px solid var(--border); padding: 9px 12px; vertical-align: top; }
+  td code {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    display: inline-block;
+    margin: 2px 1.5px;
+  }
+  td:first-child code {
+    white-space: nowrap;
+  }
+  .table-responsive {
+    width: 100%;
+    overflow-x: auto;
+    margin: 14px 0 22px;
+    border-radius: var(--radius);
+  }
+  .table-responsive table { margin: 0; }
+  tr:nth-child(even) td { background: #fbfdff; }
+
+  .callout {
+    border-radius: var(--radius); padding: 14px 16px; margin: 16px 0;
+    border: 1px solid; font-size: 14px;
+  }
+  .callout .co-title { font-weight: 800; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+  .callout.info { background: #eff6ff; border-color: #bfdbfe; color: #1e40af; }
+  .callout.warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+  .callout.danger { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+  .callout.tip { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
+  .callout p { color: inherit; margin-bottom: 0; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin: 18px 0; }
+  .card {
+    background: var(--bg-soft); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px 18px;
+    min-width: 0;
+    overflow-wrap: break-word;
+    word-break: break-word;
+  }
+  .card code {
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+  .card .c-icon { font-size: 20px; }
+  .card h4 { margin: 8px 0 6px; }
+  .card p { font-size: 13px; color: var(--text-soft); margin: 0; }
+
+  .diagram-box {
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px;
+    margin: 22px 0 28px;
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+  }
+  .diagram-box-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .diagram-box-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .diagram-badge {
+    font-size: 10.5px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .diagram-actions {
+    display: flex;
+    gap: 12px;
+    font-size: 12.5px;
+  }
+  .diagram-actions a {
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 600;
+  }
+  .diagram-actions a:hover {
+    text-decoration: underline;
+  }
+  .diagram-box img {
+    width: 100%;
+    height: auto;
+    display: block;
+    border-radius: 6px;
+    border: 1px solid #f1f5f9;
+  }
+  .diagram-caption {
+    font-size: 13px;
+    color: var(--text-soft);
+    margin-top: 12px;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 900px) {
+    aside.sidebar { display: none; }
+    main { padding: 24px 20px 80px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="logo"><span class="spider">🕷️</span> Spid3r<span class="web">Web</span></div>
+  <span class="version-badge">v1.1.1 · needs Spid3r ≥ 1.1.1</span>
+  <nav class="links">
+    <a href="#diagrams">Diagrams</a>
+    <a href="#getting-started">Getting Started</a>
+    <a href="#barrel">Single-Import DX</a>
+    <a href="#api-reference">API Reference</a>
+    <a href="#docs-map">More Docs</a>
+    <a href="#testing">Testing</a>
+    <a href="https://github.com/needyamin/spid3r">Spid3r Language</a>
+  </nav>
+</header>
+
+<div class="layout">
+
+<!-- ============================ SIDEBAR ============================ -->
+<aside class="sidebar" id="toc">
+  <div class="group">
+    <div class="group-title">Introduction</div>
+    <a href="#overview">Overview &amp; Highlights</a>
+    <a href="#diagrams">Architecture Diagrams</a>
+    <a href="#barrel">Single-Import Barrel (<code>Web</code>)</a>
+    <a href="#stack">Tech Stack</a>
+    <a href="#structure">Project Structure</a>
+    <a href="#environment">Environment &amp; Safe Defaults</a>
+  </div>
+  <div class="group">
+    <div class="group-title">Getting Started</div>
+    <a href="#getting-started">Installation &amp; Setup</a>
+    <a href="#lifecycle">Request Lifecycle</a>
+    <a href="#config">Configuration</a>
+  </div>
+  <div class="group">
+    <div class="group-title">HTTP &amp; MVC Core</div>
+    <a href="#cli">Magic CLI</a>
+    <a href="#toolchain">VM &amp; Benchmarks</a>
+    <a href="#routing">O(1) &amp; Prefix Routing</a>
+    <a href="#middleware">Onion Middleware Pipeline</a>
+    <a href="#controllers">Controllers</a>
+    <a href="#requests">Requests, Uploads &amp; Validation</a>
+    <a href="#responses">Fluent Responses &amp; Cookies</a>
+  </div>
+  <div class="group">
+    <div class="group-title">Database &amp; ORM</div>
+    <a href="#models">Zero-Boilerplate Models</a>
+    <a href="#database">Query Builder (DB)</a>
+    <a href="#schema">Schema Builder</a>
+    <a href="#migrations">Migrations &amp; Seeders</a>
+  </div>
+  <div class="group">
+    <div class="group-title">Views &amp; API Layer</div>
+    <a href="#views">SpiderBD v2 Templates</a>
+    <a href="#frontend-ui">Static Assets &amp; ETags</a>
+    <a href="#resources">REST Resources</a>
+    <a href="#exceptions">HTTP Exceptions &amp; <code>abort()</code></a>
+  </div>
+  <div class="group">
+    <div class="group-title">Auth, Sessions &amp; Systems</div>
+    <a href="#auth">Auth, Stateless JWT &amp; Sessions</a>
+    <a href="#security">Security Hardening</a>
+    <a href="#cache">Thread-Safe Caching</a>
+    <a href="#container">DI Container &amp; Providers</a>
+    <a href="#events">Event Bus</a>
+    <a href="#systems">Log · Storage · Mail · Queue</a>
+    <a href="#websocket">WebSocket Server</a>
+  </div>
+  <div class="group">
+    <div class="group-title">Quality &amp; Ops</div>
+    <a href="#testing">Testing &amp; <code>TestClient</code></a>
+    <a href="#tooling">Developer Tooling</a>
+    <a href="#deployment">Deployment</a>
+    <a href="#recipes">Common Recipes</a>
+    <a href="#api-reference">API Cheat Sheet</a>
+    <a href="#limitations">Known Limitations</a>
+    <a href="#docs-map">More Documentation</a>
+  </div>
+</aside>
+
+<main>
+
+<!-- ============ OVERVIEW ============ -->
+<section id="overview">
+  <h1>🕷️ Spid3rWeb Developer Documentation</h1>
+  <p class="lead">Spid3rWeb is a modern, lightweight, high-performance full-stack MVC framework for the <strong>Spid3r programming language</strong> — combining Express/Fastify-style routing ergonomics with zero-boilerplate Active Record models, an O(1) + prefix-indexed router, a true Onion middleware pipeline, stateless JWT &amp; session auth, SpiderBD v2 templates, and a fluent integration <code>TestClient</code>, all with <strong>zero external dependencies</strong>. This page is the main developer guide; the numbers in it (suite counts, benchmark rates, command lists) were checked against the repository and <code>benchmarks/RESULTS.md</code> at the time of writing.</p>
+
+  <div class="callout tip">
+    <div class="co-title">🧭 How to read this guide</div>
+    <p><strong>New to Spid3rWeb?</strong> Follow the sidebar top-to-bottom: <em>Installation &amp; Setup</em> → <em>Request Lifecycle</em> → <em>Routing</em> → <em>Controllers</em> → <em>Models</em> → <em>Views</em>. Each code block is labeled with its language (<span style="font-family:monospace">spid3r</span> / <span style="font-family:monospace">shell</span> / <span style="font-family:monospace">template</span>) and has a <strong>Copy</strong> button in its top-right corner. In a hurry? Jump to the <a href="#recipes" class="inline">Common Recipes</a> section for a complete CRUD API in 25 lines, or the <a href="#api-reference" class="inline">API Cheat Sheet</a> for a full method index.</p>
+  </div>
+
+  <div class="grid">
+    <div class="card"><div class="c-icon">⚡</div><h4>Single-Import DX</h4><p>Import <code>"framework/Web"</code> once to access <code>web()</code>, <code>model()</code>, <code>router()</code>, <code>route()</code>, <code>abort()</code>, <code>db()</code>, <code>schema()</code>, <code>auth()</code>, <code>jwt()</code>, <code>hash()</code>, <code>cache()</code>, <code>log()</code>, <code>queue()</code>, <code>mail()</code>, <code>storage()</code>, <code>events()</code>, <code>config()</code>, <code>views()</code>, and <code>test_client()</code>.</p></div>
+    <div class="card"><div class="c-icon">🛣️</div><h4>153k VM / 200k AOT Router</h4><p>O(1) hash lookup for static routes, 2-level segment &amp; prefix indexing for <code>:param</code> / <code>{param}</code> routes, <code>*wildcard</code> catch-alls, sub-router <code>mount()</code>, and named <code>route()</code> URL generation.</p></div>
+    <div class="card"><div class="c-icon">🧅</div><h4>True Onion Middleware</h4><p>Write <code>(req, next) =&gt; { let res = next(req); ... return res; }</code> closures or classes. Built-in aliases: <code>auth</code>, <code>guest</code>, <code>cors</code>, <code>logger</code>, <code>etag</code>, <code>request_id</code>, and <code>throttle</code>.</p></div>
+    <div class="card"><div class="c-icon">🗂️</div><h4>1-Line Models &amp; Casts</h4><p>Define models in 1 line with <code>model("posts", opts)</code>: automatic <code>bool</code>/<code>int</code>/<code>float</code>/<code>json</code> casts, <code>hidden</code> field stripping, dirty tracking, <code>find_or_fail()</code>, and batched eager loading.</p></div>
+    <div class="card"><div class="c-icon">✅</div><h4>1-Line Validation</h4><p><code>req.validate_or_fail(rules)</code> validates and coerces inputs to native <code>int</code>/<code>float</code>/<code>bool</code> types, or automatically aborts with a <code>422 Unprocessable Entity</code> response.</p></div>
+    <div class="card"><div class="c-icon">🔐</div><h4>Stateless JWT + Sessions</h4><p>Zero-DB-query HS256 <code>jwt().sign</code> / <code>jwt().verify</code> Bearer authentication alongside CSPRNG DB sessions, Argon2id password hashing (bcrypt supported, transparent rehash on login), HMAC-signed cookies, and <code>req.session()</code> flash messages.</p></div>
+    <div class="card"><div class="c-icon">🧩</div><h4>SpiderBD v2 Views</h4><p>Pre-compiled template line cache with <code>file_mtime</code> invalidation, rich <code>@if(a == b and c &gt;= 10)</code> / <code>@elif</code> expressions, <code>loop</code> metadata in <code>@foreach</code>, <code>@csrf</code>, and <code>@method('PUT')</code>.</p></div>
+    <div class="card"><div class="c-icon">🧪</div><h4>Fluent TestClient</h4><p>Test your entire HTTP stack in-memory without opening sockets: <code>app.test_client()</code>, <code>acting_as(user)</code>, <code>post_json(...)</code>, and <code>assert_json_path(...)</code>.</p></div>
+  </div>
+</section>
+
+<!-- ============ DIAGRAMS ============ -->
+<section id="diagrams">
+  <h2>Architecture &amp; Technical Diagrams</h2>
+  <p class="lead">Visual schematics illustrating Spid3rWeb's zero-dependency runtime layers, request flow, router matching, onion middleware wrapping, ORM persistence, and dual authentication.</p>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>🕷️ 3-Tier Zero-Dependency Architecture</span>
+        <span class="diagram-badge">System Overview</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/architecture-overview.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/architecture-overview.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/architecture-overview.svg" alt="Spid3rWeb 3-Tier Architecture Diagram" />
+    <p class="diagram-caption"><strong>Layer Breakdown:</strong> User application code (<code>app/</code>) builds on top of the Spid3rWeb framework core (<code>framework/</code>), which communicates directly with Spid3r's native multi-threaded HTTP/1.1 socket pool, cryptographic primitives, and native database drivers without third-party C or NPM packages.</p>
+  </div>
+
+  <div class="grid" style="grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));">
+    <div class="card">
+      <div class="c-icon">⚡</div>
+      <h4><a href="#lifecycle" class="inline">Request Lifecycle</a></h4>
+      <p>9-step end-to-end processing pipeline from TCP connection to keep-alive response.</p>
+    </div>
+    <div class="card">
+      <div class="c-icon">🧅</div>
+      <h4><a href="#middleware" class="inline">Onion Middleware</a></h4>
+      <p>Dual-pass <code>(req, next) =&gt; next(req)</code> pipeline wrapping controller execution.</p>
+    </div>
+    <div class="card">
+      <div class="c-icon">🛣️</div>
+      <h4><a href="#routing" class="inline">O(1) &amp; Prefix Router</a></h4>
+      <p>153,846 ops/sec (VM) / 200,000 ops/sec (AOT) in <code>benchmarks/bench.mt</code> (200 routes, <code>:param</code> capture): static hash lookup plus 2-level prefix buckets.</p>
+    </div>
+    <div class="card">
+      <div class="c-icon">🗄️</div>
+      <h4><a href="#models" class="inline">MVC &amp; ORM Architecture</a></h4>
+      <p>1-line models, auto type casting, dirty tracking, QueryBuilder, and native drivers.</p>
+    </div>
+    <div class="card">
+      <div class="c-icon">🔐</div>
+      <h4><a href="#auth" class="inline">Dual Auth &amp; CSRF</a></h4>
+      <p>Zero-DB stateless HS256 JWT validation alongside session cookies and CSRF guards.</p>
+    </div>
+    <div class="card">
+      <div class="c-icon">🧪</div>
+      <h4><a href="#testing" class="inline">Fluent TestClient</a></h4>
+      <p>In-memory integration testing with zero sockets, acting_as() JWT auth, and JSON assertions.</p>
+    </div>
+    <div class="card">
+      <div class="c-icon">🎨</div>
+      <h4><a href="diagrams/README.md" class="inline">Diagrams Directory</a></h4>
+      <p>Browse standalone SVGs, editable Mermaid source files, and developer specifications.</p>
+    </div>
+  </div>
+</section>
+<section id="barrel">
+  <h2>Single-Import Barrel (<code>framework/Web</code>)</h2>
+  <p>Spid3r imports are explicit and non-transitive. Instead of importing 8 separate files in every script, import <code>"framework/Web"</code> to get factory functions and subsystem accessors in one line:</p>
+  <pre><code>import "framework/Web";
+
+let app = web();
+
+// 1-line model repository with automatic type casting &amp; hidden fields
+let Post = model("posts", {
+    "fillable": ["title", "body", "published", "meta"],
+    "hidden":   ["secret_token"],
+    "casts":    {"published": "bool", "meta": "json"}
+});
+
+// Return a map or list directly -> auto-serialized as 200 application/json
+app.get("/api/posts", req =&gt; {
+    return Post.latest().paginate(req.page(), req.per_page());
+});
+
+// Automatic 404 JSON/HTML when record is missing via find_or_fail()
+app.get("/api/posts/:id", req =&gt; {
+    return Post.find_or_fail(req.int("id")).to_map();
+}).name("posts.show");
+
+// Express-style (req, res) handler + 1-line validate_or_fail()
+app.post("/api/posts", (req, res) =&gt; {
+    let data = req.validate_or_fail({
+        "title":     "required|min:3|max:200",
+        "body":      "required|min:10",
+        "published": "nullable|bool"
+    });
+    let post = Post.create(data);
+    return res.status(201).json(post.to_map());
+}).middleware(["auth", "throttle:60,60"]);
+
+app.listen(8000);</code></pre>
+</section>
+
+<!-- ============ TECH STACK ============ -->
+<section id="stack">
+  <h2>Tech Stack</h2>
+  <p>Spid3rWeb 1.1.1 runs on the Spid3r runtime and requires <strong>Spid3r ≥ 1.1.1</strong> (<code>framework/Foundation/RuntimeVersion.mt</code> enforces this at boot in production and in <code>magic doctor</code>). There are no external packages.</p>
+  <table>
+    <tr><th>Layer</th><th>Provides</th></tr>
+    <tr><td>Spid3r Runtime (Rust)</td><td>Multi-threaded HTTP/1.1 <code>serve_listener</code> worker pool, TCP sockets, RFC 6455 WebSocket (<code>ws_*</code>), SQLite / MySQL / PostgreSQL native drivers, Argon2id / bcrypt, SHA-256 / HMAC-SHA256 / constant-time <code>secure_compare</code>, <code>mutex</code>, Thompson NFA regex, JSON parser/writer, bytecode VM + tree-walk oracle + LLVM 23 AOT compiler</td></tr>
+    <tr><td>Spid3rWeb Framework (<code>framework/</code>)</td><td>Single-import barrel (<code>Web</code>), <code>Application</code> kernel, O(1) + prefix-indexed <code>Router</code>, Onion <code>Middleware</code> pipeline, ORM (<code>DB</code> / <code>QueryBuilder</code> / <code>Schema</code> / <code>Model</code> / <code>ModelRepository</code> / <code>ConnectionPool</code>), <code>Validator</code> with type coercion, <code>Auth</code> + stateless <code>Jwt</code> + <code>Hash</code>, <code>SessionStore</code> + flash, <code>Cache</code>, <code>Log</code>, <code>Storage</code>, <code>Mail</code>, <code>Queue</code>, SpiderBD v2 views (<code>BD</code>), <code>ServiceContainer</code>, <code>Event</code> bus, <code>WsServer</code>, <code>TestClient</code>, and the Magic CLI</td></tr>
+  </table>
+</section>
+
+<!-- ============ STRUCTURE ============ -->
+<section id="structure">
+  <h2>Project Structure</h2>
+<pre><code>app/            Application code. Shipped: Controllers/HomeController, Providers/AppServiceProvider.
+                make:* generators also create app/Models, app/Middleware, app/Requests,
+                app/Resources and app/Console on demand.
+benchmarks/     bench.mt (micro-benchmarks + --gate floors) and RESULTS.md
+bootstrap/      paths.mt (project paths) and app.mt (create_application(): providers + routes)
+config/         app, auth, cache, database, filesystems, http, logging, mail, queue,
+                security, services, session, upload  (13 namespaces)
+database/       migrations/ (class- or function-based) and seeders/
+deploy/         Dockerfile, docker-compose.yml, nginx.conf, Caddyfile
+docs/           This file, ARCHITECTURE/SECURITY/DEPLOY/DRIVERS/UPSTREAM_REQUESTS .md,
+                diagrams/, history/ (archived plan.txt, changes.txt),
+                build/ (generated API docs, git-ignored)
+examples/       task-api/main.mt - runnable full-stack MVC example
+framework/      Web.mt barrel plus Auth, Cache, Console (+ Commands/), Database, Events,
+                Filesystem, Foundation, Http, Log, Mail, Queue, Session, Testing, View, WebSocket
+public/         Static assets (css/, js/, images/, fonts/, uploads/ ...)
+resources/      views/*.bd.html (SpiderBD v2 templates)
+routes/         web.mt, api.mt, queue.mt (job handlers)
+storage/        Runtime state (git-ignored except .gitkeep): app/, framework/cache/, logs/, database/, backups/
+tests/          25 test suites, auto-discovered by `spid3r magic test`
+tools/          resync.mt (maintenance helper)
+.github/        workflows/ci.yml and release.yml
+
+install.sh      Project + toolchain setup
+magic           CLI entrypoint - `spid3r magic &lt;command&gt;`
+server.mt   Production server entrypoint (AOT-friendly)
+spider.toml     Package manifest (name, version, entry)
+spid3r.ini.example   Runtime guardrails; copy to spid3r.ini
+.env.example    Environment template (never commit .env)</code></pre>
+  <p>Framework files are kept at or below 500 lines each (a project convention; <code>spid3r magic fmt</code> keeps them canonical). <code>storage/framework/migrations.mt</code> is generated by the migration commands and is git-ignored.</p>
+</section>
+
+
+<!-- ============ ENVIRONMENT ============ -->
+<section id="environment">
+  <h2>Environment &amp; Safe Defaults</h2>
+  <p>Spid3rWeb is <strong>secure by default</strong>: with no configuration it behaves as a production app. Values come from the process environment first, then <code>.env</code>.</p>
+  <table>
+    <tr><th>Variable</th><th>Effect</th></tr>
+    <tr><td><code>APP_ENV</code></td><td>Defaults to <code>production</code> with debug off. <code>APP_ENV=development</code> or <code>APP_DEBUG=true</code> turns debug on. The test runner uses <code>testing</code>.</td></tr>
+    <tr><td><code>APP_KEY</code> / <code>SPID3R_APP_KEY</code></td><td>Signing secret for cookies and JWTs. There are no hard-coded fallback secrets: in production, <code>Application.check_production_ready()</code> fails closed if the key is missing or insecure. Generate one with <code>spid3r magic key:generate</code>.</td></tr>
+    <tr><td><code>SPID3R_DB_DRIVER</code></td><td><code>sqlite</code> (default), <code>postgres</code>, <code>mysql</code>, <code>mariadb</code>. See <code>docs/DRIVERS.md</code>.</td></tr>
+    <tr><td><code>SPID3R_STATE_DIR</code></td><td>Runtime state root (default <code>storage</code>), exposed as <code>app.paths.state_dir</code>.</td></tr>
+    <tr><td><code>SPID3R_DB_PATH</code></td><td>Explicit SQLite file. Default: <code>storage/database/database.sqlite</code> (a legacy <code>database/database.sqlite</code> is still used if it already exists). The parent directory is created automatically.</td></tr>
+    <tr><td><code>SPID3R_CACHE_DRIVER</code></td><td><code>memory</code> | <code>file</code> | <code>database</code>. Default: <code>file</code> in production, <code>memory</code> otherwise.</td></tr>
+    <tr><td><code>SPID3R_HASH_DRIVER</code></td><td><code>argon2id</code> (default) or <code>bcrypt</code>.</td></tr>
+    <tr><td><code>SPID3R_LOG_LEVEL</code>, <code>SPID3R_LOG_RETENTION_DAYS</code></td><td>Minimum log level; days kept by <code>storage:prune</code> (default 14).</td></tr>
+    <tr><td><code>SPID3R_UPLOAD_MAX_BYTES</code>, <code>SPID3R_UPLOAD_MAX_FILES</code></td><td>Multipart limits (defaults 5,242,880 bytes and 10 files).</td></tr>
+    <tr><td><code>SPID3R_SESSION_COOKIE</code></td><td>Name of the auth-session cookie (default <code>spid3r_session</code>).</td></tr>
+    <tr><td><code>SPID3R_MAIL_MAILER</code>, <code>SPID3R_MAIL_HOST</code>, <code>SPID3R_MAIL_PORT</code></td><td><code>log</code> (default) or <code>smtp</code> (plain TCP relay).</td></tr>
+    <tr><td><code>SPID3R_HOST</code></td><td>Bind address for <code>serve</code> / the AOT binary.</td></tr>
+  </table>
+  <div class="callout warn">
+    <div class="co-title">⚠️ OneDrive / synced folders</div>
+    <p>SQLite files and WAL/SHM sidecars inside OneDrive-synced folders can be locked or corrupted by the sync client. <code>spid3r magic doctor</code> warns about this; point <code>SPID3R_STATE_DIR</code> or <code>SPID3R_DB_PATH</code> at a non-synced location for development.</p>
+  </div>
+</section>
+
+<!-- ============ GETTING STARTED ============ -->
+<section id="getting-started">
+  <h2>Installation &amp; Setup</h2>
+  <p>On Linux / macOS / Windows Git Bash, <code>install.sh</code> checks for a pinned, SHA-256-verified Spid3r toolchain and prepares the project (it never installs OS packages with <code>sudo</code>; it prints manual instructions instead). It creates <code>.env</code> with <code>0600</code> permissions, runs <code>key:generate</code>, and restricts <code>storage/</code> and <code>database/</code> to <code>0700</code>.</p>
+<pre><code>sh install.sh            # set up the project
+sh install.sh --serve    # ...and start the dev server immediately</code></pre>
+  <p>If Spid3r is already installed (on Windows PowerShell set <code>$env:SPID3R_PATH = "."</code> so project imports resolve; <code>spid3r.ini</code> already sets <code>[modules] path = .</code>):</p>
+<pre><code>spid3r magic key:generate    # write a 256-bit APP_KEY to .env
+spid3r magic migrate         # create the schema (users, sessions, jobs)
+spid3r magic db:seed         # optional - run database seeders
+spid3r magic serve           # http://127.0.0.1:8000
+spid3r magic doctor          # permissions, secrets, ini, DB health checks</code></pre>
+  <p>Scaffold code with the generators:</p>
+<pre><code>spid3r magic make:model Post -m              # app/Models/Post.mt (+ migration with -m)
+spid3r magic make:controller PostController  # app/Controllers/PostController.mt
+spid3r magic make:middleware EnsureSubscribed
+spid3r magic make:request StorePostRequest
+spid3r magic make:resource PostResource
+spid3r magic make:command Report
+spid3r magic make:seeder PostSeeder
+spid3r magic make:test post_api
+spid3r magic make:migration create_posts_table [--fn]</code></pre>
+  <p>The shipped routes are <code>GET /</code> (welcome view), <code>GET /health</code> (<code>{"status":"ok"}</code>) and <code>GET /info</code>; check with <code>spid3r magic route:list</code>.</p>
+  <div class="callout tip">
+    <div class="co-title">💡 Runnable Full-Stack Example</div>
+    <p>Run <code>SPID3R_PATH=. SPID3R_DB_DRIVER=sqlite spid3r run examples/task-api/main.mt</code>. It exercises <code>framework/Web</code>, <code>model()</code>, <code>ServiceProvider</code>, model events, <code>req.validate_or_fail()</code>, <code>find_or_fail()</code>, REST resources, pagination, and <code>TestClient</code> without opening a port.</p>
+  </div>
+</section>
+
+<!-- ============ LIFECYCLE ============ -->
+<section id="lifecycle">
+  <h2>Request Lifecycle</h2>
+  <p>Every request flows through <code>Application.handle_request(raw_req)</code> with thread-safe isolation, zero global mutation, and immediate short-circuiting for static files and preflight requests:</p>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>⚡ 9-Step Request Execution Pipeline</span>
+        <span class="diagram-badge">Lifecycle</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/request-lifecycle.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/request-lifecycle.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/request-lifecycle.svg" alt="Spid3rWeb Request Lifecycle Diagram" />
+    <p class="diagram-caption"><strong>Execution Sequence:</strong> 1) Idempotent Provider Boot → 2) Request &amp; Method Spoofing → 3) Stateless JWT Auth (0 DB hits) → 4) 2-Layer CSRF → 5) Static Assets with ETag (304) → 6) Global Onion Pipeline → 7) O(1) &amp; Prefix Routing → 8) Route Middleware &amp; Handler → 9) Response Coercion &amp; Session Commit.</p>
+  </div>
+
+  <pre><code>1. Boot service providers      // once, idempotently before the first request
+2. Construct Request           // parses query, JSON/form/multipart, cookies, and _method spoofing
+3. Per-request Auth &amp; JWT      // req.auth verifies stateless Bearer JWT (0 DB hits) or the DB session cookie
+4. CSRF defense layers 1 &amp; 2   // Origin vs Host check + per-session _csrf token on state-changing verbs
+5. Static assets &amp; ETag (304)  // /css/ /js/ /images/ /uploads/ ... with traversal guard, If-None-Match, Range
+6. Global Onion pipeline       // CORS + app.use() middleware wrapping downstream execution
+7. O(1) / bucketed routing     // static map -&gt; prefix-indexed dynamic buckets -&gt; wildcards -&gt; 405/404
+8. Route middleware &amp; handler  // aliases (auth, guest, etag, request_id, throttle:N,M), then your handler
+9. Coercion &amp; session commit   // maps/lists -&gt; JSON, strings -&gt; HTML; dirty req.session() committed; HttpExceptions rendered</code></pre>
+</section>
+
+<!-- ============ CONFIG ============ -->
+<section id="config">
+  <h2>Configuration</h2>
+  <p>All runtime configuration lives in <code>config/*.mt</code> (13 namespaces, registered in <code>framework/Foundation/Config.mt</code>) and is read through a dot-notation repository (or <code>config(key, default)</code> from <code>framework/Web</code>). Environment values are applied inside each config file via small <code>env()</code> helpers.</p>
+<pre><code>import "framework/Web";
+
+let ttl  = config("session.lifetime", 86400);
+let from = config("mail.from.address");
+config().set("app.name", "My Spid3r App");</code></pre>
+  <table>
+    <tr><th>File</th><th>Controls</th></tr>
+    <tr><td><code>config/app.mt</code></td><td>Name, <code>env</code>, <code>debug</code>, <code>key</code>, <code>version</code> / <code>min_spid3r</code>, and <code>paths</code> (<code>public</code>, <code>views</code>, <code>state_dir</code>)</td></tr>
+    <tr><td><code>config/database.mt</code></td><td>Default driver and connection settings, pool size and timeouts, SQLite <code>synchronous=NORMAL</code></td></tr>
+    <tr><td><code>config/auth.mt</code></td><td>Guards, users table/username column, hashing driver (<code>argon2id</code> default; Argon2 and bcrypt parameters)</td></tr>
+    <tr><td><code>config/session.mt</code></td><td>Cookie name, lifetime, HttpOnly / SameSite / Secure flags</td></tr>
+    <tr><td><code>config/cache.mt</code></td><td>Stores <code>memory</code> | <code>file</code> | <code>database</code>; default <code>file</code> in production</td></tr>
+    <tr><td><code>config/security.mt</code></td><td>Default security headers, CSP, HSTS (auto-enabled on production TLS), upload CSP</td></tr>
+    <tr><td><code>config/upload.mt</code></td><td>Multipart <code>max_bytes</code>, <code>max_files</code>, allowed/blocked extensions and MIME types, randomized filenames</td></tr>
+    <tr><td><code>config/http.mt</code></td><td>Trusted proxies for <code>X-Forwarded-*</code>, request limits</td></tr>
+    <tr><td><code>config/logging.mt</code></td><td>Channels (<code>single</code>, <code>daily</code>, <code>mail</code>, <code>queue</code>), level, <code>retention_days</code></td></tr>
+    <tr><td><code>config/mail.mt</code></td><td>From address; <code>log</code> and <code>smtp</code> mailers</td></tr>
+    <tr><td><code>config/queue.mt</code></td><td>Default queue + driver (<code>database</code> | <code>sync</code>)</td></tr>
+    <tr><td><code>config/filesystems.mt</code></td><td><code>local</code>, <code>public</code> and <code>logs</code> disks with <code>max_bytes</code> quotas; <code>public</code> blocks <code>html/htm/svg/js/mjs/xhtml</code> uploads</td></tr>
+    <tr><td><code>config/services.mt</code></td><td>Third-party credential env-var names (e.g. Stripe, Google OAuth); no secrets stored</td></tr>
+  </table>
+  <p>Validate everything with <code>spid3r magic config:check</code>, and the runtime ini with <code>spid3r config validate</code>.</p>
+</section>
+
+<!-- ============ CLI ============ -->
+<section id="cli">
+  <h2>Magic CLI</h2>
+  <p>Run <code>spid3r magic help</code> for the authoritative list. Current commands:</p>
+<pre><code># Serve / build / test
+spid3r magic serve [--host H] [--port N] [--watch] [--tls --cert C --key K] [--dry-run]
+spid3r magic build [--release|--bytecode-only] [-o OUT] [--bundle] [--bundle-runtime] [--embed] [--product-name N] [--version V]
+spid3r magic test [--filter=X] [--engine=tree|vm] [--differential] [--coverage] [--db=all]
+spid3r magic route:list
+
+# Database
+spid3r magic migrate [--pretend] [--step]
+spid3r magic migrate:fresh [--pretend] [--step]
+spid3r magic migrate:reset | migrate:rollback | migrate:status | migrate:sync | migrate:rename-legacy
+spid3r magic db:seed | db:wipe | db:backup [dest] | db:vacuum
+
+# Runtime &amp; housekeeping
+spid3r magic queue:work [--once|--daemon] [--sleep=MS] [--queue=name]
+spid3r magic cache:clear | cache:gc [store]
+spid3r magic key:generate
+spid3r magic storage:link | storage:prune [--days=N] [--temp-age=S]
+spid3r magic doctor [--fix] [--strict]
+spid3r magic config:check
+
+# Developer tooling
+spid3r magic lint [files...] | fmt [--check] [targets...] | docs [--json] [-o PATH] [target] | bench [--gate] [--runs=N]
+
+# Generators
+spid3r magic make:controller|model|middleware|provider|request|resource|command|seeder &lt;Name&gt;
+spid3r magic make:model &lt;Name&gt; -m
+spid3r magic make:test &lt;name&gt;
+spid3r magic make:migration &lt;name&gt; [--fn]</code></pre>
+  <p>Production topologies are described in <a href="#deployment">Deployment</a>.</p>
+</section>
+
+<!-- ============ TOOLCHAIN ============ -->
+<section id="toolchain">
+  <h2>Bytecode VM, LLVM-23 AOT &amp; Benchmarks</h2>
+  <p>Spid3r v1.1.1 runs on the bytecode VM by default (with <code>--engine tree</code> as the semantic oracle) and compiles directly to standalone native executables with LLVM 23.1.0 AOT (<code>spid3r magic build --release</code>). Reproduce the benchmarks with (the third line also enforces the regression floors):</p>
+  <pre><code>SPID3R_PATH=. SPID3R_DB_DRIVER=sqlite spid3r run benchmarks/bench.mt
+SPID3R_PATH=. SPID3R_DB_DRIVER=sqlite spid3r build --release benchmarks/bench.mt -o bench_aot &amp;&amp; ./bench_aot
+spid3r bench --runs 1 --gate benchmarks/bench.mt     # or: spid3r magic bench --gate</code></pre>
+  <p>Recorded results (<code>benchmarks/RESULTS.md</code>, 2026-11-20 on Spid3r v1.1.1):</p>
+  <table>
+    <tr><th>Benchmark</th><th>v1.1.1 VM (default)</th><th>v1.1.1 LLVM-23 AOT</th><th>Notes</th></tr>
+    <tr><td>Route matching (200 routes, <code>:param</code> capture)</td><td>153,846 ops/s</td><td><strong>200,000 ops/s</strong></td><td>O(1) static + 2-level prefix-indexed buckets (3.60× vs v1.0.0 tree)</td></tr>
+    <tr><td>JSON write + parse round-trip (nested)</td><td>666,666 ops/s</td><td><strong>1,000,000 ops/s</strong></td><td>4.00× vs v1.0.0 tree (Track 3 <code>Vec&lt;u8&gt;</code> JSON + SSO)</td></tr>
+    <tr><td>Query compilation (4 clauses + whereIn + orderBy)</td><td>21,428 ops/s</td><td><strong>27,027 ops/s</strong></td><td>1.95× vs v1.0.0 tree</td></tr>
+    <tr><td>SpiderBD v2 template render (interpolation + loop)</td><td>9,661 ops/s</td><td><strong>12,500 ops/s</strong></td><td>Pre-compiled line cache with <code>file_mtime</code> invalidation</td></tr>
+  </table>
+  <p>The gate floors (about a quarter of the VM baseline, to catch catastrophic regressions only) are: route matching 20,000, query compilation 4,000, JSON round-trip 60,000, view render 1,500, SQLite select 800 ops/sec. Absolute numbers are host-specific (Windows 11 desktop, SQLite file driver); compare ratios. Run in production (VM default, native HTTPS via <code>--tls</code>, or compiled AOT binary):</p>
+  <pre><code>SPID3R_HOST=0.0.0.0 spid3r magic serve --port 8000
+SPID3R_HOST=0.0.0.0 spid3r magic serve --port 8443 --tls --cert cert.pem --key key.pem
+spid3r magic build --release --bundle -o dist/server.exe server.mt &amp;&amp; ./dist/server.exe --port 8000</code></pre>
+</section>
+
+<!-- ============ ROUTING ============ -->
+<section id="routing">
+  <h2>O(1) &amp; Prefix-Indexed Routing</h2>
+  <p>Register routes directly on <code>app</code> (or on the global <code>Route</code> facade in <code>routes/web.mt</code> and <code>routes/api.mt</code>). Both <code>:param</code> (Express-style) and <code>{param}</code> (Laravel-style) placeholders are supported, plus <code>*wildcard</code> catch-all suffixes:</p>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>🛣️ Multi-Stage Route Matching Engine</span>
+        <span class="diagram-badge">153k VM / 200k AOT</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/router-architecture.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/router-architecture.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/router-architecture.svg" alt="Spid3rWeb Router Architecture Diagram" />
+    <p class="diagram-caption"><strong>Lookup Stages:</strong> 1) Static routes resolve in O(1) via hash table → 2) Dynamic routes resolve via segment count and 2-level literal prefix buckets (avoiding regex scans) → 3) Wildcard catch-alls (*filepath) → 4) Root static fallback / 405 Method Not Allowed / 404.</p>
+  </div>
+
+  <pre><code>import "framework/Web";
+
+let app = web();
+
+// 1. Plain map/list returns auto-serialize to 200 JSON; strings auto-render as 200 HTML
+app.get("/health", req =&gt; {"status": "ok"});
+app.get("/hello",  req =&gt; "&lt;h1&gt;Hello Spid3rWeb&lt;/h1&gt;");
+
+// 2. Express-style 2-argument (req, res) handler
+app.post("/items", (req, res) =&gt; {
+    return res.status(201).json({"created": req.string("name")});
+});
+
+// 3. Dynamic parameters (:id or {id}) and Wildcards (*filepath)
+app.get("/users/:id/posts/{slug}", req =&gt; {
+    return {"id": req.int("id"), "slug": req.param("slug")};
+}).name("users.posts.show");
+
+app.get("/files/*filepath", req =&gt; {
+    return {"path": req.param("filepath")};
+});</code></pre>
+
+  <h3>Route Groups, Sub-Router Mounting &amp; Reverse Routing</h3>
+  <pre><code>// Group with shared prefix, middleware, and route name prefix
+app.group({"prefix": "/api/v1", "middleware": ["auth", "throttle:60,60"], "name": "api."}, fn() {
+    app.get("/me", req =&gt; req.user()).name("me");
+});
+
+// Modular sub-router mounted under a prefix
+let billing = router();
+billing.get("/invoices", req =&gt; {"invoices": []}).name("billing.invoices");
+app.mount("/billing", billing);
+
+// Named route URL generation (extra keys become query parameters)
+let url = route("users.posts.show", {"id": 42, "slug": "intro", "ref": "nav"});
+// -&gt; "/users/42/posts/intro?ref=nav"
+
+// Resource routes: GET/POST /posts, GET/PUT/PATCH/DELETE /posts/:id
+// -&gt; controller methods index, store, show, update, destroy
+app.resource("/posts", new PostController());
+
+// Route-model binding: the resolver receives the raw value of the :post parameter
+app.bind("post", fn(raw) { return Post.find_or_fail(int(raw)); });
+app.get("/bound/:post", req =&gt; req.bound("post").to_map());
+
+// In routes/*.mt use the Route facade: import "framework/Http/Router"; Route.get(...)</code></pre>
+</section>
+
+<!-- ============ MIDDLEWARE ============ -->
+<section id="middleware">
+  <h2>True Onion Middleware Pipeline</h2>
+  <p>Spid3rWeb's <code>Pipeline</code> runs both global (<code>app.use(...)</code>) and route-level (<code>.middleware(...)</code>) middleware as a true Onion pipeline. Middleware can inspect/modify the request before calling <code>next(req)</code> and inspect/modify the <code>Response</code> after <code>next(req)</code> returns:</p>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>🧅 Dual-Pass Onion Middleware Architecture</span>
+        <span class="diagram-badge">Pipeline</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/onion-middleware.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/onion-middleware.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/onion-middleware.svg" alt="Spid3rWeb Onion Middleware Pipeline Diagram" />
+    <p class="diagram-caption"><strong>Onion Execution Model:</strong> Inbound passes descend through outer layers (CORS, Logger, Throttle, Auth) to reach the route controller. Outbound passes bubble back up through each layer, allowing middleware to modify status codes, attach headers (e.g. <code>X-RateLimit-*</code>), and calculate execution latency.</p>
+  </div>
+
+  <pre><code>// 1. Closure Onion middleware
+app.use((req, next) =&gt; {
+    let start = now_ms();
+    let res = next(req);
+    let elapsed = now_ms() - start;
+    res.header("x-response-time", "{elapsed}ms");
+    return res;
+});
+
+// 2. Register a named middleware alias
+app.middleware("role", fn(args) {
+    let required_role = args[0];
+    return (req, next) =&gt; {
+        let u = req.user();
+        if u == null or u["role"] != required_role {
+            abort(403, "Insufficient permissions.");
+        }
+        return next(req);
+    };
+});
+
+app.get("/admin/metrics", req =&gt; {"ok": true}).middleware(["auth", "role:admin", "etag"]);</code></pre>
+
+  <table>
+    <tr><th>Built-in Alias</th><th>Behavior</th></tr>
+    <tr><td><code>auth</code></td><td>Requires authenticated user (session or Bearer JWT); returns 401 JSON for API clients or redirects to <code>/login</code></td></tr>
+    <tr><td><code>guest</code></td><td>Redirects already-authenticated users away from login/register pages</td></tr>
+    <tr><td><code>cors</code></td><td>Handles <code>OPTIONS</code> preflight (204) and attaches CORS headers</td></tr>
+    <tr><td><code>logger</code></td><td>Logs method, path, response status code, and elapsed duration in ms</td></tr>
+    <tr><td><code>etag</code></td><td>Computes SHA-256 ETag on 200 GET/HEAD responses and returns <code>304 Not Modified</code> on <code>If-None-Match</code></td></tr>
+    <tr><td><code>request_id</code></td><td>Propagates incoming <code>X-Request-Id</code> or generates a CSPRNG <code>req_&lt;hex&gt;</code> header</td></tr>
+    <tr><td><code>throttle:N,M</code></td><td>Rate-limits clients to <code>N</code> requests per <code>M</code> seconds using the cache store; sets <code>X-RateLimit-Limit</code>, <code>X-RateLimit-Remaining</code>, and <code>Retry-After</code> on 429. The <code>memory</code> store is per-process, so use the <code>file</code> or <code>database</code> cache when running several workers</td></tr>
+  </table>
+</section>
+
+<!-- ============ CONTROLLERS ============ -->
+<section id="controllers">
+  <h2>Controllers</h2>
+  <p>Scaffold with <code>spid3r magic make:controller PostController</code>. Extending <code>Controller</code> (<code>framework/Http/Controller</code>) provides <code>json</code>, <code>ok</code>, <code>created</code>, <code>no_content</code>, <code>view</code>, <code>render</code>, <code>respond</code>, <code>redirect</code>, <code>back</code>, <code>validate</code>, <code>validate_or_fail</code>, <code>auth</code> and <code>shared</code>. Do not call <code>super()</code> in constructors: it is unsupported by the LLVM AOT backend, and the base class needs no setup.</p>
+<pre><code>import "framework/Http/Controller";
+import "framework/Http/Response";
+import "app/Models/Post";
+
+public class PostController extends Controller {
+    public fn index(self, req: any) -&gt; Response {
+        let posts = Post.latest().paginate(req.page(), req.per_page(15));
+        if req.wants_json() {
+            return self.ok(posts);
+        }
+        // render() injects is_auth, user, user_name, is_admin, csrf_token
+        return self.render(req, "posts.index", {"posts": posts["data"]});
+    }
+
+    public fn show(self, req: any) -&gt; Response {
+        let post = Post.find_or_fail(req.int("id"));
+        return self.ok(post.to_map());
+    }
+
+    public fn store(self, req: any) -&gt; Response {
+        let data = req.validate_or_fail({
+            "title": "required|min:3|max:200",
+            "body":  "required|min:10"
+        });
+        let post = Post.create(data);
+        return self.created(post.to_map());
+    }
+
+    public fn destroy(self, req: any) -&gt; Response {
+        let post = Post.find_or_fail(req.int("id"));
+        post.delete();
+        return self.no_content();
+    }
+}</code></pre>
+  <p>Spid3r's semantic checker warns about an unused <code>self</code> in methods that do not read it; add <code>let _ = self;</code> as the generators do. Typed signatures (<code>req: any</code>, <code>-&gt; Response</code>) are recommended on public methods.</p>
+</section>
+
+<!-- ============ REQUESTS ============ -->
+<section id="requests">
+  <h2>Requests, File Uploads &amp; Validation</h2>
+  <pre><code>// Typed input accessors (body -&gt; query -&gt; route params)
+let title  = req.string("title", "Untitled");
+let count  = req.int("count", 1);
+let price  = req.float("price", 0.0);
+let active = req.bool("active", false);       // parses true/1/yes/on
+
+// Subset &amp; pagination helpers
+let safe_data = req.only(["title", "body"]);
+let clean     = req.except(["_csrf", "_method"]);
+let page      = req.page();                   // default 1, min 1
+let per_page  = req.per_page(15, 100);        // default 15, capped at 100
+
+// Context, cookies &amp; content negotiation
+let ip     = req.ip();
+let user   = req.user();                      // authenticated user map or null
+let token  = req.bearer();                    // Bearer token from Authorization header
+let theme  = req.cookie("theme", "light");
+let prefs  = req.signed_cookie("prefs", "");  // HMAC-SHA256 verified cookie
+let is_api = req.wants_json();
+let scheme = req.scheme();                     // honours trusted-proxy X-Forwarded-Proto only
+let client = req.client_ip();                  // ditto for X-Forwarded-For
+let model  = req.bound("post");                // value produced by app.bind("post", ...)</code></pre>
+  <h3>HTML Form Method Spoofing</h3>
+  <p>HTML forms only support <code>GET</code> and <code>POST</code>. Send a <code>POST</code> request with a hidden <code>_method</code> field (or use <code>@method('PUT')</code> in SpiderBD templates, or send the <code>X-HTTP-Method-Override</code> header) to route to <code>PUT</code>, <code>PATCH</code>, or <code>DELETE</code> handlers automatically.</p>
+
+  <h3>Multipart File Uploads</h3>
+  <p>Uploads are bounded by <code>config/upload.mt</code> (<code>max_files</code>, <code>max_bytes</code>, extension and MIME allow/block lists) and by the server <code>max_body</code> limit (413 above it). Stored names are randomized, and the <code>public</code> disk refuses executable/markup extensions (<code>html</code>, <code>svg</code>, <code>js</code> ...). Files served from <code>/uploads/</code> carry attachment + sandbox CSP headers.</p>
+  <pre><code>app.post("/profile/avatar", req =&gt; {
+    if not req.has_file("avatar") {
+        abort(400, "Please upload an avatar.");
+    }
+    let f = req.file("avatar");
+    // f = {"name": "photo.png", "type": "image/png", "size": 14200, "ext": ".png", "content": "..."}
+    let stored_path = req.store_file("avatar", "avatars", "public");   // key, directory, disk
+    return {"url": "/uploads/{stored_path}"};
+});</code></pre>
+
+  <h3>One-Line Validation &amp; Type Coercion (<code>validate_or_fail</code>)</h3>
+  <p><code>req.validate_or_fail(rules)</code> validates the request against your rule map. If validation fails, it throws a <code>422 Unprocessable Entity</code> exception with structured field errors; if it passes, it returns the map of validated <strong>and type-coerced</strong> values:</p>
+  <pre><code>let data = req.validate_or_fail({
+    "email":    "required|email|unique:users,email",
+    "age":      "required|integer|between:18,120",
+    "website":  "nullable|url",
+    "trace_id": "required|uuid",
+    "code":     "required|regex:^[A-Z]{3}-[0-9]{3}$",
+    "role":     "required|in:admin,editor,member",
+    "active":   "required|bool",
+    "tags":     "nullable|list"
+});
+// data["age"] is coerced to int, data["active"] is coerced to bool!</code></pre>
+
+  <table>
+    <tr><th>Rule</th><th>Description</th></tr>
+    <tr><td><code>required</code> / <code>nullable</code></td><td>Field must be non-empty / empty values skip all remaining rules and coerce to <code>null</code></td></tr>
+    <tr><td><code>integer</code> (or <code>int</code>)</td><td>Must be an integer; coerces value in <code>validated()</code> to <code>int</code></td></tr>
+    <tr><td><code>numeric</code> (or <code>float</code>)</td><td>Must be numeric; coerces value in <code>validated()</code> to <code>float</code></td></tr>
+    <tr><td><code>boolean</code> (or <code>bool</code>)</td><td>Must be boolean-like (<code>true/false/1/0/yes/no</code>); coerces to <code>bool</code></td></tr>
+    <tr><td><code>min:N</code> / <code>max:N</code></td><td>String character length bounds</td></tr>
+    <tr><td><code>min_value:N</code> / <code>max_value:N</code></td><td>Numeric lower / upper bounds</td></tr>
+    <tr><td><code>between:min,max</code></td><td>Numeric range (when paired with <code>int</code>/<code>float</code>) or string length range</td></tr>
+    <tr><td><code>email</code> / <code>url</code> / <code>uuid</code></td><td>RFC email validation / <code>http(s)://</code> URL check / 36-char UUID format check</td></tr>
+    <tr><td><code>regex:PATTERN</code></td><td>Matches against Spid3r's native Thompson NFA <code>regex_match</code></td></tr>
+    <tr><td><code>in:a,b,c</code></td><td>Value must match one of the comma-separated options</td></tr>
+    <tr><td><code>unique:table,col[,ignore_id]</code></td><td>Verifies no row exists in <code>table.col</code> with the given value</td></tr>
+    <tr><td><code>exists:table,col</code></td><td>Verifies at least one row exists in <code>table.col</code> with the given value</td></tr>
+    <tr><td><code>confirmed</code> / <code>same:other</code></td><td>Matches <code>&lt;field&gt;_confirmation</code> or <code>other</code> input field</td></tr>
+    <tr><td><code>array</code> / <code>list</code> / <code>map</code></td><td>Verifies JSON payload value is a list or map</td></tr>
+    <tr><td><code>alpha</code> / <code>alpha_num</code></td><td>ASCII letters only / ASCII letters and digits only</td></tr>
+  </table>
+</section>
+
+<!-- ============ RESPONSES ============ -->
+<section id="responses">
+  <h2>Fluent Responses &amp; Signed Cookies</h2>
+  <p>Cookie names and values are validated against RFC 6265 rules (<code>framework/Http/CookieJar</code>), multiple <code>Set-Cookie</code> headers are emitted individually, and default security headers (from <code>config/security.mt</code>) are added to every response.</p>
+  <p>Handlers can return plain maps/lists/strings, use global helpers (<code>json()</code>, <code>html()</code>, <code>text()</code>, <code>redirect()</code>, <code>view()</code>), or chain methods on the second handler parameter <code>res</code>:</p>
+  <pre><code>app.post("/login", (req, res) =&gt; {
+    return res
+        .status(200)
+        .header("X-Custom", "Spid3r")
+        .cookie("theme", "dark", "/", 86400)                  // name, value, path, max_age[, secure]
+        .signed_cookie("user_prefs", "compact_view", "/", 86400)
+        .json({"logged_in": true});
+});
+
+// Clear a cookie:
+res.clear_cookie("theme", "/");
+
+// Per-route security headers
+res.csp("default-src 'self'").security_headers({"x-frame-options": "DENY"});
+
+// Chunked HTTP/1.1 streaming &amp; Server-Sent Events (SSE):
+app.get("/stream", (req, res) =&gt; res.stream(["part 1\n", "part 2\n"], "text/plain; charset=utf-8"));
+app.get("/events", req =&gt; send_sse(fn() { return null; }));</code></pre>
+</section>
+
+<!-- ============ MODELS ============ -->
+<section id="models">
+  <h2>Zero-Boilerplate Active Record Models</h2>
+  <p>Define full-featured models in a single line using <code>model(table, options)</code> (or <code>define_model</code> when importing <code>framework/Database/Model</code> directly):</p>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>🗄️ MVC &amp; ORM Architecture Flow</span>
+        <span class="diagram-badge">ActiveRecord &amp; DB</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/mvc-orm-flow.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/mvc-orm-flow.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/mvc-orm-flow.svg" alt="Spid3rWeb MVC and ORM Flow Diagram" />
+    <p class="diagram-caption"><strong>ORM Subsystems:</strong> Single-line model definitions with automatic type casting (<code>bool</code>, <code>int</code>, <code>float</code>, <code>json</code>), hidden field filtering, and dirty tracking → Fluent QueryBuilder with joins, pagination, and whereIn → Mutex-serialized <code>DB.transaction()</code> → Native SQLite, PostgreSQL, and MySQL drivers.</p>
+  </div>
+
+  <pre><code>import "framework/Web";
+
+public let Article = model("articles", {
+    "fillable": ["title", "body", "secret_token", "published", "meta"],
+    "hidden":   ["secret_token"],
+    "casts": {
+        "published": "bool",
+        "meta":      "json"
+    }
+});
+
+// Create &amp; persist (fires model.articles.creating and model.articles.created)
+let art = Article.create({
+    "title":        "Spid3rWeb",
+    "secret_token": "internal-xyz",
+    "published":    true,
+    "meta":         {"views": 100, "tags": ["mvc", "spid3r"]}
+});
+
+art.get("published");          // true (bool)
+art.get("meta")["views"];      // 100 (decoded map)
+art.to_map();                  // secret_token stripped automatically!
+
+// Dirty tracking — save() only updates modified columns!
+art.set("title", "Spid3rWeb Released");
+art.is_dirty("title");         // true
+art.is_dirty("published");     // false
+art.save();
+
+// Repository query helpers
+let found   = Article.find(1);                 // Model instance or null
+let ensured = Article.find_or_fail(1);         // Model instance or throws 404 HttpException
+let item    = Article.update_or_create({"title": "Spid3rWeb"}, {"published": true});
+let page    = Article.latest().paginate(1, 15);
+Article.destroy(art.get("id"));</code></pre>
+
+  <h3>Relationships &amp; Batched Eager Loading (Zero N+1)</h3>
+  <pre><code>import "framework/Database/Model";
+
+// Lazy relations on a Model instance
+let comments = post.hasMany("comments", "post_id").get();
+let author   = post.belongsTo("users", "user_id");
+
+// Batched eager loading across a list of models or row maps (1 query per relation)
+let posts = DB.table("posts").limit(20).get();
+load_has_many(posts, "comments", "post_id", "comments");
+load_belongs_to(posts, "users", "user_id", "author");</code></pre>
+</section>
+
+<!-- ============ DATABASE ============ -->
+<section id="database">
+  <h2>Query Builder (DB)</h2>
+  <p>Drivers: SQLite (default, file at <code>storage/database/database.sqlite</code>), PostgreSQL and MySQL/MariaDB. Pooling helpers are available via <code>DB.pool_stats()</code> and <code>DB.with_connection(...)</code>; transactions are mutex-serialized. Live PostgreSQL/MySQL suites (<code>test_multi_db_live</code>) need running servers; see <code>docs/DRIVERS.md</code> for the support matrix and authentication notes.</p>
+  <p>Access the query builder via <code>db("table")</code> (from <code>framework/Web</code>) or <code>DB.table("table")</code>. All queries use parameterized prepared statements:</p>
+  <pre><code>let rows = db("posts")
+    .where("status", "=", "published")
+    .whereIn("category", ["news", "guides"])
+    .whereNotNull("published_at")
+    .latest("created_at")
+    .limit(20)
+    .get();
+
+let post = db("posts").find_or_fail(42);   // row map or throws 404 HttpException
+let page = db("posts").paginate(1, 15);    // per_page hard-capped at 100
+
+// Thread-safe mutex-serialized transactions
+db().transaction(fn() {
+    db("accounts").where("id", "=", 1).decrement("balance", 100);
+    db("accounts").where("id", "=", 2).increment("balance", 100);
+});</code></pre>
+</section>
+
+<!-- ============ SCHEMA ============ -->
+<section id="schema">
+  <h2>Multi-Dialect Schema Builder</h2>
+  <pre><code>schema().create("posts", t =&gt; {
+    t.id();
+    t.string("title", 255);
+    t.string("slug", 255).unique();
+    t.text("body").nullable();
+    t.integer("views").default(0);
+    t.boolean("published").default(false);
+    t.timestamps();
+});
+
+schema().dropIfExists("posts");</code></pre>
+</section>
+
+<!-- ============ MIGRATIONS ============ -->
+<section id="migrations">
+  <h2>Migrations &amp; Seeders</h2>
+  <p>Migrations live in <code>database/migrations/</code>. Names are either legacy <code>NNN_name</code> or timestamped <code>YYYY_MM_DD_HHMMSS_name</code>. The runner discovers files through a <strong>generated, git-ignored registry</strong> at <code>storage/framework/migrations.mt</code> (Spid3r has no runtime module loading yet; see <a href="#limitations">Known Limitations</a>). The registry is rebuilt automatically by <code>migrate*</code> and <code>build</code>, or manually with <code>migrate:sync</code>; it records a SHA-256 checksum for each file, and the runner warns when an applied migration has changed.</p>
+<pre><code>spid3r magic make:migration create_posts_table          # class migration (extends Migration)
+spid3r magic make:migration create_tags_table --fn      # function migration: public fn up() / down()
+spid3r magic migrate [--pretend] [--step]               # run pending (--pretend prints SQL only)
+spid3r magic migrate:status                             # applied / pending + drift warnings
+spid3r magic migrate:rollback                           # undo the last batch
+spid3r magic migrate:reset                              # roll back everything
+spid3r magic migrate:fresh [--pretend] [--step]         # drop all tables and re-run
+spid3r magic db:wipe                                    # drop all tables
+spid3r magic migrate:rename-legacy                      # NNN_* -&gt; timestamped names
+spid3r magic db:seed                                    # database/seeders/DatabaseSeeder</code></pre>
+  <p>A function-based migration looks like:</p>
+<pre><code>import "framework/Database/Schema";
+
+public fn up() {
+    Schema.create("tags", table =&gt; {
+        table.id();
+        table.string("name", 100).unique();
+        table.timestamps();
+    });
+}
+
+public fn down() {
+    Schema.dropIfExists("tags");
+}</code></pre>
+  <p>Schema DDL is transactional on SQLite and PostgreSQL. The tracking table also stores the batch number used by <code>rollback</code>.</p>
+</section>
+
+<!-- ============ VIEWS ============ -->
+<section id="views">
+  <h2>SpiderBD v2 Template Engine</h2>
+  <p>Templates live in <code>resources/views/*.bd.html</code> and compile into a <code>file_mtime</code>-invalidated line cache. SpiderBD v2 supports rich comparison and logical expressions, <code>@elif</code>, inline <code>@if</code>, <code>loop</code> metadata, <code>@csrf</code>, and <code>@method</code>:</p>
+  <pre><code>&lt;!-- resources/views/posts/index.bd.html --&gt;
+@extends("layouts.app")
+@section("title", "All Posts")
+
+@section("content")
+  &lt;h1&gt;{{ app_title }} — {{ title }}&lt;/h1&gt;
+
+  @if(user.role == 'admin' and post_count &gt;= 1)
+    &lt;span class="badge"&gt;Admin View ({{ post_count }} posts)&lt;/span&gt;
+  @elif(is_auth)
+    &lt;span class="badge"&gt;Member View&lt;/span&gt;
+  @else
+    &lt;span class="badge"&gt;Guest View&lt;/span&gt;
+  @endif
+
+  &lt;ul&gt;
+    @foreach(post in posts)
+      &lt;li class="@if(loop.first)first-item@endif @if(loop.last)last-item@endif"&gt;
+        #{{ loop.iteration }}/{{ loop.count }}: {{ post.title }}
+      &lt;/li&gt;
+    @endforeach
+  &lt;/ul&gt;
+
+  &lt;form method="POST" action="/posts/1"&gt;
+    @csrf
+    @method('PATCH')
+    &lt;button type="submit"&gt;Update&lt;/button&gt;
+  &lt;/form&gt;
+@endsection</code></pre>
+
+  <p>Share global variables across all templates with <code>views().share(key, value)</code>:</p>
+  <pre><code>views().share("app_title", "Spid3rCloud");</code></pre>
+
+  <table>
+    <tr><th>Directive / Tag</th><th>Behavior</th></tr>
+    <tr><td><code>{{ expr }}</code> / <code>{!! expr !!}</code></td><td>HTML-escaped interpolation / unescaped raw output</td></tr>
+    <tr><td><code>@if(cond)</code> / <code>@elif(cond)</code> / <code>@else</code> / <code>@endif</code></td><td>Supports <code>==</code>, <code>!=</code>, <code>&gt;=</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&lt;</code>, <code>and</code> (<code>&amp;&amp;</code>), <code>or</code> (<code>||</code>), <code>not</code> (<code>!</code>), literals, and dot-paths</td></tr>
+    <tr><td>Inline <code>@if(cond)...[@else...]@endif</code></td><td>Single-line conditional inside HTML attributes or text</td></tr>
+    <tr><td><code>@foreach(item in items) ... @endforeach</code></td><td>Iterates list and injects <code>loop.index</code> (0-based), <code>loop.iteration</code> (1-based), <code>loop.first</code>, <code>loop.last</code>, and <code>loop.count</code></td></tr>
+    <tr><td><code>@csrf</code> / <code>@method('PUT')</code></td><td>Expands to hidden <code>_csrf</code> and <code>_method</code> form inputs</td></tr>
+    <tr><td><code>@extends</code> / <code>@section</code> / <code>@yield</code> / <code>@include</code></td><td>Layout inheritance and nested partial inclusion</td></tr>
+  </table>
+</section>
+
+<!-- ============ FRONTEND ============ -->
+<section id="frontend-ui">
+  <h2>Static Assets &amp; Conditional GET (ETag)</h2>
+  <p>Files under <code>public/</code> matching <code>/css/</code>, <code>/js/</code>, <code>/assets/</code>, <code>/images/</code>, <code>/fonts/</code>, <code>/vendor/</code>, <code>/uploads/</code>, and root files (<code>/robots.txt</code>, <code>/sitemap.xml</code>, <code>/favicon.ico</code>, <code>/manifest.json</code>) are served with segment-level path-traversal checks and weak ETags (<code>W/"&lt;size&gt;-&lt;mtime&gt;"</code>). Matching <code>If-None-Match</code> requests return <code>304 Not Modified</code> without reading the file.</p>
+  <p>Files are streamed in chunks. Single-range requests (<code>Range: bytes=...</code>) get <code>206 Partial Content</code> with <code>Content-Range</code>, unsatisfiable ranges get <code>416</code>, and <code>Accept-Ranges: bytes</code> is advertised. Content types come from a built-in extension map (including <code>mp4</code>, <code>webm</code>, <code>mp3</code>, <code>wasm</code>, <code>zip</code>); responses may be gzip-compressed when the client sends <code>Accept-Encoding</code>, with <code>Vary: Accept-Encoding</code>. Run <code>spid3r magic storage:link</code> to expose <code>storage/app/public</code> at <code>public/storage</code>.</p>
+</section>
+
+<!-- ============ RESOURCES ============ -->
+<section id="resources">
+  <h2>REST Resources</h2>
+  <pre><code>import "framework/Http/Resource";
+
+let post_transformer = fn(p) {
+    return {
+        "id":    p["id"],
+        "title": p["title"]
+    };
+};
+
+return resource_item(post, post_transformer);
+return resource_collection(posts, post_transformer);
+return resource_paginated(page, post_transformer);</code></pre>
+</section>
+
+<!-- ============ EXCEPTIONS ============ -->
+<section id="exceptions">
+  <h2>HTTP Exceptions &amp; <code>abort()</code></h2>
+  <p>Abort request processing from any route handler, controller, or middleware:</p>
+  <pre><code>import "framework/Web";
+
+abort(404, "Post not found.");
+abort(403, "Admins only.");
+abort(422, "Validation failed.", {"email": ["Already taken."]});</code></pre>
+</section>
+
+<!-- ============ AUTH ============ -->
+<section id="auth">
+  <h2>Authentication, Stateless JWT &amp; Sessions</h2>
+  <p>Spid3rWeb provides a hybrid authentication model: ultra-fast stateless Bearer JWT verification for APIs (0 database hits) and secure cookie-based session stores with dual-layer CSRF protection for browser applications:</p>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>🔐 Dual Authentication Architecture (JWT vs Session)</span>
+        <span class="diagram-badge">Auth &amp; Security</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/auth-flow.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/auth-flow.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/auth-flow.svg" alt="Spid3rWeb Dual Authentication Architecture Diagram" />
+    <p class="diagram-caption"><strong>Auth Paths:</strong> 1) API Bearer Tokens are verified statelessly via HMAC-SHA256 signature and constant-time comparison with zero database queries → 2) Browser Session Cookies are validated against the session store with 2-layer CSRF defense (Origin check + per-session <code>_csrf</code> token).</p>
+  </div>
+
+  <h3>1. Stateless JWT Authentication (HS256)</h3>
+  <p>Mint and verify stateless HS256 JWTs using native <code>hmac_sha256</code> and constant-time <code>secure_compare</code>. When a client sends <code>Authorization: Bearer &lt;jwt&gt;</code>, <code>req.auth</code> and the <code>"auth"</code> middleware verify the signature and expiry with <strong>zero database queries</strong>:</p>
+  <pre><code>import "framework/Web";
+
+// Mint a JWT valid for 3600 seconds
+let token = jwt().sign({"id": 77, "name": "Ada", "role": "admin"}, 3600);
+
+// Or via AuthManager:
+let token2 = req.auth.jwt(user_map, 3600);
+
+// Verify manually if needed (returns claims map or null):
+let claims = jwt().verify(token);</code></pre>
+
+  <h3>2. Stateful Database Sessions &amp; Password Hashing</h3>
+  <p>The auth session cookie is <code>spid3r_session</code> (configurable); the general-purpose <code>req.session()</code> store uses the <code>spid3r_sid</code> cookie. Passwords are hashed with <strong>Argon2id</strong> by default (bcrypt supported via <code>SPID3R_HASH_DRIVER</code>); <code>auth().attempt()</code> transparently re-hashes a password on login when <code>hash().needs_rehash()</code> says the stored hash is outdated.</p>
+  <pre><code>if req.auth.attempt(req.string("email"), req.string("password")) {
+    return redirect_to("/dashboard");
+}
+
+let hashed = hash().make("secret-password");
+let valid  = hash().check("secret-password", hashed);</code></pre>
+
+  <h3>3. General-Purpose Session Store &amp; Flash Messages (<code>req.session()</code>)</h3>
+  <p>Store arbitrary per-visitor key-value data and one-time flash messages (automatically committed via the <code>spid3r_sid</code> cookie):</p>
+  <pre><code>app.post("/cart/add", req =&gt; {
+    let count = req.session().get("cart_count", 0) + 1;
+    req.session().put("cart_count", count);
+    req.session().flash("notice", "Item added to cart!");
+    return redirect_to("/cart");
+});
+
+app.get("/cart", req =&gt; {
+    return {
+        "cart_count": req.session().get("cart_count", 0),
+        "notice":     req.session().get_flash("notice", "") // consumed on first read!
+    };
+});</code></pre>
+</section>
+
+<!-- ============ SECURITY ============ -->
+<section id="security">
+  <h2>Security Hardening</h2>
+  <table>
+    <tr><th>Threat</th><th>Built-in Defense</th></tr>
+    <tr><td>SQL Injection</td><td>Parameterized prepared statements across all QueryBuilder operations + SQL identifier whitelisting</td></tr>
+    <tr><td>XSS</td><td>Automatic HTML escaping on <code>{{ var }}</code> in SpiderBD templates + configurable default security headers and <code>Content-Security-Policy</code> (<code>config/security.mt</code>, per-route <code>.csp()</code>)</td></tr>
+    <tr><td>CSRF</td><td>Dual-layer verification: <code>Origin</code> vs <code>Host</code> check + per-session <code>_csrf</code> token on state-changing verbs</td></tr>
+    <tr><td>Cookie tampering</td><td><code>HttpOnly</code>, <code>SameSite</code>, <code>Secure</code> flags, RFC 6265 validation, HMAC-SHA256 <code>signed_cookie</code> verification via <code>secure_compare</code></td></tr>
+    <tr><td>Path traversal</td><td>Rejects <code>..</code>, <code>\</code>, <code>:</code>, NUL bytes and encoded traversal on static assets and <code>Storage</code> disks; header values are CRLF-checked</td></tr>
+    <tr><td>Uploads</td><td>Size/count/extension/MIME limits, randomized names, blocked executable extensions on the public disk, sandbox CSP on <code>/uploads/</code></td></tr>
+    <tr><td>Spoofed proxy headers</td><td><code>X-Forwarded-For/Proto/Host</code> are honoured only from <code>config/http.mt</code> trusted proxies</td></tr>
+    <tr><td>Transport</td><td>HSTS is auto-enabled for production TLS responses; native <code>--tls</code> or a reverse proxy (<code>deploy/nginx.conf</code>, <code>deploy/Caddyfile</code>)</td></tr>
+    <tr><td>Weak secrets</td><td>No fallback keys; production boot fails closed without a strong <code>APP_KEY</code>; <code>magic doctor</code> checks permissions and secrets</td></tr>
+    <tr><td>Brute force &amp; DoS</td><td><code>throttle:N,M</code> rate limiting, hard <code>per_page &lt;= 100</code> cap, <code>max_body</code>/<code>max_headers</code> limits, bounded 10,000-key memory cache, WebSocket <code>max_clients</code> / <code>max_message_bytes</code> / origin allow-list</td></tr>
+  </table>
+  <p>See <code>docs/SECURITY.md</code> for the full model, including the runtime <code>--sandbox</code> / <code>--budget</code> / <code>security.basedir</code> options.</p>
+</section>
+
+<!-- ============ CACHE ============ -->
+<section id="cache">
+  <h2>Thread-Safe Caching</h2>
+  <p>Stores: <code>memory</code> (mutex-guarded, bounded to 10,000 entries, per-process), <code>file</code> (<code>storage/framework/cache/</code>, atomic writes) and <code>database</code> (shared across processes). The default is <code>file</code> in production and <code>memory</code> otherwise (<code>SPID3R_CACHE_DRIVER</code> overrides). Expired entries are removed with <code>cache().gc()</code> / <code>spid3r magic cache:gc</code>.</p>
+<pre><code>cache().put("stats:daily", {"users": 120}, 300);
+let stats = cache().remember("stats:daily", 300, fn() {
+    return {"users": db("users").count()};
+});
+cache().increment("page:views");
+cache().forget("stats:daily");</code></pre>
+</section>
+
+<!-- ============ CONTAINER ============ -->
+<section id="container">
+  <h2>DI Container &amp; Service Providers</h2>
+  <pre><code>import "framework/Foundation/ServiceProvider";
+
+public class AppServiceProvider extends ServiceProvider {
+    public fn register(self, container) {
+        container.singleton("billing", fn(_c) {
+            return {"provider": "stripe"};
+        });
+    }
+
+    public fn boot(self, container) {
+        let _ = container;
+    }
+}
+
+app.register(new AppServiceProvider());</code></pre>
+</section>
+
+<!-- ============ EVENTS ============ -->
+<section id="events">
+  <h2>Event Bus</h2>
+  <pre><code>events().listen("order.*", fn(payload, event_name) {
+    log().info("Order event: {event_name}", payload);
+});
+
+events().dispatch("order.paid", {"order_id": 99});</code></pre>
+</section>
+
+<!-- ============ SYSTEMS ============ -->
+<section id="systems">
+  <h2>Log · Storage · Mail · Queue</h2>
+<pre><code>// Locked, streaming logger (channels in config/logging.mt -&gt; storage/logs/)
+log().info("User signed in", {"user_id": 7});
+
+// Traversal-guarded disks with quotas; streaming helpers for large files
+storage("public").put("hello.txt", "Hello World");
+storage("public").append("hello.txt", "\nLine 2");
+let url = storage("public").url("hello.txt");           // "/uploads/hello.txt"
+
+// Mail: log driver by default; plain-TCP SMTP for local relays (no TLS/STARTTLS yet)
+mail().send({"to": "ada@example.com", "subject": "Hi", "body": "Welcome!"});
+
+// Queues: register handlers in routes/queue.mt, push from anywhere
+import "framework/Queue/Queue";
+Queue.job("emails.send", fn(data) { mail().send(data); return true; });
+Queue.push("emails.send", {"to": "ada@example.com", "subject": "Async", "body": "Fast!"});
+// Worker (graceful on Ctrl+C / SIGTERM): spid3r magic queue:work --daemon --sleep=500</code></pre>
+  <p>Jobs that exceed <code>max_attempts</code> are discarded, and jobs reserved by a crashed worker become eligible again after <code>retry_after</code>. <code>mail().queue(...)</code> defers delivery through the same queue. <code>spid3r magic storage:prune</code> removes expired logs and stale temp uploads.</p>
+</section>
+
+<!-- ============ WEBSOCKET ============ -->
+<section id="websocket">
+  <h2>WebSocket Server (RFC 6455)</h2>
+  <p><code>WsServer.opts</code> supports <code>max_clients</code>, <code>max_message_bytes</code>, <code>timeout_ms</code>, and <code>allowed_origins</code>; check origins with <code>is_origin_allowed()</code> / <code>require_origin()</code>.</p>
+  <pre><code>import "framework/WebSocket/WsServer";
+
+let ws = new WsServer();
+ws.on_connection(fn(h) {
+    while true {
+        let r = ws_recv(h);
+        if r.is_err() { break; }
+        let msg = r.unwrap();
+        if msg == null { break; }
+        ws_send(h, "echo: {msg}");
+    }
+});
+ws.broadcast("System announcement");</code></pre>
+</section>
+
+<!-- ============ TESTING ============ -->
+<section id="testing">
+  <h2>Testing &amp; Fluent <code>TestClient</code></h2>
+  <p>Run all auto-discovered <code>tests/test_*.mt</code> suites (25 at the time of writing, including live suites that need external services such as <code>test_multi_db_live</code> and <code>test_systems_live</code>):</p>
+  <pre><code>SPID3R_DB_DRIVER=sqlite spid3r magic test                  # 25 suites (bytecode VM default)
+SPID3R_DB_DRIVER=sqlite spid3r magic test --engine=tree    # tree-walk semantic oracle
+SPID3R_DB_DRIVER=sqlite spid3r magic test --filter=modern_mvc
+spid3r magic test --differential   # runs the non-live suites on tree, vm and compiled exec and compares
+spid3r magic test --coverage       # coverage report (--coverage-out for a path)
+spid3r magic test --db=all         # probes PostgreSQL/MySQL reachability for the live suites (prints a Docker Compose hint)</code></pre>
+
+  <div class="diagram-box">
+    <div class="diagram-box-header">
+      <div class="diagram-box-title">
+        <span>🧪 Fluent TestClient Architecture &amp; In-Memory Execution</span>
+        <span class="diagram-badge">In-Memory / 0 Sockets</span>
+      </div>
+      <div class="diagram-actions">
+        <a href="diagrams/testclient-flow.svg" target="_blank">Open Full SVG ↗</a>
+        <a href="diagrams/testclient-flow.mmd" target="_blank">Mermaid Code</a>
+      </div>
+    </div>
+    <img src="diagrams/testclient-flow.svg" alt="Spid3rWeb Fluent TestClient Architecture Diagram" />
+    <p class="diagram-caption"><strong>In-Memory Test Flow:</strong> 1) Fluent Request Builder with <code>acting_as(user)</code> (mints stateless HS256 JWT) → 2) Direct in-process kernel invocation through <code>Application.handle_request()</code> without opening sockets or binding ports → 3) Fluent assertions on <code>TestResponse</code> (status codes, headers, and nested JSON dot-paths).</p>
+  </div>
+
+  <p>Use <code>app.test_client()</code> to write expressive integration tests with zero socket overhead:</p>
+  <pre><code>import "framework/Web";
+
+fn main() {
+    let app = web();
+    app.post("/api/posts", (req, res) =&gt; {
+        let data = req.validate_or_fail({"title": "required|min:3"});
+        return res.status(201).json({"title": data["title"], "author": req.user()["name"]});
+    }).middleware("auth");
+
+    let client = app.test_client();
+
+    // Unauthenticated request -&gt; 401
+    client.post_json("/api/posts", {"title": "Hi"}).assert_unauthorized();
+
+    // Authenticated via stateless JWT acting_as() -&gt; 201 Created
+    client.acting_as({"id": 1, "name": "Ada"})
+        .post_json("/api/posts", {"title": "Modern Spid3r MVC"})
+        .assert_created()
+        .assert_json_path("title", "Modern Spid3r MVC")
+        .assert_json_path("author", "Ada");
+}</code></pre>
+</section>
+
+
+<!-- ============ TOOLING ============ -->
+<section id="tooling">
+  <h2>Developer Tooling &amp; Conventions</h2>
+<pre><code>spid3r magic fmt --check     # canonical formatting (runs `spid3r fmt`)
+spid3r magic lint            # ini validation + `spid3r check --deny-warnings --allow unused-import` per file
+spid3r magic config:check    # validates all 13 config namespaces
+spid3r magic docs            # API docs -&gt; docs/build/api.html  (--json for api.json; git-ignored)
+spid3r magic bench --gate    # micro-benchmarks with regression floors
+spid3r magic doctor --strict # environment, secrets, permissions, ini and DB health</code></pre>
+  <p>CI (<code>.github/workflows/ci.yml</code>) runs the format, lint, config, docs, differential, coverage and benchmark-gate checks above. Conventions the repository follows: formatted sources, zero lint warnings (unused imports aside), typed public APIs, <code>///</code> doc comments on public classes and functions, files of at most 500 lines, and the modern syntax set (<code>{...}</code>/<code>[...]</code> literals, <code>"{name}"</code> interpolation, <code>for (k, v) in map</code>, <code>match</code>, <code>??</code> / <code>?.</code>, <code>private</code> internals). <code>docs/diagrams/</code> holds the SVG + Mermaid sources used on this page.</p>
+</section>
+
+<!-- ============ DEPLOYMENT ============ -->
+<section id="deployment">
+  <h2>Deployment (VM or Standalone Native AOT Binary)</h2>
+<pre><code>APP_ENV=production
+SPID3R_HOST=0.0.0.0
+cp spid3r.ini.example spid3r.ini
+spid3r magic key:generate
+spid3r magic doctor --strict
+spid3r magic config:check
+spid3r magic migrate
+
+# Compile standalone LLVM 23 AOT binary + bundle runtime assets into dist/
+spid3r magic build --release --bundle -o dist/server.exe server.mt
+./dist/server.exe --port 8000 --host 0.0.0.0
+# (or HTTPS: ./dist/server.exe --port 8443 --tls --cert cert.pem --key key.pem)</code></pre>
+  <p><code>server.exe</code> resolves the project root by walking up from its own directory for <code>spider.toml</code> / <code>resources/views</code> (or pass <code>--root &lt;dir&gt;</code>), so launching it from <code>dist/</code> works. A <code>GET /health</code> endpoint is provided for load balancers and the Docker <code>HEALTHCHECK</code>.</p>
+  <p><code>deploy/Dockerfile</code> pins the Spid3r release with SHA-256 verification and runs as an unprivileged <code>spid3r</code> user; <code>deploy/docker-compose.yml</code> takes required secrets from the environment; <code>deploy/nginx.conf</code> and <code>deploy/Caddyfile</code> are reverse-proxy examples (configure trusted proxies in <code>config/http.mt</code> when you use them). Full topologies are in <code>docs/DEPLOY.md</code>.</p>
+</section>
+
+<!-- ============ RECIPES ============ -->
+<section id="recipes">
+  <h2>Common Recipes</h2>
+  <h3>Complete CRUD API in 25 Lines</h3>
+  <pre><code>import "framework/Web";
+
+let app  = web();
+let Todo = model("todos", {
+    "fillable": ["title", "done"],
+    "casts":    {"done": "bool"}
+});
+
+app.get("/api/todos", req =&gt; Todo.latest().paginate(req.page(), req.per_page()));
+app.get("/api/todos/:id", req =&gt; Todo.find_or_fail(req.int("id")).to_map());
+
+app.post("/api/todos", (req, res) =&gt; {
+    let data = req.validate_or_fail({"title": "required|min:2", "done": "nullable|bool"});
+    return res.status(201).json(Todo.create(data).to_map());
+});
+
+app.put("/api/todos/:id", req =&gt; {
+    let todo = Todo.find_or_fail(req.int("id"));
+    return todo.update(req.only(["title", "done"])).to_map();
+});
+
+app.delete("/api/todos/:id", (req, res) =&gt; {
+    Todo.find_or_fail(req.int("id")).delete();
+    return res.status(204).text("");
+});</code></pre>
+</section>
+
+<!-- ============ CHEAT SHEET ============ -->
+<section id="api-reference">
+  <h2>API Cheat Sheet</h2>
+  <div class="table-responsive">
+    <table style="min-width: 680px;">
+      <tr><th style="width: 220px;">Module / Helper</th><th>Key Methods &amp; Functions</th></tr>
+      <tr><td><code>framework/Web</code></td><td><code>web()</code> <code>router()</code> <code>model(table, opts)</code> <code>route(name, params)</code> <code>abort(status, msg)</code> <code>test_client(app)</code> <code>db(table)</code> <code>schema()</code> <code>cache()</code> <code>auth()</code> <code>jwt()</code> <code>hash()</code> <code>log()</code> <code>queue()</code> <code>mail()</code> <code>storage(disk)</code> <code>events()</code> <code>config(key, def)</code> <code>views()</code></td></tr>
+      <tr><td><code>Application</code> (<code>app</code>)</td><td><code>get</code> <code>post</code> <code>put</code> <code>patch</code> <code>delete</code> <code>options</code> <code>any</code> <code>match_any</code> <code>group</code> <code>fallback</code> <code>mount</code> <code>use</code> <code>middleware</code> <code>register</code> <code>boot</code> <code>resource</code> <code>bind</code> <code>handle_request</code> <code>test_client</code> <code>listen</code> <code>listen_tls</code> <code>check_production_ready</code></td></tr>
+      <tr><td><code>Router</code> / <code>Route</code></td><td><code>get</code> <code>post</code> <code>put</code> <code>patch</code> <code>delete</code> <code>options</code> <code>any</code> <code>match_any</code> <code>group</code> <code>mount</code> <code>url</code> <code>fallback</code> <code>clear</code> <code>routes</code></td></tr>
+      <tr><td><code>Request</code> (<code>req</code>)</td><td><code>input</code> <code>string</code> <code>int</code> <code>float</code> <code>bool</code> <code>only</code> <code>except</code> <code>has</code> <code>all</code> <code>param</code> <code>query</code> <code>header</code> <code>cookie</code> <code>signed_cookie</code> <code>file</code> <code>has_file</code> <code>store_file</code> <code>session</code> <code>user</code> <code>bearer</code> <code>ip</code> <code>is_json</code> <code>wants_json</code> <code>page</code> <code>per_page</code> <code>bound</code> <code>scheme</code> <code>host</code> <code>client_ip</code> <code>is_secure</code> <code>validate</code> <code>validate_or_fail</code></td></tr>
+      <tr><td><code>Response</code> (<code>res</code>)</td><td><code>status</code> <code>header</code> <code>withHeaders</code> <code>cookie</code> <code>signed_cookie</code> <code>clear_cookie</code> <code>json</code> <code>html</code> <code>text</code> <code>send</code> <code>redirect</code> <code>stream</code> <code>sse</code> <code>csp</code> <code>security_headers</code> <code>to_http</code></td></tr>
+      <tr><td><code>ModelRepository</code></td><td><code>create</code> <code>find</code> <code>find_or_fail</code> <code>first</code> <code>first_or_fail</code> <code>all</code> <code>where</code> <code>whereIn</code> <code>orderBy</code> <code>latest</code> <code>oldest</code> <code>paginate</code> <code>update_or_create</code> <code>destroy</code> <code>count</code> <code>exists</code></td></tr>
+      <tr><td><code>Model</code> instance</td><td><code>get</code> <code>set</code> <code>save</code> <code>update</code> <code>delete</code> <code>to_map</code> <code>is_dirty</code> <code>sync_original</code> <code>reload</code> <code>touch</code> <code>hasMany</code> <code>belongsTo</code></td></tr>
+      <tr><td><code>QueryBuilder</code></td><td><code>select</code> <code>where</code> <code>orWhere</code> <code>whereIn</code> <code>whereNotIn</code> <code>whereNull</code> <code>whereNotNull</code> <code>whereGroup</code> <code>join</code> <code>leftJoin</code> <code>rightJoin</code> <code>crossJoin</code> <code>orderBy</code> <code>latest</code> <code>oldest</code> <code>limit</code> <code>offset</code> <code>get</code> <code>first</code> <code>first_or_fail</code> <code>find</code> <code>find_or_fail</code> <code>count</code> <code>exists</code> <code>value</code> <code>pluck</code> <code>increment</code> <code>decrement</code> <code>paginate</code> <code>insert</code> <code>update</code> <code>delete</code></td></tr>
+      <tr><td><code>Cache</code> / <code>Hash</code></td><td><code>put</code> <code>get</code> <code>add</code> <code>remember</code> <code>rememberForever</code> <code>forget</code> <code>flush</code> <code>has</code> <code>increment</code> <code>decrement</code> <code>gc</code> / <code>make</code> <code>check</code> <code>needs_rehash</code> <code>info</code></td></tr>
+      <tr><td><code>SessionStore</code></td><td><code>get</code> <code>put</code> <code>has</code> <code>forget</code> <code>all</code> <code>flush</code> <code>flash</code> <code>get_flash</code> <code>has_flash</code></td></tr>
+      <tr><td><code>Jwt</code> / <code>Auth</code></td><td><code>Jwt.sign(payload, ttl)</code> <code>Jwt.verify(token)</code> / <code>Auth.attempt</code> <code>login</code> <code>jwt</code> <code>logout</code> <code>check</code> <code>guest</code> <code>user</code> <code>id</code> <code>csrf</code></td></tr>
+      <tr><td><code>TestClient</code></td><td><code>get</code> <code>post</code> <code>post_json</code> <code>put_json</code> <code>patch_json</code> <code>delete</code> <code>request</code> <code>with_header</code> <code>with_headers</code> <code>with_token</code> <code>with_cookie</code> <code>acting_as</code> &rarr; <code>assert_status</code> <code>assert_ok</code> <code>assert_created</code> <code>assert_no_content</code> <code>assert_not_found</code> <code>assert_unauthorized</code> <code>assert_forbidden</code> <code>assert_unprocessable</code> <code>assert_header</code> <code>assert_see</code> <code>assert_dont_see</code> <code>assert_json_path</code></td></tr>
+    </table>
+  </div>
+</section>
+
+
+<!-- ============ LIMITATIONS ============ -->
+<section id="limitations">
+  <h2>Known Limitations</h2>
+  <ul>
+    <li><strong>Migration registry is generated.</strong> Spid3r cannot load modules at runtime, so <code>storage/framework/migrations.mt</code> is generated from <code>database/migrations/</code>. An upstream request is tracked in <code>docs/UPSTREAM_REQUESTS.md</code>.</li>
+    <li><strong>SMTP is plain TCP.</strong> No TLS/STARTTLS yet; use the <code>log</code> mailer or a local relay.</li>
+    <li><strong><code>super()</code> is unsupported on the LLVM AOT backend.</strong> Initialize inherited fields directly (as the shipped migrations and generators do).</li>
+    <li><strong>Per-process memory cache/throttle.</strong> Use the <code>file</code> or <code>database</code> cache store for multi-worker deployments.</li>
+    <li><strong>Live PostgreSQL/MySQL and container checks</strong> require external servers / Docker; they are exercised by CI and by the live suites when those services are reachable.</li>
+    <li><strong>Windows + OneDrive</strong> can interfere with SQLite files; see <a href="#environment">Environment</a>.</li>
+  </ul>
+</section>
+
+<!-- ============ DOCS MAP ============ -->
+<section id="docs-map">
+  <h2>More Documentation</h2>
+  <table>
+    <tr><th>Document</th><th>Contents</th></tr>
+    <tr><td><code>README.md</code></td><td>Project overview and quick start</td></tr>
+    <tr><td><code>docs/ARCHITECTURE.md</code></td><td>Technical reference, module layout, stdlib overlap decisions</td></tr>
+    <tr><td><code>docs/SECURITY.md</code></td><td>Threat model, CSRF/session design, runtime sandbox options</td></tr>
+    <tr><td><code>docs/DEPLOY.md</code></td><td>Native binary, Docker, Nginx/Caddy, HTTP/2 notes</td></tr>
+    <tr><td><code>docs/DRIVERS.md</code></td><td>SQLite / PostgreSQL / MySQL support matrix</td></tr>
+    <tr><td><code>docs/UPSTREAM_REQUESTS.md</code></td><td>Features requested from the Spid3r language/runtime</td></tr>
+    <tr><td><code>docs/diagrams/</code></td><td>SVG + Mermaid sources for the diagrams above</td></tr>
+    <tr><td><code>docs/build/api.html</code></td><td>Generated API reference (<code>spid3r magic docs</code>); not committed</td></tr>
+    <tr><td><code>benchmarks/RESULTS.md</code></td><td>Recorded benchmark results and gate floors</td></tr>
+    <tr><td><code>docs/history/</code></td><td>Archived planning notes (<code>plan.txt</code>, <code>changes.txt</code>); not authoritative</td></tr>
+  </table>
+</section>
+
+</main>
+</div>
+
+<script>
+  // Highlight active section in sidebar on scroll
+  (function () {
+    var links = document.querySelectorAll('.sidebar a[href^="#"]');
+    var sections = [];
+    links.forEach(function (link) {
+      var target = document.querySelector(link.getAttribute('href'));
+      if (target) sections.push({ link: link, target: target });
+    });
+    function onScroll() {
+      var pos = window.scrollY + 120;
+      var current = sections[0];
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i].target.offsetTop <= pos) current = sections[i];
+      }
+      links.forEach(function (l) { l.classList.remove('active'); });
+      if (current) current.link.classList.add('active');
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+  })();
+
+  /* ============================================================
+     Syntax highlighter + code-block toolbar (language badge & copy)
+     Note: <pre> contents are HTML-escaped, so token patterns below
+     match entities such as =&gt; &lt; &gt; &amp;
+     ============================================================ */
+  (function () {
+    var KW = 'fn|if|else|elif|return|import|as|class|public|private|extends|new|while|for|foreach|in|and|or|not|match|break|continue|true|false|null|self|use';
+    var RX = {
+      spid3r: new RegExp(
+        '(\\/\\/[^\\n]*)' +
+        '|("(?:\\\\.|[^"\\\\\\n])*"|\'(?:\\\\.|[^\'\\\\\\n])*\')' +
+        '|(\\blet\\s+[A-Za-z_]\\w*)' +
+        '|\\b(' + KW + ')\\b' +
+        '|(\\b\\d+(?:\\.\\d+)?\\b)' +
+        '|([A-Za-z_]\\w*)(?=\\s*\\()' +
+        '|(-&gt;\\s*[A-Za-z_]\\w*|:\\s*(?:any|int|float|bool|string|map|list)\\b)' +
+        '|(=&gt;|==|!=|&gt;=|&lt;=|&amp;&amp;|\\|\\||\\?\\?|\\?\\.)'
+      , 'g'),
+      tpl: /(&lt;!--[\s\S]*?--&gt;)|(@(?:extends|section|endsection|yield|include|if|elif|else|endif|foreach|endforeach|csrf|method))|(\{\{[^}\n]*\}\}|\{!![^}\n]*!!\})|(&lt;\/?[a-zA-Z][^&\n]*?&gt;)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(\b\d+\b)/g,
+      shell: /(#[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(SPID3R_[A-Z_]+|APP_ENV|APP_DEBUG|APP_KEY)|((?:^|\n)[ \t]*(?:spid3r(?:\s+magic)?(?:\s+(?:bench|run|build|test|config))?|sh|cp|\.\/[\w.]+))|(\s--?[A-Za-z][\w:=-]*)|(\b\d+\b)/g
+    };
+    var LABELS = { spid3r: 'Spid3r', shell: 'Shell', tpl: 'Template', tree: 'Tree' };
+
+    function detect(text) {
+      if (/^[a-z_.]+\/\s{2,}/m.test(text) && !(/=&gt;/.test(text) || /app\.(get|post|use|group)/.test(text))) return 'tree';
+      if (/@(?:extends|section|yield|include|foreach|endforeach|csrf|method|if|elif)/.test(text) || /\{\{/.test(text)) return 'tpl';
+      if (/(?:^|\n)\s*(?:sh |cp |\.\/|spid3r )/.test(text) || /(?:SPID3R_[A-Z_]+|APP_ENV|APP_KEY)\s*=/.test(text)) return 'shell';
+      return 'spid3r';
+    }
+    function interp(str) {
+      return str.replace(/\{[A-Za-z_]\w*\}/g, '<span class="interp">$&</span>');
+    }
+    function span(cls, text) { return '<span class="' + cls + '">' + text + '</span>'; }
+
+    function paint(code, lang) {
+      if (lang === 'tree') return code.innerHTML;
+      var rx = RX[lang];
+      rx.lastIndex = 0;
+      return code.innerHTML.replace(rx, function () {
+        var args = Array.prototype.slice.call(arguments);
+        var m = args[0];
+        for (var i = 1; i <= 8; i++) {
+          if (args[i] === undefined) continue;
+          switch (lang + ':' + i) {
+            case 'spid3r:1': return span('cmt', args[1]);
+            case 'spid3r:2': return span('str', interp(args[2]));
+            case 'spid3r:3':
+              var parts = args[3].split(/\s+/);
+              return span('kw', parts[0]) + ' ' + span('var', parts.slice(1).join(' '));
+            case 'spid3r:4': return span('kw', args[4]);
+            case 'spid3r:5': return span('num', args[5]);
+            case 'spid3r:6': return span('fn', args[6]);
+            case 'spid3r:7': return span('type', args[7]);
+            case 'spid3r:8': return span('op', args[8]);
+            case 'tpl:1': return span('cmt', args[1]);
+            case 'tpl:2': return span('dir', args[2]);
+            case 'tpl:3': return span('interp', args[3]);
+            case 'tpl:4': return span('tg', args[4]);
+            case 'tpl:5': return span('str', args[5]);
+            case 'tpl:6': return span('num', args[6]);
+            case 'shell:1': return span('cmt', args[1]);
+            case 'shell:2': return span('str', args[2]);
+            case 'shell:3': return span('var', args[3]);
+            case 'shell:4':
+              var nl = args[4].indexOf('\n');
+              var lead = nl === -1 ? '' : args[4].slice(0, nl + 1);
+              return lead + span('kw', args[4].slice(lead.length));
+            case 'shell:5': return span('flag', args[5]);
+            case 'shell:6': return span('num', args[6]);
+          }
+        }
+        return m;
+      });
+    }
+
+    var pres = document.querySelectorAll('pre');
+    Array.prototype.forEach.call(pres, function (pre) {
+      var code = pre.querySelector('code');
+      if (!code || code.dataset.hl) return;
+      code.dataset.hl = '1';
+      var lang = detect(code.textContent);
+      code.innerHTML = paint(code, lang);
+
+      var bar = document.createElement('div');
+      bar.className = 'code-toolbar';
+      bar.innerHTML = '<span class="lang-badge">' + LABELS[lang] + '</span>' +
+                      '<button class="copy-btn" type="button">Copy</button>';
+      pre.appendChild(bar);
+
+      bar.querySelector('.copy-btn').addEventListener('click', function () {
+        var btn = this;
+        var done = function () {
+          btn.textContent = 'Copied!';
+          btn.classList.add('copied');
+          setTimeout(function () { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1600);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code.textContent).then(done);
+        } else {
+          var ta = document.createElement('textarea');
+          ta.value = code.textContent;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); done(); } catch (e) {}
+          document.body.removeChild(ta);
+        }
+      });
+    });
+  })();
+</script>
+</body>
+</html>

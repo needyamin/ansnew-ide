@@ -1,0 +1,46 @@
+# Build & compiled target outputs
+**/build/
+dist/
+target/
+*.exe
+*.mtc
+*.ipa
+*.apk
+*.aab
+*.tmp
+._tmp_*
+
+# Legacy toolchain cache (toolchains now live in the per-user SDK home,
+# e.g. %LOCALAPPDATA%\AppStudio\toolchains — never inside the repo)
+downloads/
+*.xip
+*.AppImage
+.xtool/
+
+# Generated logs & diagnostic reports
+docs/logs/*.log
+docs/reports/*.json
+
+# Runtime storage & transient dev/test artifacts
+**/storage/
+.studio-*
+_test_*/
+
+# Python, IDE & OS files
+__pycache__/
+*.py[cod]
+.mimosa/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local agent memory, secrets & local-only Spid3r bug tracker (never push to GitHub)
+.env
+.env.local
+AGENTS.md
+
+
+# User apps are created anywhere on disk now; keep any legacy local apps out of git
+workspace/
+examples/LiveTV/

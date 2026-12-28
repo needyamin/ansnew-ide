@@ -1,0 +1,374 @@
+# Continuous Integration for Spid3rWeb.
+#
+# Standards followed:
+#   - Least-privilege `permissions` block (contents: read only)
+#   - Pinned third-party actions (`@v5` / `@v4`) and pinned Spid3r `v1.1.1`
+#     release tarball with SHA-256 verification (source fallback only if needed)
+#   - Concurrency group cancels superseded runs on the same ref
+#   - fail-fast: false so one database engine failing does not hide the others
+#   - Matrix/context values reach shells via env vars, never raw `${{ }}`
+#
+# Pipeline:
+#   lint         — shellcheck (install.sh) + actionlint (all workflows)
+#   test         — SQLite, MySQL 8.0, PostgreSQL 16 + format/lint/docs/coverage/diff/oracle
+#   aot-smoke    — native LLVM AOT release build (`spid3r build --release server.mt`) + `--help`
+#   docker-smoke — container build (`deploy/Dockerfile`), `magic doctor --strict`, `/health`
+
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SPID3R_VERSION: "1.1.1"
+
+jobs:
+  lint:
+    name: Lint (shellcheck + actionlint)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: shellcheck install.sh (POSIX sh)
+        run: shellcheck -s sh install.sh
+
+      # NOTE: the download script requires a bare version ("1.7.7" — the
+      # leading "v" fails its ^\d+\.\d+\.\d+$ check and exits 1).
+      - name: actionlint (workflow syntax + semantics)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash -s -- 1.7.7
+          ./actionlint -color
+
+  test:
+    name: Tests (${{ matrix.engine }})
+    runs-on: ubuntu-24.04
+    needs: lint
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [sqlite, mysql, postgres]
+
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ciroot
+          MYSQL_DATABASE: spid3r
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -pciroot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=15
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: spid3r
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d spid3r"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      ENGINE: ${{ matrix.engine }}
+      SPID3R_DB_DRIVER: ${{ matrix.engine }}
+      SPID3R_PATH: .
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Cache cargo (source-build fallback only)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: cargo-spid3r-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: cargo-spid3r-${{ runner.os }}-
+
+      - name: Install LLVM 23 runtime library (required by the prebuilt spid3r binary)
+        run: |
+          set -eu
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+          sudo apt-get install -y --no-install-recommends libllvm23
+          echo "/usr/lib/llvm-23/lib" | sudo tee /etc/ld.so.conf.d/llvm-23.conf > /dev/null
+          sudo ldconfig
+
+      - name: Install pinned Spid3r v${{ env.SPID3R_VERSION }} (SHA-256 verified)
+        run: |
+          set -eu
+          target="x86_64-unknown-linux-gnu"
+          asset="spid3r-${target}.tar.gz"
+          base="https://github.com/needyamin/spid3r/releases/download/v${SPID3R_VERSION}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          if curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}" \
+            && curl -fsSL "${base}/sha256sums.txt" -o "${tmp}/sha256sums.txt"; then
+            (cd "$tmp" && expected="$(awk -v a="${asset}" '$2 == a || $2 == "*" a {print $1; exit}' sha256sums.txt)" && test -n "${expected}" && echo "${expected}  ${asset}" | sha256sum -c -)
+            tar -xzf "${tmp}/${asset}" -C "$tmp"
+            mkdir -p "$HOME/.spid3r/bin"
+            install -m 0755 "$(find "$tmp" -type f -name spid3r | head -n 1)" "$HOME/.spid3r/bin/spid3r"
+            self_bin="$(find "$tmp" -type f -name spid3r-self | head -n 1 || true)"
+            if [ -n "$self_bin" ] && [ -f "$self_bin" ]; then
+              install -m 0755 "$self_bin" "$HOME/.spid3r/bin/spid3r-self"
+            fi
+          else
+            echo "Pinned release tarball unavailable — building v${SPID3R_VERSION} from source..."
+            curl -fsSL "https://raw.githubusercontent.com/needyamin/spid3r/v${SPID3R_VERSION}/install.sh" \
+              | sh -s -- --source --core --no-modify-path
+          fi
+          echo "$HOME/.spid3r/bin" >> "$GITHUB_PATH"
+
+      - name: Toolchain version
+        run: spid3r --version
+
+      - name: Prepare project (.env from example + engine connection)
+        env:
+          SPID3R_MYSQL_HOST: 127.0.0.1
+          SPID3R_MYSQL_PORT: "3306"
+          SPID3R_MYSQL_USER: spid3r
+          SPID3R_MYSQL_PASSWORD: spid3r
+          SPID3R_MYSQL_DATABASE: spid3r
+          SPID3R_PG_HOST: 127.0.0.1
+          SPID3R_PG_PORT: "5432"
+          SPID3R_PG_USER: postgres
+          SPID3R_PG_PASSWORD: postgres
+          SPID3R_PG_DATABASE: spid3r
+        run: |
+          cp .env.example .env
+          chmod 0600 .env
+          case "$ENGINE" in
+            mysql)
+              echo "SPID3R_MYSQL_HOST=$SPID3R_MYSQL_HOST" >> "$GITHUB_ENV"
+              echo "SPID3R_MYSQL_PORT=$SPID3R_MYSQL_PORT" >> "$GITHUB_ENV"
+              echo "SPID3R_MYSQL_USER=$SPID3R_MYSQL_USER" >> "$GITHUB_ENV"
+              echo "SPID3R_MYSQL_PASSWORD=$SPID3R_MYSQL_PASSWORD" >> "$GITHUB_ENV"
+              echo "SPID3R_MYSQL_DATABASE=$SPID3R_MYSQL_DATABASE" >> "$GITHUB_ENV"
+              ;;
+            postgres)
+              echo "SPID3R_PG_HOST=$SPID3R_PG_HOST" >> "$GITHUB_ENV"
+              echo "SPID3R_PG_PORT=$SPID3R_PG_PORT" >> "$GITHUB_ENV"
+              echo "SPID3R_PG_USER=$SPID3R_PG_USER" >> "$GITHUB_ENV"
+              echo "SPID3R_PG_PASSWORD=$SPID3R_PG_PASSWORD" >> "$GITHUB_ENV"
+              echo "SPID3R_PG_DATABASE=$SPID3R_PG_DATABASE" >> "$GITHUB_ENV"
+              ;;
+            sqlite)
+              :
+              ;;
+            *)
+              echo "Unknown engine: $ENGINE" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Create MySQL user (mysql_native_password)
+        if: matrix.engine == 'mysql'
+        run: |
+          mysql -h 127.0.0.1 -uroot -pciroot -e "CREATE USER IF NOT EXISTS 'spid3r'@'%' IDENTIFIED WITH mysql_native_password BY 'spid3r'; GRANT ALL PRIVILEGES ON spid3r.* TO 'spid3r'@'%'; FLUSH PRIVILEGES;"
+
+      - name: Migrate database
+        run: spid3r magic migrate
+
+      - name: Seed database (no-op on fresh install)
+        run: spid3r magic db:seed
+
+      - name: Route table & server boot smoke check
+        run: |
+          spid3r magic route:list
+          spid3r magic serve --dry-run
+
+      - name: Full test suite (${{ matrix.engine }})
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          rc=0
+          spid3r magic test > test.log 2>&1 || rc=$?
+          cat test.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=magic test failed (${ENGINE})::$(grep -E 'FAIL|rror|panic' test.log | head -n 12 | tr '\n' '|' | cut -c1-1500)"
+          fi
+          exit "$rc"
+
+      - name: Config, formatting, lint & API doc checks (sqlite leg)
+        if: matrix.engine == 'sqlite'
+        run: |
+          set -eu
+          SPID3R_INI=./spid3r.ini spid3r config validate
+          SPID3R_INI=./spid3r.ini.example spid3r config validate
+
+          spid3r magic fmt --check
+          spid3r magic lint
+          spid3r magic config:check
+
+          spid3r magic docs
+          spid3r magic docs --json
+          test -s docs/build/api.html
+          test -s docs/build/api.json
+
+          over500=0
+          for f in $(find app bootstrap config framework routes database tests tools examples benchmarks -type f -name '*.mt') server.mt magic; do
+            n="$(wc -l < "$f")"
+            if [ "$n" -gt 500 ]; then
+              echo "ERROR: $f has $n lines (> 500)" >&2
+              over500=$((over500 + 1))
+            fi
+          done
+          test "$over500" -eq 0
+
+      - name: 3-engine differential, VM coverage & oracle parity (sqlite leg)
+        if: matrix.engine == 'sqlite'
+        run: |
+          set -e
+          spid3r magic test --differential
+          spid3r magic test --filter=test_router --coverage
+          for t in test_router test_validator test_query_builder test_model test_resource test_drivers test_container test_events test_providers test_cache test_core_systems test_throttle test_modern_mvc test_phase0_safety test_env test_migrations_registry test_phase4_security test_phase5_release test_phase6_dx test_phase7_polish; do
+            spid3r run --engine tree "tests/$t.mt"
+          done
+
+      - name: Example & benchmark smoke check (sqlite leg)
+        if: matrix.engine == 'sqlite'
+        run: |
+          set -e
+          spid3r run examples/task-api/main.mt
+          spid3r run benchmarks/bench.mt
+          spid3r bench --runs 1 --gate benchmarks/bench.mt
+          spid3r magic bench --gate
+
+  aot-smoke:
+    name: Native AOT Smoke Build (Linux)
+    runs-on: ubuntu-24.04
+    needs: lint
+    timeout-minutes: 25
+    env:
+      SPID3R_PATH: .
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Install LLVM 23 runtime library
+        run: |
+          set -eu
+          wget -q https://apt.llvm.org/llvm.sh
+          chmod +x llvm.sh
+          sudo ./llvm.sh 23
+          sudo apt-get install -y --no-install-recommends llvm-23-dev libllvm23 clang lld
+          echo "LLVM_SYS_231_PREFIX=/usr/lib/llvm-23" >> "$GITHUB_ENV"
+          echo "SPID3R_LLVM_LIB_DIR=/usr/lib/llvm-23/lib" >> "$GITHUB_ENV"
+          echo "/usr/lib/llvm-23/bin" >> "$GITHUB_PATH"
+          echo "/usr/lib/llvm-23/lib" | sudo tee /etc/ld.so.conf.d/llvm-23.conf > /dev/null
+          sudo ldconfig
+
+      - name: Install pinned Spid3r v${{ env.SPID3R_VERSION }} (SHA-256 verified)
+        run: |
+          set -eu
+          target="x86_64-unknown-linux-gnu"
+          asset="spid3r-${target}.tar.gz"
+          rt_asset="spid3r-runtime-${SPID3R_VERSION}-${target}.tar.gz"
+          base="https://github.com/needyamin/spid3r/releases/download/v${SPID3R_VERSION}"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}"
+          curl -fsSL "${base}/${rt_asset}" -o "${tmp}/${rt_asset}"
+          curl -fsSL "${base}/sha256sums.txt" -o "${tmp}/sha256sums.txt"
+          (cd "$tmp" && expected="$(awk -v a="${asset}" '$2 == a || $2 == "*" a {print $1; exit}' sha256sums.txt)" && test -n "${expected}" && echo "${expected}  ${asset}" | sha256sum -c -)
+          (cd "$tmp" && expected_rt="$(awk -v a="${rt_asset}" '$2 == a || $2 == "*" a {print $1; exit}' sha256sums.txt)" && test -n "${expected_rt}" && echo "${expected_rt}  ${rt_asset}" | sha256sum -c -)
+          tar -xzf "${tmp}/${asset}" -C "$tmp"
+          mkdir -p "$HOME/.spid3r/bin" "$HOME/.spid3r/lib" "${tmp}/rt"
+          install -m 0755 "$(find "$tmp" -maxdepth 2 -type f -name spid3r | head -n 1)" "$HOME/.spid3r/bin/spid3r"
+          self_bin="$(find "$tmp" -maxdepth 2 -type f -name spid3r-self | head -n 1 || true)"
+          if [ -n "$self_bin" ] && [ -f "$self_bin" ]; then
+            install -m 0755 "$self_bin" "$HOME/.spid3r/bin/spid3r-self"
+          fi
+          tar -xzf "${tmp}/${rt_asset}" -C "${tmp}/rt"
+          rt_lib="$(find "${tmp}/rt" -type f -name libspid3r_lang.a | head -n 1)"
+          test -n "$rt_lib"
+          install -m 0644 "$rt_lib" "$HOME/.spid3r/lib/libspid3r_lang.a"
+          echo "$HOME/.spid3r/bin" >> "$GITHUB_PATH"
+          echo "SPID3R_LIB_DIR=$HOME/.spid3r/lib" >> "$GITHUB_ENV"
+
+      - name: Build & boot server AOT release binary
+        run: |
+          set -u
+          {
+            LD_LIBRARY_PATH="/usr/lib/llvm-23/lib:${LD_LIBRARY_PATH:-}" spid3r magic build --release --bundle -o dist/spid3rweb server.mt &&
+            test -x dist/spid3rweb &&
+            dist/spid3rweb --help &&
+            spid3r magic build --bytecode-only -o dist/server.matrixc server.mt &&
+            test -s dist/server.matrixc
+          } > aot.log 2>&1 && { cat aot.log; exit 0; }
+          cat aot.log
+          echo "::error title=AOT smoke build failed::$(tail -n 20 aot.log | tr '\n' '|' | cut -c1-1500)"
+          exit 1
+
+  docker-smoke:
+    name: Docker Image, Doctor & /health Smoke
+    runs-on: ubuntu-24.04
+    needs: lint
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v5
+
+      - name: Build production image
+        run: docker build -f deploy/Dockerfile -t spid3rweb:ci .
+
+      - name: Run spid3r magic doctor --strict inside container
+        run: |
+          test_key="hex:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          rc=0
+          docker run --rm \
+            -e APP_ENV=production \
+            -e APP_KEY="$test_key" \
+            -e SPID3R_INI=/var/www/app/spid3r.ini \
+            spid3rweb:ci spid3r magic doctor --strict > doctor.log 2>&1 || rc=$?
+          cat doctor.log
+          if [ "$rc" -ne 0 ]; then
+            echo "::error title=doctor --strict failed in container::$(tail -n 20 doctor.log | tr '\n' '|' | cut -c1-1500)"
+          fi
+          exit "$rc"
+
+      - name: Boot container & verify /health + Docker HEALTHCHECK
+        run: |
+          set -eu
+          test_key="hex:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+          cleanup() { docker rm -f spid3rweb-ci-health >/dev/null 2>&1 || true; }
+          trap cleanup EXIT
+          docker run -d --name spid3rweb-ci-health -p 18080:8000 \
+            -e APP_ENV=production \
+            -e APP_KEY="$test_key" \
+            spid3rweb:ci
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18080/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+          if ! curl -fsS http://127.0.0.1:18080/health | grep -q '"ok"'; then
+            docker logs spid3rweb-ci-health > container.log 2>&1 || true
+            cat container.log
+            echo "::error title=container /health check failed::$(tail -n 20 container.log | tr '\n' '|' | cut -c1-1500)"
+            exit 1
+          fi
