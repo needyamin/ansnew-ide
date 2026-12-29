@@ -10,7 +10,7 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -190,19 +190,51 @@ async function main() {
     assert.equal(delResEco.switchedToDefault, true);
     assert.equal(existsSync(renamed.workspace), false);
 
-    // External folders, sibling directories and traversal slugs must be rejected.
+    // Any existing folder on disk can be opened like a normal IDE (VS Code style).
     const extDir = path.join(tmpRoot, 'external-project');
     await fs.mkdir(extDir, { recursive: true });
     await fs.writeFile(path.join(extDir, 'main.mt'), 'fn main() -> int { return 0; }\n', 'utf8');
-    await assert.rejects(() => eco.openWorkspaceFolder(extDir), /workspace/i);
-    await assert.rejects(() => eco.openWorkspaceFolder(path.join(fakeIdeRoot, 'server')), /workspace/i);
-    await assert.rejects(() => eco.openWorkspaceFolder(path.join(wsDefault, '..', 'external-project')), /workspace/i);
+    // os.tmpdir() may hand back a Windows 8.3 short path (NEEDYA~1) while the
+    // bridge canonicalises with realpath, so compare canonical paths.
+    const realExtDir = realpathSync.native(extDir);
+    const samePath = (a, b) => {
+      const na = process.platform === 'win32' ? path.resolve(String(a || '')).toLowerCase() : path.resolve(String(a || ''));
+      const nb = process.platform === 'win32' ? path.resolve(String(b || '')).toLowerCase() : path.resolve(String(b || ''));
+      return na === nb;
+    };
+    const openedExternal = await eco.openWorkspaceFolder(extDir);
+    assert.equal(openedExternal.project.isExternal, true);
+    assert.match(openedExternal.project.slug, /^external-[0-9a-f]{10}$/);
+    assert.equal(openedExternal.project.name, 'external-project');
+    assert.equal(openedExternal.project.mode, 'blank');
+    assert.equal(openedExternal.activeFile, 'main.mt');
+    assert.equal(samePath(eco.getWorkspaceRoot(), realExtDir), true);
+
+    // A bare name still only resolves managed projects; arbitrary folders need an absolute path.
+    await assert.rejects(() => eco.openWorkspaceFolder('../external-project'), /not found inside the IDE workspace/i);
+
+    // Missing folders, files and drive/filesystem roots are rejected.
+    await assert.rejects(() => eco.openWorkspaceFolder(path.join(tmpRoot, 'does-not-exist')), /not found or not a directory/i);
+    await assert.rejects(() => eco.openWorkspaceFolder(path.join(extDir, 'main.mt')), /not found or not a directory/i);
+    await assert.rejects(() => eco.openWorkspaceFolder(path.parse(tmpRoot).root), /drive or filesystem root/i);
+    assert.equal(samePath(eco.getWorkspaceRoot(), realExtDir), true);
+
+    // Opening an external folder records it in recentFolders for the picker.
+    const statusAfterOpen = await eco.getStatus();
+    assert.equal(statusAfterOpen.recentFolders.some((f) => samePath(f.path, realExtDir)), true);
+    assert.equal(statusAfterOpen.active.isExternal, true);
+
+    // External folders are not managed projects: delete/rename can never touch them.
+    await assert.rejects(() => eco.deleteProject(openedExternal.project.slug), /does not exist/i);
+    await assert.rejects(() => eco.renameProject({ slug: openedExternal.project.slug, newName: 'hijack' }), /does not exist/i);
+    assert.equal(existsSync(extDir), true);
 
     // Managed workspace projects and the default workspace remain openable.
     const createdInside = await eco.scaffoldProject({ mode: 'blank', name: 'inside-app', overwrite: true });
     assert.equal(existsSync(path.join(createdInside.workspace, 'main.mt')), true);
     const openedInside = await eco.openWorkspaceFolder(createdInside.workspace);
     assert.equal(openedInside.project.slug, 'inside-app');
+    assert.equal(openedInside.project.isExternal, false);
     const openedDefault = await eco.openWorkspaceFolder('workspace');
     assert.equal(openedDefault.project.slug, 'default');
 
@@ -212,14 +244,26 @@ async function main() {
     await assert.rejects(() => eco.deleteProject('default'), /cannot be deleted/i);
     assert.equal(existsSync(createdInside.workspace), true);
 
-    // A legacy external workspace path persisted by older builds must not be restored.
+    // A persisted external workspace is restored on restart while the folder exists...
     const stateFile = path.join(fakeIdeRoot, '.spid3r-data', 'workspace-state.json');
     await fs.mkdir(path.dirname(stateFile), { recursive: true });
-    await fs.writeFile(stateFile, JSON.stringify({ activeWorkspace: extDir }), 'utf8');
+    await fs.writeFile(
+      stateFile,
+      JSON.stringify({ activeWorkspace: extDir, recentFolders: [extDir, path.join(tmpRoot, 'gone-folder')] }),
+      'utf8'
+    );
     const ecoReloaded = createEcosystemManager({ projectRoot: fakeIdeRoot, defaultWorkspaceRoot: wsDefault });
-    assert.equal(path.resolve(ecoReloaded.getWorkspaceRoot()), path.resolve(wsDefault));
+    assert.equal(samePath(ecoReloaded.getWorkspaceRoot(), realExtDir), true);
+    const reloadedStatus = await ecoReloaded.getStatus();
+    assert.equal(reloadedStatus.recentFolders.length, 1);
+    assert.equal(samePath(reloadedStatus.recentFolders[0].path, realExtDir), true);
 
-    ok('numeric bundleIDs, AppConfig.mt substitution, renameProject, deleteProject & workspace-only open/delete');
+    // ...but a persisted folder that no longer exists falls back to the default workspace.
+    await fs.rm(extDir, { recursive: true, force: true });
+    const ecoMissing = createEcosystemManager({ projectRoot: fakeIdeRoot, defaultWorkspaceRoot: wsDefault });
+    assert.equal(path.resolve(ecoMissing.getWorkspaceRoot()), path.resolve(wsDefault));
+
+    ok('numeric bundleIDs, AppConfig.mt substitution, renameProject, deleteProject & external folder open guards');
 
     console.log(`\n[test:storage] All ${passed} checks passed.`);
   } finally {

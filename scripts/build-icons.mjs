@@ -27,7 +27,7 @@ const MSIX_ASSETS_DIR = path.join(ASSETS_DIR, 'msix');
 
 const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const TRAY_ICO_SIZES = [16, 20, 24, 32, 40, 48, 64];
-const FAVICON_SIZES = [16, 32, 48];
+const FAVICON_SIZES = [16, 24, 32, 48, 64, 128, 256];
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function ensureDir(dir) {
@@ -511,7 +511,8 @@ try {
   }
 
   foreach ($s in @(${FAVICON_SIZES.join(',')})) {
-    Save-CenteredPng $srcBmp $crop $s $s 0.98 (Join-Path $icoTmpDir ('fav-' + $s + '.png'))
+    $favScale = if ($s -le 24) { 0.98 } else { 0.95 }
+    Save-CenteredPng $srcBmp $crop $s $s $favScale (Join-Path $icoTmpDir ('fav-' + $s + '.png'))
   }
 
   Save-NsisHeader $srcBmp $crop (Join-Path $assetsDir 'nsis-header.bmp')
@@ -560,14 +561,17 @@ try {
     );
 
     // Tight-cropped company logo for browser tab / app-window taskbar icon.
+    // PNG-compressed frames (Vista+) carry every size up to 256 px, matching
+    // the exe icon and giving Windows a crisp taskbar/start-menu shortcut icon.
     const faviconIcoPath = path.join(ROOT, 'public', 'favicon.ico');
-    buildIcoFromPngFiles(
+    buildIcoFromPngs(
       FAVICON_SIZES.map((size) => ({
         size,
         data: fs.readFileSync(path.join(icoTmpDir, `fav-${size}.png`)),
       })),
       faviconIcoPath
     );
+    validateIco(faviconIcoPath, FAVICON_SIZES.length);
     const favicon32Path = path.join(ROOT, 'public', 'favicon-32x32.png');
     fs.copyFileSync(path.join(icoTmpDir, 'fav-32.png'), favicon32Path);
 

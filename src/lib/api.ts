@@ -108,6 +108,38 @@ export interface EcosystemProjectMeta {
   webDir: string | null;
   targets: string[];
   isDefault: boolean;
+  /** True when the folder lives outside the managed `workspace/` + `projects/` area. */
+  isExternal?: boolean;
+}
+
+/** A folder outside the managed workspace that was opened from the picker. */
+export interface RecentFolder {
+  path: string;
+  name: string;
+}
+
+export interface FolderBrowseRoot {
+  name: string;
+  path: string;
+  kind: 'drive' | 'root';
+}
+
+export interface FolderBrowseShortcut {
+  name: string;
+  path: string;
+  icon?: string;
+}
+
+export interface FolderBrowseResponse {
+  ok: boolean;
+  platform: string;
+  path: string;
+  parent: string | null;
+  home: string;
+  roots: FolderBrowseRoot[];
+  shortcuts: FolderBrowseShortcut[];
+  dirs: Array<{ name: string; path: string }>;
+  truncated?: boolean;
 }
 
 export interface InstalledSdkVersion {
@@ -290,6 +322,7 @@ export interface EcosystemStatusResponse {
     defaultRoot: string;
     projectsRoot: string;
   };
+  recentFolders?: RecentFolder[];
   servers: {
     web: { running: boolean; port?: number; url?: string };
     mobilePreview: { running: boolean; port?: number; url?: string };
@@ -347,6 +380,12 @@ export const api = {
   listDir: (path: string, showHidden = false) =>
     get<{ ok: boolean; path: string; items: FsEntry[] }>(
       `/api/fs/list?path=${encodeURIComponent(path)}${showHidden ? '&showHidden=1' : ''}`
+    ),
+
+  /** Lists subdirectories of any local folder for the Open Project Folder picker. */
+  browseFolders: (path?: string) =>
+    get<FolderBrowseResponse>(
+      path && path.trim() ? `/api/fs/browse?path=${encodeURIComponent(path.trim())}` : '/api/fs/browse'
     ),
 
   listFiles: (showHidden = false) =>

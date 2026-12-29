@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/needyamin/spid3r"><img src="https://img.shields.io/badge/Spid3r-v1.7.1-0078D4?style=flat-square" alt="Spid3r Language"></a>
+  <a href="https://github.com/needyamin/spid3r"><img src="https://img.shields.io/badge/Spid3r-v1.7.5-0078D4?style=flat-square" alt="Spid3r Language"></a>
   <a href="https://github.com/needyamin/spid3r-studio"><img src="https://img.shields.io/badge/AppStudio-v1.5.0-2EA043?style=flat-square" alt="AppStudio"></a>
   <a href="https://github.com/needyamin/spid3r_web"><img src="https://img.shields.io/badge/Spid3rWeb-v2.0.0-8957E5?style=flat-square" alt="Spid3rWeb"></a>
   <a href="https://github.com/needyamin/spid3r_web"><img src="https://img.shields.io/badge/ANSNEW_IDE-v0.2.0-8957E5?style=flat-square" alt="ANSNEW IDE"></a>
@@ -17,9 +17,9 @@
 
 ---
 
-## About Spid3r IDE
+## About ANSNEW IDE
 
-**Spid3r IDE** brings the complete Spid3r development ecosystem into a familiar Visual Studio Code Dark Modern & Light Modern workbench powered by Monaco Editor, the native `spid3r` compiler/LSP/DAP toolchain, AppStudio, Spid3rWeb, and a built-in local & custom-endpoint AI coding assistant.
+**ANSNEW IDE (Spid3r IDE)** brings the complete Spid3r development ecosystem into a familiar Visual Studio Code Dark Modern & Light Modern workbench powered by Monaco Editor, the native `spid3r` compiler/LSP/DAP toolchain, AppStudio, Spid3rWeb, and a built-in local & custom-endpoint AI coding assistant.
 
 - **5-Mode Ecosystem Wizard** — Start a **Mobile App (Android & iOS)**, **Native Desktop App**, **Website (Spid3rWeb v2.0)**, **Full Ecosystem (App + Web)**, or **Blank Workspace** from launch.
 - **Full VS Code Workbench** — Monaco editor, command palette, file explorer, outline, live web/mobile preview frames, integrated terminal, bytecode inspector, opcode profiler, and multi-engine runner (`VM`, `Tree`, `Native`, `WASM`).

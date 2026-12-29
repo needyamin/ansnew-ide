@@ -18,7 +18,7 @@ import {
 import { EcosystemView } from './components/EcosystemView';
 import { SplashScreen } from './components/SplashScreen';
 import { EcosystemWizard } from './components/EcosystemWizard';
-import { OpenProjectModal } from './components/OpenProjectModal';
+import { OpenProjectModal, type OpenProjectTab } from './components/OpenProjectModal';
 import { Codicon, IconFileCode } from './components/icons';
 import {
   IdeContext,
@@ -77,6 +77,7 @@ import {
   type EcosystemSwitchResponse,
   type FsEntry,
   type GitStatusResponse,
+  type RecentFolder,
   type SearchMatch,
 } from './lib/api';
 import { isBinaryPath, isMediaPath } from './lib/file-viewers';
@@ -208,8 +209,10 @@ export function App() {
   const [showSplash, setShowSplash] = useState(() => !isAutomated && !forceWizard);
   const [wizardOpen, setWizardOpen] = useState(() => !isAutomated && forceWizard);
   const [ecoProjects, setEcoProjects] = useState<EcosystemProjectMeta[]>([]);
+  const [ecoRecentFolders, setEcoRecentFolders] = useState<RecentFolder[]>([]);
   const [ecoBusy, setEcoBusy] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [projectPickerTab, setProjectPickerTab] = useState<OpenProjectTab>('workspace');
   const [searchQuery, setSearchQuery] = useState('');
   const [contentMatches, setContentMatches] = useState<SearchMatch[]>([]);
   const [searchTruncated, setSearchTruncated] = useState(false);
@@ -602,6 +605,7 @@ export function App() {
         let effectiveSlug = eco?.active?.slug ?? savedSession?.slug;
         if (eco && !cancelled) {
           setEcoProjects(eco.projects);
+          setEcoRecentFolders(eco.recentFolders ?? []);
           let activeEco = eco.active;
           let switchedWorkspace: string | null = null;
           if (
@@ -626,6 +630,7 @@ export function App() {
               mode: activeEco.mode,
               projectName: activeEco.name,
               slug: activeEco.slug,
+              isExternal: Boolean(activeEco.isExternal),
               webServerUrl: eco.servers.web.url || null,
               mobilePreviewUrl: eco.servers.mobilePreview.url || null,
               previewUrl: eco.servers.web.url
@@ -2999,6 +3004,7 @@ export function App() {
           mode: res.project.mode,
           projectName: res.project.name,
           slug: res.project.slug,
+          isExternal: Boolean(res.project.isExternal),
         });
         lspRef.current?.restart(wsUrl('/lsp'));
         aiRef.current?.reconnect();
@@ -3059,7 +3065,10 @@ export function App() {
         }
 
         const eco = await api.ecosystemStatus().catch(() => null);
-        if (eco) setEcoProjects(eco.projects);
+        if (eco) {
+          setEcoProjects(eco.projects);
+          setEcoRecentFolders(eco.recentFolders ?? []);
+        }
 
         if (savedProj?.sidebarView) {
           dispatch({ type: 'setSidebarView', view: savedProj.sidebarView });
@@ -3079,7 +3088,12 @@ export function App() {
           /* ignore */
         }
         setWizardOpen(false);
-        toast(`Opened ${res.project.name} (${res.project.mode})`, 'success');
+        toast(
+          res.project.isExternal
+            ? `Opened folder ${res.project.name}`
+            : `Opened ${res.project.name} (${res.project.mode})`,
+          'success'
+        );
       } finally {
         switchingWorkspaceRef.current = false;
         // Re-run the persist effect now that the final state has settled.
@@ -3233,7 +3247,10 @@ export function App() {
 
   const refreshEcoProjects = useCallback(async () => {
     const eco = await api.ecosystemStatus().catch(() => null);
-    if (eco) setEcoProjects(eco.projects);
+    if (eco) {
+      setEcoProjects(eco.projects);
+      setEcoRecentFolders(eco.recentFolders ?? []);
+    }
   }, []);
 
   const handlePickerOpenProject = useCallback(
@@ -3251,6 +3268,30 @@ export function App() {
         }
       };
       confirmUnsavedBeforeSwitch('switching project', runOpen);
+    },
+    [applyEcosystemSwitch, confirmUnsavedBeforeSwitch, toast]
+  );
+
+  /**
+   * Opens any folder from the computer as the active workspace (VS Code style).
+   * The bridge validates the path, detects Spid3r metadata when present, and
+   * every workspace-scoped surface follows the new root through applyEcosystemSwitch.
+   */
+  const handlePickerOpenFolder = useCallback(
+    async (folderPath: string) => {
+      const runOpen = async () => {
+        setEcoBusy(true);
+        try {
+          const res = await api.ecosystemOpenFolder(folderPath);
+          await applyEcosystemSwitch(res, true);
+          setProjectPickerOpen(false);
+        } catch (err) {
+          toast(`Could not open folder: ${(err as Error).message}`, 'error');
+        } finally {
+          setEcoBusy(false);
+        }
+      };
+      confirmUnsavedBeforeSwitch('opening folder', runOpen);
     },
     [applyEcosystemSwitch, confirmUnsavedBeforeSwitch, toast]
   );
@@ -3404,11 +3445,15 @@ export function App() {
 
   // ------------------------------------------------------------ keyboard
 
-  const openFolderPrompt = useCallback(() => {
-    closeAllModals();
-    void refreshEcoProjects();
-    setProjectPickerOpen(true);
-  }, [closeAllModals, refreshEcoProjects]);
+  const openFolderPrompt = useCallback(
+    (tab: OpenProjectTab = 'workspace') => {
+      closeAllModals();
+      void refreshEcoProjects();
+      setProjectPickerTab(tab);
+      setProjectPickerOpen(true);
+    },
+    [closeAllModals, refreshEcoProjects]
+  );
 
   const hasOpenModal = Boolean(
     palette ||
@@ -3652,7 +3697,13 @@ export function App() {
         id: 'file.openFolder',
         title: 'File: Open Project Folder…',
         group: 'File',
-        run: openFolderPrompt,
+        run: () => openFolderPrompt('workspace'),
+      },
+      {
+        id: 'file.openFolderBrowse',
+        title: 'File: Open Folder on Computer…',
+        group: 'File',
+        run: () => openFolderPrompt('browse'),
       },
       {
         id: 'file.openRecent',
@@ -4313,6 +4364,7 @@ export function App() {
           'separator',
           item('file.openFile', 'Open File…'),
           item('file.openFolder', 'Open Project Folder…'),
+          item('file.openFolderBrowse', 'Open Folder on Computer…'),
           item('file.openRecent', 'Open Recent…', { disabled: recentFiles.length === 0 }),
           'separator',
           item('file.save', 'Save', { disabled: noEditor }),
@@ -5265,6 +5317,7 @@ export function App() {
               onOpenPalette={() => openPalette('commands')}
               onQuickOpen={() => openPalette('files')}
               onOpenWizard={() => setWizardOpen(true)}
+              onOpenFolder={() => openFolderPrompt('browse')}
               onContentChange={handleContentChange}
               breakpoints={breakpoints}
               onToggleBreakpoint={toggleBreakpoint}
@@ -5483,6 +5536,15 @@ export function App() {
           onSelect={handleSelectEcosystem}
           onDelete={handleDeleteEcosystem}
           onRename={handleRenameEcosystem}
+          onOpenFolder={() => {
+            try {
+              window.localStorage.setItem('spid3r.ide.wizardDone', '1');
+            } catch {
+              /* ignore */
+            }
+            setWizardOpen(false);
+            openFolderPrompt('browse');
+          }}
           onSkip={() => {
             try {
               window.localStorage.setItem('spid3r.ide.wizardDone', '1');
@@ -5548,9 +5610,13 @@ export function App() {
       {projectPickerOpen && (
         <OpenProjectModal
           projects={ecoProjects}
+          recentFolders={ecoRecentFolders}
           activeSlug={state.ecosystem.slug}
+          currentWorkspace={state.rootPath}
+          initialTab={projectPickerTab}
           busy={ecoBusy}
           onOpen={handlePickerOpenProject}
+          onOpenFolder={handlePickerOpenFolder}
           onDelete={handleDeleteEcosystem}
           onRename={handleRenameEcosystem}
           onRefresh={refreshEcoProjects}

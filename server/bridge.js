@@ -999,6 +999,114 @@ app.post('/api/ai/patch', async (req, res) => {
 
 // ---------------------------------------------------------------- filesystem
 
+/**
+ * Directory browser for the Open Project Folder dialog.
+ *
+ * Unlike `/api/fs/*` this endpoint is intentionally not scoped to the active
+ * workspace: the user is picking a folder anywhere on the machine. It only
+ * lists directories (never file contents), is reachable only from loopback
+ * (Host/Origin guard above), and refuses UNC targets.
+ */
+app.get('/api/fs/browse', async (req, res) => {
+  try {
+    const raw = typeof req.query.path === 'string' ? req.query.path.trim() : '';
+    if (raw.includes('\0')) throw withStatus('path contains a NUL byte', 403);
+    if (/^[a-zA-Z]:(?![\\/])/.test(raw)) throw withStatus('drive-relative paths are not allowed', 403);
+    if (/^[\\/]{2}/.test(raw)) throw withStatus('UNC paths are not allowed', 403);
+
+    const platform = process.platform;
+    const home = realpathNearest(os.homedir());
+    const roots = [];
+    if (platform === 'win32') {
+      for (let code = 65; code <= 90; code += 1) {
+        const letter = String.fromCharCode(code);
+        const rootPath = `${letter}:\\`;
+        const st = await fs.stat(rootPath).catch(() => null);
+        if (st?.isDirectory()) roots.push({ name: `Local Disk (${letter}:)`, path: rootPath, kind: 'drive' });
+      }
+    } else {
+      roots.push({ name: platform === 'darwin' ? 'Macintosh HD' : 'File System', path: '/', kind: 'root' });
+    }
+
+    const shortcutCandidates = [
+      { name: 'Home', icon: 'home', candidates: [home] },
+      {
+        name: 'Desktop',
+        icon: 'device-desktop',
+        candidates: [path.join(home, 'Desktop'), path.join(home, 'OneDrive', 'Desktop')],
+      },
+      {
+        name: 'Documents',
+        icon: 'file',
+        candidates: [path.join(home, 'Documents'), path.join(home, 'OneDrive', 'Documents')],
+      },
+      { name: 'Downloads', icon: 'cloud-download', candidates: [path.join(home, 'Downloads')] },
+      { name: 'Current Workspace', icon: 'folder-opened', candidates: [ecosystem.getWorkspaceRoot()] },
+    ];
+    const shortcuts = [];
+    for (const item of shortcutCandidates) {
+      for (const candidate of item.candidates) {
+        if (!candidate) continue;
+        const st = await fs.stat(candidate).catch(() => null);
+        if (st?.isDirectory()) {
+          shortcuts.push({ name: item.name, path: realpathNearest(candidate), icon: item.icon });
+          break;
+        }
+      }
+    }
+
+    const requested = raw ? path.resolve(raw) : home;
+    const resolved = realpathNearest(requested);
+    let st;
+    try {
+      st = await fs.stat(resolved);
+    } catch (err) {
+      if (err?.code === 'ENOENT') throw withStatus(`Folder not found: ${raw || requested}`, 404);
+      throw err;
+    }
+    if (!st.isDirectory()) throw withStatus(`Not a folder: ${raw || requested}`, 400);
+
+    let entries;
+    try {
+      entries = await fs.readdir(resolved, { withFileTypes: true });
+    } catch (err) {
+      if (err?.code === 'EACCES' || err?.code === 'EPERM') throw withStatus(`Permission denied: ${resolved}`, 403);
+      throw err;
+    }
+    const MAX_BROWSE_DIRS = 1000;
+    const dirs = [];
+    let truncated = false;
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (dirs.length >= MAX_BROWSE_DIRS) {
+        truncated = true;
+        break;
+      }
+      dirs.push({ name: entry.name, path: path.join(resolved, entry.name) });
+    }
+    dirs.sort((a, b) => {
+      const ah = a.name.startsWith('.');
+      const bh = b.name.startsWith('.');
+      if (ah !== bh) return ah ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
+    const parentDir = path.dirname(resolved);
+    res.json({
+      ok: true,
+      platform,
+      path: resolved,
+      parent: sameFsPath(parentDir, resolved) ? null : parentDir,
+      home,
+      roots,
+      shortcuts,
+      dirs,
+      truncated,
+    });
+  } catch (err) {
+    fail(res, err, 404);
+  }
+});
+
 app.get('/api/fs/list', async (req, res) => {
   try {
     const realRoot = canonicalWorkspaceRoot();

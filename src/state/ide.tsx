@@ -141,6 +141,8 @@ export interface IdeState {
     mode: EcosystemMode;
     projectName: string;
     slug: string;
+    /** True when the active root is a folder outside the managed workspace area. */
+    isExternal: boolean;
     webServerUrl: string | null;
     mobilePreviewUrl: string | null;
     previewUrl: string | null;
@@ -192,6 +194,7 @@ export const initialState: IdeState = {
     mode: 'workspace',
     projectName: 'Default Workspace',
     slug: 'default',
+    isExternal: false,
     webServerUrl: null,
     mobilePreviewUrl: null,
     previewUrl: null,
@@ -250,7 +253,7 @@ export type Action =
   | { type: 'setProfile'; profile: IdeState['profile'] }
   | { type: 'setDisasm'; disasm: IdeState['disasm'] }
   | { type: 'renameTab'; from: string; to: string; name: string }
-  | { type: 'resetWorkspace'; rootPath: string; mode: EcosystemMode; projectName: string; slug: string }
+  | { type: 'resetWorkspace'; rootPath: string; mode: EcosystemMode; projectName: string; slug: string; isExternal?: boolean }
   | { type: 'setEcosystem'; patch: Partial<IdeState['ecosystem']> };
 
 export function reducer(state: IdeState, action: Action): IdeState {
@@ -529,6 +532,7 @@ export function reducer(state: IdeState, action: Action): IdeState {
           mode: action.mode,
           projectName: action.projectName,
           slug: action.slug,
+          isExternal: Boolean(action.isExternal),
           webServerUrl: null,
           mobilePreviewUrl: null,
           previewUrl: null,

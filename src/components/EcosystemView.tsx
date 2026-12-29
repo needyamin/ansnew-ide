@@ -295,7 +295,9 @@ export function EcosystemView({ onOpenWizard, onRefreshTree, onToast, onOpenStor
             <img src="/company_logo.png" alt="" className="ecoview__logo" />
             <div className="ecoview__meta">
               <div className="ecoview__name">{eco.projectName}</div>
-              <span className="ecoview__badge">{MODE_LABELS[eco.mode] || eco.mode.toUpperCase()}</span>
+              <span className="ecoview__badge">
+                {eco.isExternal ? 'EXTERNAL FOLDER' : MODE_LABELS[eco.mode] || eco.mode.toUpperCase()}
+              </span>
             </div>
           </div>
           <button className="vsbutton vsbutton--secondary" onClick={onOpenWizard} disabled={Boolean(busy)}>

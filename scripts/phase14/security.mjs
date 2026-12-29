@@ -56,6 +56,15 @@ fs.mkdirSync(path.join(WORKSPACE, 'node_modules'), { recursive: true });
 fs.mkdirSync(SIBLING, { recursive: true });
 fs.writeFileSync(path.join(SIBLING, 'secret.txt'), 'TOP-SECRET\n');
 fs.writeFileSync(path.join(WORKSPACE, 'keep.matrix'), 'fn main() {\n    println("hi");\n}\n');
+// On Windows os.tmpdir() may use an 8.3 short name (NEEDYA~1) while the bridge
+// canonicalises with realpath, so compare against the real paths.
+const REAL_WORKSPACE = fs.realpathSync.native(WORKSPACE);
+const REAL_SIBLING = fs.realpathSync.native(SIBLING);
+const samePath = (a, b) => {
+  const na = process.platform === 'win32' ? path.resolve(String(a || '')).toLowerCase() : path.resolve(String(a || ''));
+  const nb = process.platform === 'win32' ? path.resolve(b).toLowerCase() : path.resolve(b);
+  return na === nb;
+};
 
 const freePort = () =>
   new Promise((resolve, reject) => {
@@ -203,29 +212,74 @@ try {
   });
   check('the bridge still serves normal sockets afterwards', after === true);
 
-  // ------------------------------------------- 5. workspace-only projects
-  console.log('\n[5] projects stay inside the IDE workspace area');
-  const outsideOpen = await call('/api/ecosystem/open-folder', {
+  // ------------------------------------------- 5. explicit folder switching
+  console.log('\n[5] external folders open only by explicit valid path, boundaries still hold');
+  const missingOpen = await call('/api/ecosystem/open-folder', {
+    method: 'POST',
+    body: { folderPath: path.join(TMP, 'does-not-exist') },
+  });
+  check('opening a missing folder is refused', !missingOpen.ok && missingOpen.status === 404, `status=${missingOpen.status}`);
+
+  const rootOpen = await call('/api/ecosystem/open-folder', {
+    method: 'POST',
+    body: { folderPath: path.parse(WORKSPACE).root },
+  });
+  check('opening a drive/filesystem root is refused', !rootOpen.ok && rootOpen.status === 403, `status=${rootOpen.status}`);
+
+  const fileOpen = await call('/api/ecosystem/open-folder', {
+    method: 'POST',
+    body: { folderPath: path.join(SIBLING, 'secret.txt') },
+  });
+  check('opening a file instead of a folder is refused', !fileOpen.ok, `status=${fileOpen.status}`);
+
+  const afterRefused = await call('/api/info');
+  check(
+    'refused opens leave the workspace unchanged',
+    afterRefused.json.workspace === WORKSPACE,
+    String(afterRefused.json.workspace)
+  );
+
+  const externalOpen = await call('/api/ecosystem/open-folder', {
     method: 'POST',
     body: { folderPath: SIBLING },
   });
+  check('an explicit external folder open succeeds', externalOpen.ok === true, JSON.stringify(externalOpen.json).slice(0, 140));
   check(
-    'opening an external folder is refused',
-    !outsideOpen.ok && outsideOpen.status === 403,
-    `status=${outsideOpen.status}`
+    'the external folder becomes the workspace root',
+    samePath(externalOpen.json.workspace, REAL_SIBLING),
+    String(externalOpen.json.workspace)
   );
-  const afterOpen = await call('/api/info');
+  const afterExternal = await call('/api/info');
   check(
-    'the workspace did not move outside the workspace area',
-    afterOpen.json.workspace === WORKSPACE,
-    String(afterOpen.json.workspace)
+    'the bridge reports the external folder as workspace',
+    samePath(afterExternal.json.workspace, REAL_SIBLING),
+    String(afterExternal.json.workspace)
   );
+
+  // Once switched, the boundary is still enforced: paths outside the new root stay unreachable.
+  const backEscape = await read('../workspace/keep.matrix');
+  check('paths outside the new workspace root are refused', !backEscape.ok, JSON.stringify(backEscape.json).slice(0, 120));
+  const insideRead = await read('secret.txt');
+  check(
+    'files inside the newly opened folder are readable',
+    insideRead.ok && String(insideRead.json.content).includes('TOP-SECRET'),
+    JSON.stringify(insideRead.json).slice(0, 120)
+  );
+
+  const browseOk = await call(`/api/fs/browse?path=${encodeURIComponent(SIBLING)}`);
+  check(
+    'the folder browser lists directories for the picker',
+    browseOk.ok === true && Array.isArray(browseOk.json.dirs),
+    JSON.stringify(browseOk.json).slice(0, 120)
+  );
+  const browseUnc = await call(`/api/fs/browse?path=${encodeURIComponent('\\\\evil\\share')}`);
+  check('the folder browser refuses UNC paths', !browseUnc.ok, JSON.stringify(browseUnc.json).slice(0, 120));
 
   const parentOpen = await call('/api/ecosystem/open-folder', {
     method: 'POST',
     body: { folderPath: path.dirname(WORKSPACE) },
   });
-  check('opening the parent of the workspace is refused', !parentOpen.ok, `status=${parentOpen.status}`);
+  check('opening a parent folder explicitly is allowed', parentOpen.ok === true, JSON.stringify(parentOpen.json).slice(0, 140));
 
   const badDelete = await call('/api/ecosystem/delete', { method: 'POST', body: { slug: '..' } });
   check('deleting with a traversal slug is refused', !badDelete.ok, JSON.stringify(badDelete.json).slice(0, 120));
@@ -235,12 +289,28 @@ try {
     !defaultDelete.ok,
     JSON.stringify(defaultDelete.json).slice(0, 120)
   );
+  const externalDelete = await call('/api/ecosystem/delete', {
+    method: 'POST',
+    body: { slug: externalOpen.json.project?.slug || '' },
+  });
+  check(
+    'an external folder cannot be deleted through the project API',
+    !externalDelete.ok,
+    JSON.stringify(externalDelete.json).slice(0, 120)
+  );
+  check('the external folder still exists on disk', fs.existsSync(path.join(SIBLING, 'secret.txt')));
 
   const wsOpen = await call('/api/ecosystem/open-folder', {
     method: 'POST',
     body: { folderPath: WORKSPACE },
   });
   check('opening the default workspace itself still works', wsOpen.ok === true, JSON.stringify(wsOpen.json).slice(0, 120));
+  const restored = await call('/api/info');
+  check(
+    'the workspace returns to the default workspace',
+    samePath(restored.json.workspace, REAL_WORKSPACE),
+    String(restored.json.workspace)
+  );
 } catch (err) {
   check(`the suite ran to completion (${err.message})`, false);
 } finally {

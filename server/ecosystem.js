@@ -31,6 +31,8 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   const getSpid3rWebSdk = () => sdkManager.resolveSdk('spid3r_web').path;
 
   let activeWorkspaceRoot = defaultWorkspaceRoot;
+  /** External folders opened through the folder picker, most recent first. */
+  let recentFolders = [];
 
   /**
    * The selected workspace used to live only in memory, so every bridge restart
@@ -43,18 +45,22 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
    */
   const workspaceStateFile = path.join(getInsideIdeDataRoot(projectRoot), 'workspace-state.json');
 
-  function readPersistedWorkspace() {
+  function readPersistedState() {
     try {
       const parsed = JSON.parse(readFileSync(workspaceStateFile, 'utf8'));
+      if (Array.isArray(parsed?.recentFolders)) {
+        const cleaned = [];
+        for (const item of parsed.recentFolders) {
+          if (typeof item !== 'string') continue;
+          const resolved = resolveOpenableWorkspaceDir(item);
+          if (!resolved || cleaned.some((p) => samePath(p, resolved))) continue;
+          cleaned.push(resolved);
+          if (cleaned.length >= 12) break;
+        }
+        recentFolders = cleaned;
+      }
       const saved = typeof parsed?.activeWorkspace === 'string' ? parsed.activeWorkspace.trim() : '';
-      if (!saved || !path.isAbsolute(saved)) return null;
-      const resolved = path.resolve(saved);
-      if (resolved === path.parse(resolved).root) return null;
-      if (!existsSync(resolved) || !statSync(resolved).isDirectory()) return null;
-      // Older builds let users open arbitrary external folders and persisted
-      // them here. Ignore anything outside the managed workspace area so a
-      // stale entry can never boot the IDE outside its own projects.
-      return resolveAllowedWorkspaceDir(resolved);
+      return saved ? resolveOpenableWorkspaceDir(saved) : null;
     } catch {
       return null;
     }
@@ -63,13 +69,17 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   function persistWorkspaceState(root) {
     try {
       mkdirSync(path.dirname(workspaceStateFile), { recursive: true });
-      writeFileSync(workspaceStateFile, JSON.stringify({ activeWorkspace: root }, null, 2) + '\n', 'utf8');
+      writeFileSync(
+        workspaceStateFile,
+        JSON.stringify({ activeWorkspace: root, recentFolders }, null, 2) + '\n',
+        'utf8'
+      );
     } catch {
       /* best-effort: a read-only data dir must not break workspace switching */
     }
   }
 
-  const restoredWorkspace = readPersistedWorkspace();
+  const restoredWorkspace = readPersistedState();
   if (restoredWorkspace) activeWorkspaceRoot = restoredWorkspace;
 
   /** Managed background preview/web servers keyed by `'web' | 'mobile-preview'`. */
@@ -111,21 +121,37 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   /**
-   * The IDE is Spid3r-only and must never browse arbitrary disk locations.
-   * Allowed workspace roots are exactly:
-   *   - the default `workspace/` root itself
-   *   - a top-level managed project folder under `projects/`
-   * Returns the canonical path, or null when the folder is outside that area.
+   * A workspace can be the managed default workspace, a managed project under
+   * `projects/`, or any existing folder the user explicitly picks from the
+   * Open Folder dialog (normal IDE behaviour, like VS Code). Drive and
+   * filesystem roots are never accepted: opening a whole disk would turn file
+   * indexing, search and watching into a machine-wide scan.
    */
-  function resolveAllowedWorkspaceDir(targetDir) {
+  function resolveOpenableWorkspaceDir(targetDir) {
     const raw = typeof targetDir === 'string' ? targetDir.trim() : '';
     if (!raw || !path.isAbsolute(raw) || raw.includes('\0')) return null;
-    const resolved = realpathNearest(path.resolve(raw));
-    if (samePath(resolved, realpathNearest(defaultWorkspaceRoot))) return resolved;
+    if (/^[a-zA-Z]:(?![\\/])/.test(raw)) return null;
+    let resolved;
+    try {
+      resolved = realpathNearest(path.resolve(raw));
+    } catch {
+      return null;
+    }
+    if (samePath(resolved, path.parse(resolved).root)) return null;
+    try {
+      if (!statSync(resolved).isDirectory()) return null;
+    } catch {
+      return null;
+    }
+    return resolved;
+  }
+
+  /** True for the default workspace root or a top-level managed project folder. */
+  function isManagedWorkspaceDir(resolved) {
+    if (samePath(resolved, realpathNearest(defaultWorkspaceRoot))) return true;
     const rel = relativeInside(realpathNearest(PROJECTS_ROOT), resolved);
-    if (!rel) return null;
-    const segments = rel.split(path.sep).filter(Boolean);
-    return segments.length === 1 ? resolved : null;
+    if (!rel) return false;
+    return rel.split(path.sep).filter(Boolean).length === 1;
   }
 
   /** Rejects invalid slugs instead of silently coercing them to another project. */
@@ -189,9 +215,9 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   function setWorkspaceRoot(absDir) {
-    const allowed = resolveAllowedWorkspaceDir(absDir);
+    const allowed = resolveOpenableWorkspaceDir(absDir);
     if (!allowed) {
-      throw new Error('Refusing to switch workspace outside the ANSNEW IDE workspace area.');
+      throw new Error('Refusing to switch workspace to an invalid folder.');
     }
     activeWorkspaceRoot = allowed;
     persistWorkspaceState(allowed);
@@ -240,19 +266,31 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
   }
 
   async function detectProjectMeta(dir) {
-    const isDefault = samePath(realpathNearest(dir), realpathNearest(defaultWorkspaceRoot));
-    const slug = isDefault ? 'default' : path.basename(dir);
-    const eco = await readJsonSafe(path.join(dir, 'ecosystem.json'));
-    const studio = await readJsonSafe(path.join(dir, 'studio.json'));
-    const hasStudioRoot = existsSync(path.join(dir, 'studio.json'));
-    const hasStudioSub = existsSync(path.join(dir, 'app', 'studio.json'));
-    const hasWebRoot = existsSync(path.join(dir, 'server.mt')) && existsSync(path.join(dir, 'routes'));
-    const hasWebSub = existsSync(path.join(dir, 'web', 'server.mt')) && existsSync(path.join(dir, 'web', 'routes'));
+    const resolvedDir = realpathNearest(path.resolve(dir));
+    const isDefault = samePath(resolvedDir, realpathNearest(defaultWorkspaceRoot));
+    const isManaged = isManagedWorkspaceDir(resolvedDir);
+    const isExternal = !isManaged;
+    const folderName = path.basename(resolvedDir) || resolvedDir;
+    // External folders have no managed slug on disk. A deterministic hash keeps
+    // the same folder mapped to the same session/localeStorage key across
+    // restarts and avoids colliding with a managed project of the same name.
+    const externalSlug = () => {
+      const key = process.platform === 'win32' ? resolvedDir.toLowerCase() : resolvedDir;
+      return `external-${crypto.createHash('sha1').update(key).digest('hex').slice(0, 10)}`;
+    };
+    const slug = isDefault ? 'default' : isManaged ? folderName : externalSlug();
+    const eco = await readJsonSafe(path.join(resolvedDir, 'ecosystem.json'));
+    const studio = await readJsonSafe(path.join(resolvedDir, 'studio.json'));
+    const hasStudioRoot = existsSync(path.join(resolvedDir, 'studio.json'));
+    const hasStudioSub = existsSync(path.join(resolvedDir, 'app', 'studio.json'));
+    const hasWebRoot = existsSync(path.join(resolvedDir, 'server.mt')) && existsSync(path.join(resolvedDir, 'routes'));
+    const hasWebSub = existsSync(path.join(resolvedDir, 'web', 'server.mt')) && existsSync(path.join(resolvedDir, 'web', 'routes'));
 
     const hasAppStudio = Boolean(eco?.appDir || hasStudioRoot || hasStudioSub);
     const hasSpid3rWeb = Boolean(eco?.webDir || hasWebRoot || hasWebSub);
 
-    let mode = eco?.mode;
+    const validModes = new Set(['mobile', 'native', 'web', 'combined', 'blank', 'workspace']);
+    let mode = validModes.has(eco?.mode) ? eco.mode : null;
     if (!mode) {
       if (hasStudioSub && hasWebSub) mode = 'combined';
       else if (hasWebRoot) mode = 'web';
@@ -260,23 +298,25 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
       else if (isDefault) mode = 'workspace';
       else mode = 'blank';
     }
+    if (!isDefault && mode === 'workspace') mode = 'blank';
 
     const appDir = eco?.appDir ?? (hasStudioSub ? 'app' : hasStudioRoot ? '.' : null);
     const webDir = eco?.webDir ?? (hasWebSub ? 'web' : hasWebRoot ? '.' : null);
-    const name = eco?.name || studio?.name || (isDefault ? 'Default Workspace' : slug);
+    const name = eco?.name || studio?.name || (isDefault ? 'Default Workspace' : folderName);
     const targets = eco?.targets || studio?.targets || [];
 
     return {
       slug,
       name,
       mode,
-      path: dir,
+      path: resolvedDir,
       hasAppStudio,
       hasSpid3rWeb,
       appDir,
       webDir,
       targets,
       isDefault,
+      isExternal,
     };
   }
 
@@ -690,45 +730,76 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
 
   async function openWorkspaceFolder(folderPath) {
     const raw = String(folderPath || '').trim();
-    const outsideError = () => {
-      const err = new Error(
-        'Only Spid3r projects inside the ANSNEW IDE workspace can be opened. ' +
-          'Pick a project from the list or create a new project instead of opening external folders.'
-      );
-      err.statusCode = 403;
-      return err;
-    };
-    if (!raw) throw outsideError();
+    if (!raw) {
+      const err = new Error('A folder path is required.');
+      err.statusCode = 400;
+      throw err;
+    }
 
     let resolved = null;
     if (path.isAbsolute(raw)) {
-      resolved = resolveAllowedWorkspaceDir(raw);
+      const resolvedInput = path.resolve(raw);
+      if (samePath(resolvedInput, path.parse(resolvedInput).root)) {
+        const err = new Error('Refusing to open a drive or filesystem root. Pick a project folder instead.');
+        err.statusCode = 403;
+        throw err;
+      }
+      resolved = resolveOpenableWorkspaceDir(raw);
+      if (!resolved) {
+        const err = new Error(`Folder not found or not a directory: ${raw}`);
+        err.statusCode = 404;
+        throw err;
+      }
     } else {
       const normalized = raw.replace(/^projects[\\/]+/i, '');
       const lower = normalized.toLowerCase();
       if (normalized === '.' || lower === 'default' || lower === 'workspace') {
-        resolved = resolveAllowedWorkspaceDir(defaultWorkspaceRoot);
+        await fs.mkdir(defaultWorkspaceRoot, { recursive: true }).catch(() => {});
+        resolved = resolveOpenableWorkspaceDir(defaultWorkspaceRoot);
       } else {
-        resolved = resolveAllowedWorkspaceDir(path.join(PROJECTS_ROOT, normalized));
+        resolved = resolveOpenableWorkspaceDir(path.join(PROJECTS_ROOT, normalized));
+      }
+      // Bare names are still limited to managed workspace projects; arbitrary
+      // folders on disk must be passed as an absolute path (folder picker).
+      if (resolved && !isManagedWorkspaceDir(resolved)) resolved = null;
+      if (!resolved) {
+        const err = new Error(`Project folder not found inside the IDE workspace: ${raw}`);
+        err.statusCode = 404;
+        throw err;
       }
     }
-    if (!resolved) throw outsideError();
-    if (!existsSync(resolved)) {
-      throw new Error(`Project folder not found inside the IDE workspace: ${raw}`);
-    }
-    const st = await fs.stat(resolved);
-    if (!st.isDirectory()) {
-      throw new Error(`Not a directory: ${resolved}`);
+    const st = await fs.stat(resolved).catch(() => null);
+    if (!st || !st.isDirectory()) {
+      const err = new Error(`Not a directory: ${resolved}`);
+      err.statusCode = 400;
+      throw err;
     }
     await stopAllEcosystemServers();
-    setWorkspaceRoot(resolved);
     const meta = await detectProjectMeta(resolved);
+    if (meta.isExternal) {
+      recentFolders = [resolved, ...recentFolders.filter((p) => !samePath(p, resolved))].slice(0, 12);
+    }
+    setWorkspaceRoot(resolved);
     let openFiles = [];
     if (meta.mode === 'combined') openFiles = ['app/app.mt', 'web/routes/web.mt'];
     else if (meta.mode === 'web') openFiles = ['routes/web.mt', 'server.mt'];
     else if (meta.mode === 'mobile' || meta.mode === 'native') openFiles = ['app.mt', 'views/HomeView.mt'];
     else {
-      for (const candidate of ['main.mt', 'hello.mt', 'hello.matrix', 'README.md']) {
+      // Any ordinary folder opened from disk: open a familiar entry file when
+      // one exists so the editor is not empty after switching.
+      for (const candidate of [
+        'main.mt',
+        'hello.mt',
+        'hello.matrix',
+        'src/main.ts',
+        'src/index.ts',
+        'src/App.tsx',
+        'index.js',
+        'main.py',
+        'package.json',
+        'index.html',
+        'README.md',
+      ]) {
         if (existsSync(path.join(resolved, candidate))) {
           openFiles.push(candidate);
           break;
@@ -1121,6 +1192,15 @@ export function createEcosystemManager({ projectRoot, defaultWorkspaceRoot }) {
         defaultRoot: realpathNearest(defaultWorkspaceRoot),
         projectsRoot: realpathNearest(PROJECTS_ROOT),
       },
+      recentFolders: recentFolders
+        .filter((p) => {
+          try {
+            return statSync(p).isDirectory();
+          } catch {
+            return false;
+          }
+        })
+        .map((p) => ({ path: p, name: path.basename(p) || p })),
       servers: getServerStatuses(),
       sdk: {
         appStudioAvailable: Boolean(sdkState.sdks.appstudio?.available),

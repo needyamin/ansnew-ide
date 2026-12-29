@@ -283,6 +283,7 @@ interface Props {
   onOpenPalette: () => void;
   onQuickOpen: () => void;
   onOpenWizard?: () => void;
+  onOpenFolder?: () => void;
   /** Pushes the edited text to the language server so diagnostics stay live. */
   onContentChange: (path: string, value: string) => void;
   breakpoints?: Record<string, number[]>;
@@ -331,6 +332,7 @@ export function Editor({
   onOpenPalette,
   onQuickOpen,
   onOpenWizard,
+  onOpenFolder,
   onContentChange,
   breakpoints,
   onToggleBreakpoint,
@@ -1252,12 +1254,12 @@ export function Editor({
           </div>
         )}
       </div>
-      {!activeTab && <Welcome onOpenWizard={onOpenWizard} />}
+      {!activeTab && <Welcome onOpenWizard={onOpenWizard} onOpenFolder={onOpenFolder} />}
     </div>
   );
 }
 
-function Welcome({ onOpenWizard }: { onOpenWizard?: () => void }) {
+function Welcome({ onOpenWizard, onOpenFolder }: { onOpenWizard?: () => void; onOpenFolder?: () => void }) {
   return (
     <div className="welcome">
       <div className="welcome__logo">
@@ -1289,11 +1291,21 @@ function Welcome({ onOpenWizard }: { onOpenWizard?: () => void }) {
           <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>I</kbd>
         </dd>
       </dl>
-      {onOpenWizard && (
-        <button className="welcome__wizard-btn" onClick={onOpenWizard}>
-          <Codicon name="layers" size={14} />
-          <span>New Ecosystem Project (Mobile · Native · Web · All-in-One)…</span>
-        </button>
+      {(onOpenFolder || onOpenWizard) && (
+        <div className="welcome__actions">
+          {onOpenFolder && (
+            <button className="welcome__wizard-btn" data-testid="welcome-open-folder" onClick={onOpenFolder}>
+              <Codicon name="folder-opened" size={14} />
+              <span>Open Folder on Computer…</span>
+            </button>
+          )}
+          {onOpenWizard && (
+            <button className="welcome__wizard-btn" onClick={onOpenWizard}>
+              <Codicon name="layers" size={14} />
+              <span>New Ecosystem Project (Mobile · Native · Web · All-in-One)…</span>
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

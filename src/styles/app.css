@@ -292,9 +292,6 @@ select option:disabled {
   background: transparent;
   padding: 0;
   flex-shrink: 0;
-  /* Company logo PNG carries ~17% transparent padding; scale it up so the
-     artwork itself fills the titlebar slot instead of looking tiny. */
-  transform: scale(1.28);
 }
 
 .titlebar__right {
@@ -1246,6 +1243,12 @@ select option:disabled {
 }
 .welcome__wizard-btn:hover {
   background: rgba(0, 120, 212, 0.2);
+}
+.welcome__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
 kbd {
@@ -6467,6 +6470,49 @@ button.debug-row:hover,
   opacity: 0.45;
   cursor: default;
 }
+.winpicker__tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 10px;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+}
+.winpicker__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  color: var(--fg-secondary);
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  cursor: default;
+}
+.winpicker__tab:hover:not(:disabled) {
+  color: var(--fg-primary);
+  background: var(--bg-hover);
+}
+.winpicker__tab--active {
+  color: var(--fg-primary);
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+.winpicker__tab:disabled {
+  opacity: 0.5;
+}
+.winpicker__tabcount {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--keybinding-bg);
+  color: var(--fg-secondary);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.winpicker__tabs-spacer {
+  flex: 1 1 auto;
+}
 .winpicker__toolbar {
   display: flex;
   align-items: center;
@@ -6499,6 +6545,65 @@ button.debug-row:hover,
   color: var(--fg-primary);
   font-weight: 600;
 }
+.winpicker__up {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  background: var(--input-bg);
+}
+.winpicker__pathbox {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  background: var(--input-bg);
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  color: var(--fg-secondary);
+}
+.winpicker__pathbox:focus-within {
+  border-color: var(--focus-ring);
+}
+.winpicker__pathinput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--fg-primary);
+  font-size: 12px;
+  font-family: var(--font-mono);
+}
+.winpicker__pathinput::placeholder {
+  color: var(--fg-tertiary);
+  font-family: var(--font-ui);
+}
+.winpicker__go {
+  height: 28px;
+  flex-shrink: 0;
+}
+.winpicker__error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  color: var(--error);
+  background: var(--error-bg);
+  border-bottom: 1px solid var(--border);
+}
+.winpicker__error span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .winpicker__body {
   display: flex;
   flex: 1 1 auto;
@@ -6529,14 +6634,36 @@ button.debug-row:hover,
   display: flex;
   align-items: center;
   gap: 8px;
+  width: 100%;
   padding: 6px 8px;
+  border: none;
   border-radius: 4px;
+  background: transparent;
   font-size: 12.5px;
+  text-align: left;
   color: var(--fg-primary);
+  cursor: default;
 }
-.winpicker__navitem--active {
+button.winpicker__navitem:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+button.winpicker__navitem:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.winpicker__navitem:disabled {
+  opacity: 0.55;
+}
+.winpicker__navitem--active,
+button.winpicker__navitem--active:hover:not(:disabled) {
   background: var(--bg-selected);
   font-weight: 600;
+}
+.winpicker__navlabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .winpicker__navcount {
   margin-left: auto;
@@ -6573,6 +6700,76 @@ button.debug-row:hover,
   max-height: none;
   flex: 1 1 auto;
 }
+.dirlist {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.dirlist__row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+  outline: none;
+  cursor: default;
+  user-select: none;
+}
+.dirlist__row:last-child {
+  border-bottom: none;
+}
+.dirlist__row:hover {
+  background: var(--bg-hover);
+}
+.dirlist__row--selected,
+.dirlist__row--selected:hover {
+  background: var(--list-focus-bg);
+}
+.dirlist__row:focus-visible {
+  outline: 1px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+.dirlist__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.dirlist__name {
+  min-width: 0;
+  flex: 1 1 auto;
+  font-size: 13px;
+  color: var(--fg-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dirlist__state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 26px 16px;
+  color: var(--fg-secondary);
+  font-size: 12.5px;
+  text-align: center;
+}
+.dirlist__note {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--fg-tertiary);
+  border-top: 1px solid var(--border);
+}
 .winpicker__footer {
   display: flex;
   align-items: center;
@@ -6583,9 +6780,22 @@ button.debug-row:hover,
   border-top: 1px solid var(--border);
 }
 .winpicker__status {
+  flex: 1 1 auto;
   font-size: 11.5px;
   color: var(--fg-secondary);
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.winpicker__footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.winpicker__footer-actions .vsbutton span {
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -6599,6 +6809,13 @@ button.debug-row:hover,
 @media (max-width: 760px) {
   .winpicker__nav {
     display: none;
+  }
+  .winpicker__tabs {
+    overflow-x: auto;
+  }
+  .winpicker__tab {
+    padding: 0 9px;
+    white-space: nowrap;
   }
   .folderlist__header,
   .folderlist__row {
@@ -6635,5 +6852,15 @@ button.debug-row:hover,
   }
   .winpicker__status {
     white-space: normal;
+  }
+  .winpicker__footer-actions {
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .winpicker__toolbar {
+    flex-wrap: wrap;
+  }
+  .winpicker__pathbox {
+    flex-basis: 180px;
   }
 }

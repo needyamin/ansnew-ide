@@ -70,6 +70,7 @@ interface Props {
   onSelect: (slug: string) => Promise<void>;
   onDelete?: (slug: string) => Promise<void>;
   onRename?: (slug: string, newName: string) => Promise<void>;
+  onOpenFolder?: () => void;
   onSkip: () => void;
 }
 
@@ -83,7 +84,17 @@ function nextAvailableName(baseName: string, projects: EcosystemProjectMeta[]): 
   return `${baseName}-${Date.now()}`;
 }
 
-export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect, onDelete, onRename, onSkip }: Props) {
+export function EcosystemWizard({
+  projects,
+  activeSlug,
+  busy,
+  onCreate,
+  onSelect,
+  onDelete,
+  onRename,
+  onOpenFolder,
+  onSkip,
+}: Props) {
   const [selected, setSelected] = useState<EcosystemMode>('combined');
   const [name, setName] = useState(() => nextAvailableName('fullstack-app', projects));
   const [dirtyName, setDirtyName] = useState(false);
@@ -126,7 +137,8 @@ export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect
             <div>
               <h2 className="ecowizard__title">Welcome to ANSNEW IDE</h2>
               <p className="ecowizard__sub">
-                Choose what you want to build — demo code or a blank workspace opens immediately in ANSNEW IDE.
+                Choose what you want to build, or open an existing folder from your computer — it opens immediately
+                in ANSNEW IDE.
               </p>
             </div>
           </div>
@@ -201,6 +213,18 @@ export function EcosystemWizard({ projects, activeSlug, busy, onCreate, onSelect
               >
                 Continue Current Workspace
               </button>
+              {onOpenFolder && (
+                <button
+                  type="button"
+                  className="vsbutton vsbutton--secondary"
+                  onClick={onOpenFolder}
+                  disabled={busy}
+                  data-testid="wizard-open-folder"
+                >
+                  <Codicon name="folder-opened" size={14} />
+                  <span>Open Folder on Computer…</span>
+                </button>
+              )}
               <button
                 type="button"
                 className="vsbutton"
