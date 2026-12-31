@@ -1,6 +1,6 @@
 {
   "name": "spid3r-ide",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "A VSCode-like IDE for the Spid3r language",
   "type": "module",
